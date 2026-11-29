@@ -193,6 +193,8 @@ const ALLOWED = {
   'set_bucket(uuid,uuid,taste_bucket)': ['authenticated'],
   'unlog(uuid,uuid)': ['authenticated'],
   'set_watchlist(uuid,uuid,boolean)': ['authenticated'],
+  // The title page's release status (20261203000100). Read-only, one title.
+  'title_release_status(uuid)': ['authenticated'],
   'set_season_progress(uuid,uuid,season_progress)': ['authenticated'],
   'save_note(uuid,uuid,text,timestamp with time zone,note_visibility,boolean)': ['authenticated'],
   // Added 2026-08-24 (20260824000100). The one writer that can put a null into
