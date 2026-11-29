@@ -48,6 +48,8 @@ const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
 
 /** What each RPC fails with, when a test asks it to. Keyed by name. */
 let mockRpcErrors: Record<string, unknown> = {};
+/** A table whose `maybeSingle` read fails, e.g. one a backend does not have yet. */
+let mockTableErrors: Record<string, unknown> = {};
 /**
  * How many times each table has been read. An invalidation is worth nothing unless a
  * read follows it, so the reconciliation tests assert the refetch itself rather than
@@ -120,6 +122,9 @@ jest.mock('@/lib/supabase', () => ({
         },
         maybeSingle: () => {
           mockAsk(table, filters);
+          if (mockTableErrors[table]) {
+            return Promise.resolve({ data: null, error: mockTableErrors[table] });
+          }
           return held(table, () => ({ data: rows()[0] ?? null, error: null }));
         },
         // `count` as well as `data`: `useCredits` first asks whether the cache has
@@ -375,6 +380,7 @@ beforeEach(() => {
   mockHeld.clear();
   mockRpcResults = {};
   mockRpcErrors = {};
+  mockTableErrors = {};
   mockSeasonListError = null;
   mockSeasonListReads.length = 0;
   mockAsked.length = 0;
@@ -7238,8 +7244,9 @@ describe('an upcoming movie', () => {
     await waitFor(() => expect(view.getByTestId('release-status-label')).toBeTruthy());
     expect(view.getByTestId('release-status-label').props.children).toMatch(/^Coming \w+ \d+, \d{4}$/);
     expect(view.getAllByTestId('release-status')).toHaveLength(1);
-    // No second Watchlist control, and no action that does nothing.
-    expect(within(view.getByTestId('release-status')).queryAllByRole('button')).toHaveLength(0);
+    // No second Watchlist control: the card's one action is Remind me.
+    const buttons = within(view.getByTestId('release-status')).queryAllByRole('button');
+    expect(buttons.map((b) => b.props.accessibilityLabel)).toEqual(['Remind me']);
   });
 
   it('says it is to be announced when nothing has a date', async () => {
@@ -7295,5 +7302,81 @@ describe('an upcoming movie', () => {
     await waitFor(() =>
       expect(view.getByText(`Coming in ${new Date().getFullYear() + 2}`)).toBeTruthy(),
     );
+  });
+});
+
+/**
+ * **Remind me**, in the release card's one action slot (one-tap reminders brief,
+ * 2026-11-29). The server rules are `release-reminders.test.mjs`; this is the button: it
+ * appears only when the feature answers, says "Reminder set" only on the server's word, and
+ * says so when it fails.
+ */
+describe('Remind me', () => {
+  const upcoming = () => {
+    const d = new Date();
+    d.setDate(d.getDate() + 40);
+    const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    tableRows.media_items = [{ ...film, release_date: date, runtime_minutes: null, fetched_at: new Date().toISOString() }];
+    tableRows.release_reminders = [];
+    mockRpcResults.title_release_status = {
+      state: 'scheduled',
+      scheduled_date: date,
+      region: 'US',
+      viewer_region: 'US',
+      observed_at: new Date().toISOString(),
+      tmdb_status: 'Post Production',
+    };
+  };
+
+  it('sits in the release card and sets the reminder in one tap', async () => {
+    upcoming();
+    mockRpcResults.set_release_reminder = { status: 'ok', on: true, watchlisted: true };
+    const view = await open();
+    await waitFor(() => expect(view.getByTestId('remind-me')).toBeTruthy());
+    expect(within(view.getByTestId('release-status')).getByText('Remind me')).toBeTruthy();
+
+    await fireEvent.press(view.getByTestId('remind-me'));
+
+    await waitFor(() => expect(view.getByText('Reminder set')).toBeTruthy());
+    const calls = mockRpc.mock.calls.filter(([name]) => name === 'set_release_reminder');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]![1]).toMatchObject({ p_media_item_id: 'film-1', p_on: true });
+    // One Watchlist write, and it is the server's, inside the same request.
+    expect(mockRpc.mock.calls.filter(([name]) => name === 'set_watchlist')).toHaveLength(0);
+  });
+
+  it('shows an existing reminder as set', async () => {
+    upcoming();
+    tableRows.release_reminders = [{ user_id: 'user-1', media_item_id: 'film-1', cancelled_at: null }];
+    const view = await open();
+    await waitFor(() => expect(view.getByText('Reminder set')).toBeTruthy());
+  });
+
+  it('does not claim success when the request fails', async () => {
+    upcoming();
+    mockRpcErrors.set_release_reminder = { code: '57014', message: 'timeout' };
+    const view = await open();
+    await waitFor(() => expect(view.getByTestId('remind-me')).toBeTruthy());
+
+    await fireEvent.press(view.getByTestId('remind-me'));
+
+    await waitFor(() => expect(view.getByText('Couldn’t set the reminder. Try again.')).toBeTruthy());
+    expect(view.queryByText('Reminder set')).toBeNull();
+    expect(view.getByText('Remind me')).toBeTruthy();
+  });
+
+  it('is not drawn on a backend without the feature, so it never does nothing', async () => {
+    upcoming();
+    mockTableErrors.release_reminders = { code: '42P01', message: 'relation does not exist' };
+    const view = await open();
+    await waitFor(() => expect(view.getByTestId('release-status')).toBeTruthy());
+
+    expect(view.queryByTestId('remind-me')).toBeNull();
+  });
+
+  it('is not offered on a released film', async () => {
+    const view = await open();
+    await waitFor(() => expect(view.getByTestId('title-action-rank')).toBeTruthy());
+    expect(view.queryByTestId('remind-me')).toBeNull();
   });
 });
