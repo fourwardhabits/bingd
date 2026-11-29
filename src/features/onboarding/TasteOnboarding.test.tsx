@@ -4,7 +4,7 @@ import { Platform } from 'react-native';
 import { parentView, searchFieldSite, type Host } from '@/test-utils/hit-rect';
 import { renderWithProviders } from '@/test-utils/render';
 
-import { clearCelebrations, hasCelebrations } from '@/features/awards/celebration-queue';
+import { clearCelebrations } from '@/features/awards/celebration-queue';
 import { queryKeys } from '@/lib/query';
 import { TAB_ROUTES } from '@/lib/routes';
 
@@ -478,21 +478,6 @@ const chooseBucket = async (view: Awaited<ReturnType<typeof open>>, label = 'I l
   await waitFor(() => expect(view.queryByText('How was it?')).toBeNull());
 };
 
-/**
- * The reveal a placement ends on — the same one the Log tab and a title page draw (founder,
- * physical preview QA, Round 3, 2026-09-13) — found by the sentence it speaks.
- *
- * By the score rather than the name: the reveal names the title the way the refetched
- * collection does, and this suite's server writes its rows as *Placed n*.
- */
-const revealOf = (view: Awaited<ReturnType<typeof open>>) =>
-  view.findByLabelText(/ scored \d+\.\d out of 10\./);
-
-/** Wait for the reveal and press its Done, which is the only way on from a placement. */
-const closeReveal = async (view: Awaited<ReturnType<typeof open>>) => {
-  await revealOf(view);
-  await fireEvent.press(view.getByRole('button', { name: 'Done' }));
-};
 
 
 // ---------------------------------------------------------------------------
@@ -807,6 +792,15 @@ describe('interruptions', () => {
       'film-4',
       'film-5',
     ]);
+  });
+
+  it('sends an established account to the feed instead of enrolling it', async () => {
+    mockPrefs.clear();
+    mockCounts.rankings = 12;
+    mockCounts.user_media = 40;
+    await renderWithProviders(<TasteScreen />);
+
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith(TAB_ROUTES.feed));
   });
 
   it('keeps ranked movies in the five even when the stored selection was lost', async () => {

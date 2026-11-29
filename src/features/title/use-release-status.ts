@@ -23,6 +23,7 @@ export async function readReleaseEvent(mediaItemId: string): Promise<ReleaseEven
     p_media_item_id: mediaItemId,
   });
   if (error || !data || typeof data !== 'object') return null;
+  // Answered: from here on `null` means "no regional event", not "not known".
   const row = data as Record<string, unknown>;
   const state = row.state;
   return {
@@ -64,7 +65,7 @@ export function useReleaseStatus(title: {
     retry: false,
   });
   if (!title || !candidate) return null;
-  // Until the read answers, the catalogue alone decides; it can only under-claim.
+  // Until the read answers, the catalogue alone decides, and says a year at most.
   return releaseStatus(
     {
       kind: title.kind,

@@ -38,6 +38,12 @@
 --   * A one-time repair of every existing group whose stored count disagrees with its
 --     members. Bounded (only disagreeing rows), idempotent, and it moves nothing.
 --
+-- Locking: the trigger runs inside the deleting statement and takes the group row with
+-- FOR UPDATE, without the activity-session advisory locks the grouping writers take first.
+-- Taking those after a row lock would invert their order; not taking them leaves one
+-- narrow race (a writer recounting from a snapshot that predates the delete) whose effect
+-- is a stale count until the group's next write, the state before this migration.
+--
 -- Not changed: grouping, the window, `ranking_batch_titles`, `feed_group_previews`, the
 -- client, scores, notifications.
 --
@@ -76,8 +82,10 @@ begin
   -- Only a post that was a group (it said two or more, or this function has recounted it
   -- before): a single save or ranking post has no membership of its own to count, and is
   -- never this function's business.
-  if coalesce((v_g.payload ->> 'count')::integer, 0) < 2
-     and not coalesce((v_g.payload ->> 'recounted')::boolean, false) then
+  -- Guarded casts: a malformed payload must never abort the unrank or unlog this rides on.
+  if (case when jsonb_typeof(v_g.payload -> 'count') = 'number'
+           then (v_g.payload ->> 'count')::numeric else 0 end) < 2
+     and coalesce(v_g.payload -> 'recounted', 'false'::jsonb) <> 'true'::jsonb then
     return;
   end if;
 
@@ -102,10 +110,10 @@ begin
      limit 1;
   end if;
 
-  if (v_g.payload ->> 'count')::integer is not distinct from v_count
+  if v_g.payload -> 'count' = to_jsonb(v_count)
      and (coalesce(v_g.payload ->> 'session', '') <> 'true'
-          or ((v_g.payload ->> 'ranked')::integer is not distinct from v_ranked
-              and (v_g.payload ->> 'saved')::integer is not distinct from v_saved))
+          or (v_g.payload -> 'ranked' = to_jsonb(v_ranked)
+              and v_g.payload -> 'saved' = to_jsonb(v_saved)))
      and v_lead is null then
     return;
   end if;

@@ -62,10 +62,17 @@ export type ReleaseInput = {
   event: ReleaseEvent | null;
 };
 
-export type ReleaseStatus =
+export type ReleaseStatus = (
   | { kind: 'date'; date: string; label: string }
   | { kind: 'year'; year: number; label: string }
-  | { kind: 'tba'; label: string };
+  | { kind: 'tba'; label: string }
+) & {
+  /**
+   * The reader's reported market, when the release-awareness read answered (null: none
+   * reported; undefined: not known yet). Remind me reads it: its notice is a US date.
+   */
+  viewerRegion?: string | null;
+};
 
 /** How recent a read must be for its exact date to be shown. */
 export const EVENT_FRESH_DAYS = 14;
@@ -158,6 +165,12 @@ export function releaseStatus(
   if (event?.tmdbStatus === 'Released' || event?.tmdbStatus === 'Canceled') return null;
   // Out somewhere already: not upcoming, however late the reader's own release is.
   if (primary && primary <= today) return null;
+  // The reader's own date has arrived, even if the refresh has not marked it released yet.
+  const regional = dateOnly(event?.scheduledDate);
+  if (regional && regional <= today) return null;
+
+  const withRegion = (status: ReleaseStatus | null): ReleaseStatus | null =>
+    status && event ? { ...status, viewerRegion: event.viewerRegion } : status;
 
   if (event?.state === 'scheduled') {
     const date = dateOnly(event.scheduledDate);
@@ -165,7 +178,7 @@ export function releaseStatus(
       ? event.viewerRegion === event.region
       : event.region === DEFAULT_REGION;
     if (date && date > today && regionOk && ageInDays(event.observedAt, now) <= EVENT_FRESH_DAYS) {
-      return dated(date);
+      return withRegion(dated(date));
     }
   }
 
@@ -174,14 +187,21 @@ export function releaseStatus(
     const year = Number(primary.slice(0, 4));
     // A regional event that exists and did not answer above (TBA there, stale, or another
     // market's) means the primary date is not the reader's date: the year is what holds.
+    //
+    // And the primary date is TMDB's earliest anywhere, so its day is shown only once the
+    // read has answered and the reader's market is the default one (or unreported). While
+    // the read is pending, or the backend has none, or the reader is elsewhere: the year.
     const regionalEvent = Boolean(event?.state);
+    const defaultMarket = Boolean(event) && (event!.viewerRegion == null || event!.viewerRegion === DEFAULT_REGION);
     const freshRow = ageInDays(input.fetchedAt, now) <= CATALOGUE_FRESH_DAYS;
-    if (!regionalEvent && freshRow && !isPlaceholderDay(primary)) return dated(primary);
-    return yearOnly(year);
+    if (!regionalEvent && defaultMarket && freshRow && !isPlaceholderDay(primary)) {
+      return withRegion(dated(primary));
+    }
+    return withRegion(yearOnly(year));
   }
 
   // No date at all: only "to be announced" when something says the film is coming.
-  if (event?.state === 'announced') return tba;
-  if (event?.tmdbStatus && UPCOMING_STATUSES.has(event.tmdbStatus)) return tba;
+  if (event?.state === 'announced') return withRegion(tba);
+  if (event?.tmdbStatus && UPCOMING_STATUSES.has(event.tmdbStatus)) return withRegion(tba);
   return null;
 }

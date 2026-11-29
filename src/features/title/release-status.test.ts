@@ -31,6 +31,7 @@ describe('releaseStatus', () => {
       kind: 'date',
       date: '2026-12-19',
       label: 'Coming December 19, 2026',
+      viewerRegion: 'US',
     });
   });
 
@@ -53,17 +54,33 @@ describe('releaseStatus', () => {
     expect(releaseStatus(movie('2027-03-05', event({ scheduledDate: '2027-03-05', observedAt: stale })), today, now)?.label).toBe(
       'Coming in 2027',
     );
-    expect(releaseStatus(movie('2027-03-05', null, stale), today, now)?.label).toBe('Coming in 2027');
+    expect(
+      releaseStatus(movie('2027-03-05', event({ state: null, scheduledDate: null }), stale), today, now)?.label,
+    ).toBe('Coming in 2027');
   });
 
-  it('says the catalogue’s day when no event tracks the film and the row is fresh', () => {
-    expect(releaseStatus(movie('2027-03-05'), today, now)?.label).toBe('Coming March 5, 2027');
+  it('says the catalogue’s day when no event tracks the film, the row is fresh and the market is the default', () => {
+    const untracked = event({ state: null, scheduledDate: null, tmdbStatus: null });
+    expect(releaseStatus(movie('2027-03-05', untracked), today, now)?.label).toBe('Coming March 5, 2027');
+    expect(
+      releaseStatus(movie('2027-03-05', { ...untracked, viewerRegion: null }), today, now)?.label,
+    ).toBe('Coming March 5, 2027');
+  });
+
+  it('says only the year while the read is pending or the backend has none', () => {
+    expect(releaseStatus(movie('2027-03-05'), today, now)?.label).toBe('Coming in 2027');
+  });
+
+  it('never shows the catalogue’s (often foreign) day to a reader in another market', () => {
+    const untracked = event({ state: null, scheduledDate: null, tmdbStatus: null, viewerRegion: 'GB' });
+    expect(releaseStatus(movie('2027-03-05', untracked), today, now)?.label).toBe('Coming in 2027');
   });
 
   it('says to be announced for a film known to be coming with no date', () => {
     expect(releaseStatus(movie(null, event({ state: 'announced', scheduledDate: null })), today, now)).toEqual({
       kind: 'tba',
       label: 'Release date to be announced',
+      viewerRegion: 'US',
     });
     expect(
       releaseStatus(movie(null, event({ state: null, scheduledDate: null, tmdbStatus: 'In Production' })), today, now)
@@ -89,6 +106,11 @@ describe('releaseStatus', () => {
 
     it('on its release day itself', () => {
       expect(releaseStatus(movie('2026-11-29'), today, now)).toBeNull();
+    });
+
+    it('when the reader’s date has arrived but the refresh has not marked it released yet', () => {
+      expect(releaseStatus(movie(null, event({ scheduledDate: '2026-11-28' })), today, now)).toBeNull();
+      expect(releaseStatus(movie('2027-12-31', event({ scheduledDate: today })), today, now)).toBeNull();
     });
 
     it('when the event is released or TMDB says so', () => {
@@ -134,7 +156,9 @@ describe('date-only values', () => {
   });
 
   it('compares a release tomorrow as upcoming and an invalid date as no date', () => {
-    expect(releaseStatus(movie('2026-11-30'), today, now)?.label).toBe('Coming November 30, 2026');
+    expect(releaseStatus(movie('2026-11-30', event({ scheduledDate: '2026-11-30' })), today, now)?.label).toBe(
+      'Coming November 30, 2026',
+    );
     expect(releaseStatus(movie('2026-13-40'), today, now)).toBeNull();
   });
 });

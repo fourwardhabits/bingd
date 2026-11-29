@@ -317,9 +317,9 @@ export default function TasteOnboardingScreen() {
    */
   const returnToPicker = () =>
     setStep((current) => {
-      if (current.kind === 'ranking') {
-        return leaveRankingFor({ ...current, closing: true, then: null });
-      }
+      // A close after the placement landed (the quiet line, a swipe or Android back) keeps
+      // the run's next movie: only a close mid-comparison, where nothing is set, pauses it.
+      if (current.kind === 'ranking') return leaveRankingFor({ ...current, closing: true });
       // Already dismissing: a second onClose must do nothing (the freeze, via its own fix).
       if (current.kind === 'returning') return current;
       return { kind: 'picking' };
