@@ -129,6 +129,8 @@ import {
   useTitleRecommendations,
   type TitleRecommendation,
 } from '@/features/recommendations/use-title-recommendations';
+import { ReleaseStatusCard } from '@/features/title/ReleaseStatusCard';
+import { useReleaseStatus } from '@/features/title/use-release-status';
 import { compactName } from '@/lib/titles';
 import {
   Avatar,
@@ -746,6 +748,12 @@ export default function TitleScreen() {
       // asked for. Reading it off the seasons let a one-season show vouch for a list it
       // had never re-read — see `seasonListIsStale`.
       seasonListIsStale(seasons.data ?? [], data?.title?.fetched_at ?? null));
+  /**
+   * **An upcoming movie says so** (founder brief, 2026-11-29): one standard notice, from the
+   * release-awareness read and the catalogue date. Null for anything released, undated and
+   * not known to be coming, or not a movie, and then nothing is drawn. See `release-status.ts`.
+   */
+  const releaseState = useReleaseStatus(data?.title ?? null);
   const { enriching } = useTitleEnrichment(
     data?.title ?? null,
     videos.data === null || seasonListNeedsReading,
@@ -1872,6 +1880,13 @@ export default function TitleScreen() {
    */
   const notices = (
     <>
+        {releaseState ? (
+          <View style={styles.block}>
+            {/* `action` is the Remind me slot, owned by the notifications workstream. */}
+            <ReleaseStatusCard status={releaseState} />
+          </View>
+        ) : null}
+
         {recommendationRows.length > 0 ? (
           <View style={styles.block}>
             <RecommendationCard
