@@ -24,8 +24,164 @@ import { readPref, writePref } from '@/lib/prefs';
  * So the store, its write chain and its sequence counter are deleted rather than left
  * unread. What remains is the target and the outcome — the two facts about the run that
  * outlive the screen.
+ *
+ * ---------------------------------------------------------------------------
+ * AND IT IS BACK, SMALLER (founder brief, 2026-11-29: five selections, then rankings)
+ *
+ * The founder has asked for the two-phase shape again — choose five, then compare them,
+ * then the First Five — so the five choices are once more a decision the database has no
+ * record of until each is ranked. The selection store below is the minimum that keeps a
+ * relaunch honest: the chosen titles (id, title, year, poster; nothing about the person),
+ * per account, written in order through one coalescing chain so a removal can never land
+ * after the replacement that followed it. Rankings are still the progress; the selection is
+ * only what is still to rank. See `app/onboarding/taste.tsx` for why a relaunch still opens
+ * on the picker rather than inside a sheet.
  */
 export const PICK_TARGET = 5;
+
+/** One chosen movie: what the picker and the sheets need to draw it, and nothing else. */
+export type PickedTitle = {
+  id: string;
+  title: string;
+  year: number | null;
+  posterUri: string | null;
+};
+
+/**
+ * The selection after a tap on `pick`: added if absent and there is room, removed if
+ * present and not already ranked. Pure, so the rules are tested without a render.
+ *
+ * - **Unique by id.** A title is in the selection once, however many surfaces offered it.
+ * - **Never more than five.** A tap past five changes nothing; the screen shows why.
+ * - **A ranked title is locked.** It is part of the five because it is placed, and
+ *   un-choosing it would not un-rank it, so the tap is refused rather than half-applied.
+ */
+export function toggleSelection(
+  current: readonly PickedTitle[],
+  pick: PickedTitle,
+  ranked: ReadonlySet<string>,
+): readonly PickedTitle[] {
+  const present = current.some((item) => item.id === pick.id);
+  if (present) {
+    if (ranked.has(pick.id)) return current;
+    return current.filter((item) => item.id !== pick.id);
+  }
+  if (current.length >= PICK_TARGET) return current;
+  return [...current, pick];
+}
+
+/**
+ * The five as the screen should show them: what was chosen, plus anything this account has
+ * ranked that the stored choice does not hold (a lost write, or a run from before the
+ * selection was stored), ranked ones first because they are done. Deduplicated and capped.
+ */
+export function mergeSelection(
+  chosen: readonly PickedTitle[],
+  rankedTitles: readonly PickedTitle[],
+): readonly PickedTitle[] {
+  const out: PickedTitle[] = [];
+  const seen = new Set<string>();
+  // Ranked titles first, and never dropped by the cap: they are facts about `rankings`.
+  for (const item of rankedTitles) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  for (const item of chosen) {
+    if (seen.has(item.id) || out.length >= PICK_TARGET) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
+}
+
+/** A second tap on the same control inside this window is the same tap. */
+export const DOUBLE_TAP_MS = 400;
+
+/**
+ * Whether a tap counts, recording it if so: refused when the same key was accepted less than
+ * `DOUBLE_TAP_MS` ago, so a quick double tap on a poster is one choice rather than a choice
+ * undone. Pure apart from the map it is given.
+ */
+export function acceptTap(last: Map<string, number>, key: string, now: number): boolean {
+  const previous = last.get(key);
+  if (previous !== undefined && now - previous < DOUBLE_TAP_MS) return false;
+  last.set(key, now);
+  return true;
+}
+
+/** The next selected title still to rank, in the order chosen, or null when none is left. */
+export function nextToRank(
+  selection: readonly PickedTitle[],
+  ranked: ReadonlySet<string>,
+  except?: string,
+): PickedTitle | null {
+  return selection.find((item) => !ranked.has(item.id) && item.id !== except) ?? null;
+}
+
+const SELECTION_PREF = 'onboarding.taste.selection';
+const selectionKey = (userId: string) => `${userId}.${SELECTION_PREF}`;
+const SELECTION_READ_GRACE_MS = 2000;
+
+/** The latest selection asked to be written, per account; the chain writes whatever is newest. */
+const pendingSelection = new Map<string, readonly PickedTitle[] | null>();
+let selectionChain: Promise<void> = Promise.resolve();
+
+/**
+ * Records the selection, coalesced and in order.
+ *
+ * Every call queues one link on a single chain, and each link writes the **newest** value
+ * for its account when it runs, so a burst of taps is at most one write behind and a stale
+ * value can never overwrite a newer one. `null` clears it (the run ended). Never rejects.
+ */
+export function saveSelection(userId: string, items: readonly PickedTitle[] | null): Promise<void> {
+  pendingSelection.set(userId, items);
+  selectionChain = selectionChain.then(async () => {
+    if (!pendingSelection.has(userId)) return;
+    const latest = pendingSelection.get(userId) ?? null;
+    pendingSelection.delete(userId);
+    await writePref<readonly PickedTitle[] | null>(selectionKey(userId), latest).catch(() => {});
+  });
+  return selectionChain;
+}
+
+const isPicked = (value: unknown): value is PickedTitle =>
+  Boolean(value) &&
+  typeof (value as PickedTitle).id === 'string' &&
+  typeof (value as PickedTitle).title === 'string';
+
+/**
+ * The stored selection, or an empty one. Bounded like every read in front of a person: a
+ * read that will not settle is an empty selection, which costs a re-pick, never a strand.
+ */
+export async function loadSelection(userId: string): Promise<readonly PickedTitle[]> {
+  const pending = pendingSelection.get(userId);
+  if (pending !== undefined) return pending ?? [];
+  const stored = await withGrace(
+    readPref<unknown>(selectionKey(userId)).catch(() => null),
+    SELECTION_READ_GRACE_MS,
+    null,
+  );
+  if (!Array.isArray(stored)) return [];
+  const out: PickedTitle[] = [];
+  for (const value of stored) {
+    if (!isPicked(value) || out.some((item) => item.id === value.id)) continue;
+    out.push({
+      id: value.id,
+      title: value.title,
+      year: typeof value.year === 'number' ? value.year : null,
+      posterUri: typeof value.posterUri === 'string' ? value.posterUri : null,
+    });
+    if (out.length >= PICK_TARGET) break;
+  }
+  return out;
+}
+
+/** Exported for tests, which must not inherit a queued write from the previous one. */
+export function resetSelectionStore() {
+  pendingSelection.clear();
+  selectionChain = Promise.resolve();
+}
 
 /**
  * Whether the reader finished the ranking half or left it.
