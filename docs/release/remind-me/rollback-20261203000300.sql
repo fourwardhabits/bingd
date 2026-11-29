@@ -2,7 +2,7 @@
 --
 -- Turn the feature off first, without this script: proactive.theatrical_enabled = false stops
 -- every reminder at collection, selection and the claim. This script then restores the
--- previous collector and selection bodies verbatim and removes the reminder table. The
+-- previous collector (with one added guard against a second notice) and selection bodies and removes the reminder table. The
 -- reasons vocabulary keeps `reminder_cancelled` (rows may already carry it, and the check
 -- constraints read the list); an extra word is inert.
 --
@@ -14,6 +14,7 @@ begin;
 drop trigger if exists watchlist_release_reminder_off on watchlist;
 drop function if exists _release_reminder_off_watchlist();
 drop function if exists set_release_reminder(uuid, uuid, boolean);
+drop function if exists _proactive_withdraw_unsent_theatrical(uuid, uuid);
 
 create or replace function _proactive_theatrical_collect(p_now timestamptz default now())
 returns integer
@@ -47,6 +48,12 @@ begin
         join profiles p on p.id = w.user_id and p.status = 'active'
         left join account_context ac on ac.user_id = w.user_id
        where w.media_item_id = e.media_item_id
+         -- Added by this rollback: never a second notice for a release a reader was already
+         -- told about under the reminder model, whose dedupe key was `event:date`.
+         and not exists (select 1 from proactive_candidates pc
+                          where pc.recipient_id = w.user_id and pc.type = 'theatrical_release'
+                            and pc.metadata ->> 'release_event_id' = e.id::text
+                            and pc.state in ('pending', 'selected', 'sent'))
          and (ac.region is null or ac.region = e.region)
          and not _proactive_title_watched(w.user_id, e.media_item_id)
          -- Muted means untouched, as for social: nothing is recorded for a reader with

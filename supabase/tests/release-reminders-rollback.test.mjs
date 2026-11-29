@@ -33,9 +33,14 @@ it('restores the pre-reminder collector and selection, and removes the reminder 
   assert.match(await src('_proactive_theatrical_collect'), /release_reminders/);
   await t.exec(await readFile(ROLLBACK, 'utf8'));
 
-  assert.equal(await src('_proactive_theatrical_collect'), expectedCollect);
+  // The pre-reminder body, plus the one guard the rollback adds against a second notice.
+  const restored = await src('_proactive_theatrical_collect');
+  assert.doesNotMatch(restored, /release_reminders/);
+  assert.match(restored, /pc\.state in \('pending', 'selected', 'sent'\)/);
+  assert.equal(restored.replace(/\n\s*-- Added by this rollback[\s\S]*?'sent'\)\)/, ''), expectedCollect);
   assert.doesNotMatch(await src('_proactive_invalid'), /reminder_cancelled/);
   assert.equal(await src('set_release_reminder'), null);
+  assert.equal(await src('_proactive_withdraw_unsent_theatrical'), null);
   assert.equal(await src('_release_reminder_active'), null);
   assert.equal((await t.sql(`select to_regclass('release_reminders') as r`)).rows[0].r, null);
   const triggers = (await t.sql(`select tgname from pg_trigger where tgname = 'watchlist_release_reminder_off'`)).rows;

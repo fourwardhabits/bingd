@@ -78,7 +78,9 @@ export function useReleaseReminder(
         setError(
           reply.status === 'released'
             ? 'This movie is already out.'
-            : want
+            : reply.status === 'region_unsupported'
+              ? 'Reminders are for US release dates for now.'
+              : want
               ? 'Couldn’t set the reminder. Try again.'
               : 'Couldn’t turn the reminder off. Try again.',
         );

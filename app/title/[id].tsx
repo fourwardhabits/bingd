@@ -757,7 +757,17 @@ export default function TitleScreen() {
    */
   const releaseState = useReleaseStatus(data?.title ?? null);
   /** Remind me, in the release card's one action slot; drawn only once the feature answers. */
-  const reminder = useReleaseReminder(profile.id, data?.title?.id ?? null, Boolean(releaseState));
+  // Only where its notice can arrive: the reminder is a US theatrical date, so a reader
+  // reporting another country is not offered one (the server refuses it too).
+  const reminderMarket =
+    releaseState?.viewerRegion === undefined
+      ? false
+      : releaseState.viewerRegion === null || releaseState.viewerRegion === 'US';
+  const reminder = useReleaseReminder(
+    profile.id,
+    data?.title?.id ?? null,
+    Boolean(releaseState) && reminderMarket,
+  );
   const { enriching } = useTitleEnrichment(
     data?.title ?? null,
     videos.data === null || seasonListNeedsReading,

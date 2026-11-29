@@ -190,6 +190,15 @@ describe('Remind me: the request', () => {
     assert.ok((await reminderRow(r, m)).cancelled_at);
   });
 
+  it('refuses a reader in another country, who could never be told', async () => {
+    const gb = await user('gbref', { region: 'GB' });
+    const m = await movie('Abroad');
+    const res = await remind(gb, m);
+    assert.equal(res.status, 'region_unsupported');
+    assert.equal(await reminderRow(gb, m), undefined);
+    assert.equal((await watchlistRows(gb, m)).length, 0);
+  });
+
   it('is readable by its owner only, and writable by nobody directly', async () => {
     const r = await user('own');
     const other = await user('other');
@@ -334,6 +343,36 @@ describe('Remind me: the notice', () => {
     assert.equal(c.suppression_reason, 'reminder_cancelled');
   });
 
+  it('a reminder withdrawn after its notice was collected takes the unsent inbox row with it', async () => {
+    const r = await user('withdraw');
+    const m = await movie('Withdrawn', '2031-05-16');
+    await observe(m, '2031-05-16', '2031-05-09T06:00:00Z');
+    await remind(r, m);
+    await tick('2031-05-09T12:00:00Z');
+    assert.equal((await inbox(r)).length, 1);
+    await remind(r, m, false);
+    assert.equal((await inbox(r)).length, 0);
+
+    const s = await user('unsave');
+    await remind(s, m);
+    await tick('2031-05-09T12:05:00Z');
+    assert.equal((await inbox(s)).length, 1);
+    await t.asUser(s, async () => one(`set_watchlist($1, $2, false)`, [await uuid(), m]));
+    assert.equal((await inbox(s)).length, 0);
+  });
+
+  it('a notice already sent stays in the inbox when the reminder is cancelled afterwards', async () => {
+    const r = await user('keepsent');
+    const m = await movie('Sent', '2031-05-16');
+    await observe(m, '2031-05-16', '2031-05-09T06:00:00Z');
+    await remind(r, m);
+    await tick('2031-05-09T12:00:00Z');
+    await tick('2031-05-09T17:30:00Z');
+    await claim('2031-05-09T17:35:00Z');
+    await remind(r, m, false);
+    assert.equal((await inbox(r)).length, 1);
+  });
+
   it('no push for a device that cannot take one, and none while the kill switch is off (9)', async () => {
     const r = await user('nodevice', { device: false });
     const m = await movie('No device', '2031-05-16');
@@ -373,7 +412,11 @@ describe('Remind me: the notice', () => {
     const unknown = await user('unk', { region: null });
     const m = await movie('Regional', '2031-05-16');
     await observe(m, '2031-05-16', '2031-05-09T06:00:00Z');
-    for (const u of [us, gb, unknown]) await remind(u, m);
+    for (const u of [us, unknown]) await remind(u, m);
+    // A GB reader cannot ask (refused above); one who asked while in the US and has since
+    // reported GB is not told a US date.
+    await t.sql(`insert into watchlist (user_id, media_item_id) values ($1, $2)`, [gb, m]);
+    await t.sql(`insert into release_reminders (user_id, media_item_id) values ($1, $2)`, [gb, m]);
     await tick('2031-05-09T12:00:00Z');
     assert.equal((await candidates(us)).length, 1);
     assert.equal((await candidates(gb)).length, 0);

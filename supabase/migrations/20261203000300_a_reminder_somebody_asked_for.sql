@@ -91,6 +91,29 @@ $$;
 
 revoke execute on function _release_reminder_active(uuid, uuid) from public, anon, authenticated;
 
+-- Taking a reminder back also takes back what it has written and not yet delivered: the
+-- inbox row of a notice that was collected but not sent. A sent notice stays, as history.
+-- Named for the proactive ledger it belongs to, beside the collector that wrote the row:
+-- no release-awareness function touches notifications (release-awareness.test.mjs).
+create or replace function _proactive_withdraw_unsent_theatrical(p_user uuid, p_media uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  delete from notifications n
+   using proactive_candidates pc
+   where pc.recipient_id = p_user
+     and pc.media_item_id = p_media
+     and pc.type = 'theatrical_release'
+     and pc.state <> 'sent'
+     and n.id = pc.notification_id;
+end;
+$$;
+
+revoke execute on function _proactive_withdraw_unsent_theatrical(uuid, uuid) from public, anon, authenticated;
+
 create or replace function set_release_reminder(
   p_operation_id  uuid,
   p_media_item_id uuid,
@@ -127,6 +150,7 @@ begin
     update release_reminders
        set cancelled_at = now(), updated_at = now()
      where user_id = auth.uid() and media_item_id = p_media_item_id and cancelled_at is null;
+    perform _proactive_withdraw_unsent_theatrical(auth.uid(), p_media_item_id);
     return jsonb_build_object('status', 'ok', 'on', false);
   end if;
 
@@ -142,6 +166,13 @@ begin
                            and e.state = 'released');
   if v_released then
     return jsonb_build_object('status', 'released', 'on', false);
+  end if;
+
+  -- The notice is a US wide-theatrical date. A reader who reports another country would be
+  -- told "Reminder set" and never hear anything, so the request is refused instead.
+  if exists (select 1 from account_context ac
+              where ac.user_id = auth.uid() and ac.region is not null and ac.region <> 'US') then
+    return jsonb_build_object('status', 'region_unsupported', 'on', false);
   end if;
 
   select exists (select 1 from watchlist where user_id = auth.uid() and media_item_id = p_media_item_id)
@@ -164,7 +195,7 @@ end;
 $$;
 
 comment on function set_release_reminder(uuid, uuid, boolean) is
-  'Remind me (20261203000300). on: adds the movie to the caller''s Watchlist if absent (through set_watchlist) and records explicit consent to one theatrical-release reminder; off: cancels it. Idempotent by the operation ledger and by state. Answers {status: ok|already_applied|released, on, watchlisted}.';
+  'Remind me (20261203000300). on: adds the movie to the caller''s Watchlist if absent (through set_watchlist) and records explicit consent to one theatrical-release reminder; off: cancels it. Idempotent by the operation ledger and by state. Answers {status: ok|already_applied|released|region_unsupported, on, watchlisted}.';
 
 revoke execute on function set_release_reminder(uuid, uuid, boolean) from public, anon;
 grant execute on function set_release_reminder(uuid, uuid, boolean) to authenticated;
@@ -180,6 +211,7 @@ begin
   update release_reminders
      set cancelled_at = now(), updated_at = now()
    where user_id = old.user_id and media_item_id = old.media_item_id and cancelled_at is null;
+  perform _proactive_withdraw_unsent_theatrical(old.user_id, old.media_item_id);
   return null;
 end;
 $$;
