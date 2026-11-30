@@ -399,6 +399,17 @@ Tap → the title page, never one friend's post: a cluster names several people.
 
 ## H. Theatrical release
 
+> **Since `20261203000300` (2026-11-29): explicit consent only.** A theatrical notice goes
+> only to a reader who tapped **Remind me** on the film's title page (`release_reminders`,
+> `set_release_reminder`). Watchlist membership alone is never consent; the collector no
+> longer reads the Watchlist except to require that the film is still on it. Arming,
+> region, freshness, the evening window, caps and copy below are unchanged. One candidate per
+> (reader, release, date) and one inbox row per (reader, release); a date that moves before
+> the notice is sent re-arms at the new date on the same row, and nothing is sent again after
+> a notice went. Removing the film from the Watchlist cancels the reminder. Rollout:
+> [`../release/remind-me/README.md`](../release/remind-me/README.md).
+
+
 The release-awareness machinery decides the date and the moment, as it did in shadow: a
 film arms its awareness at T-7 on a read at most 12 hours old, once ever, never on or after
 the day (`skipped_late`). `_proactive_theatrical_collect` reads events that armed in the

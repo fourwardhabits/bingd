@@ -195,6 +195,8 @@ const ALLOWED = {
   'set_watchlist(uuid,uuid,boolean)': ['authenticated'],
   // The title page's release status (20261203000100). Read-only, one title.
   'title_release_status(uuid)': ['authenticated'],
+  // Remind me (20261203000300): consent to one theatrical reminder, and its Watchlist add.
+  'set_release_reminder(uuid,uuid,boolean)': ['authenticated'],
   'set_season_progress(uuid,uuid,season_progress)': ['authenticated'],
   'save_note(uuid,uuid,text,timestamp with time zone,note_visibility,boolean)': ['authenticated'],
   // Added 2026-08-24 (20260824000100). The one writer that can put a null into

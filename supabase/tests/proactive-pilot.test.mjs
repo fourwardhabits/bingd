@@ -91,8 +91,14 @@ const mutual = async (a, b) => {
   await follow(a, b);
   await follow(b, a);
 };
-const save = (u, m) =>
-  t.sql(`insert into watchlist (user_id, media_item_id) values ($1, $2)`, [u, m]);
+// With Remind me (20261203000300): a theatrical notice needs explicit consent since then.
+const save = async (u, m) => {
+  await t.sql(`insert into watchlist (user_id, media_item_id) values ($1, $2)`, [u, m]);
+  await t.sql(
+    `insert into release_reminders (user_id, media_item_id) values ($1, $2) on conflict do nothing`,
+    [u, m],
+  );
+};
 
 /** Something of `owner`'s for somebody to comment on or react to. */
 async function post(owner) {
