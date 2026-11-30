@@ -1641,7 +1641,21 @@ function Body({
   // Every deliberate way out of the sheet flushes first. The unmount effect would
   // catch these too, but a flush that waits for an unmount is a flush that runs
   // while the modal is animating away — doing it on the tap is free and earlier.
+  /**
+   * **Close inside *Who I watched with* goes back to the sheet, not out of it** (founder QA,
+   * 2026-11-29). The picker is a row of this sheet, not a sheet of its own, but it fills
+   * the screen like one, so its Close (and Android Back, and the backdrop, which all reach
+   * this through `Sheet`'s `onClose`) is read as "done choosing". Leaving from there took the
+   * reader out of the post-rank sheet, its score and its remaining rows. Now it folds the
+   * picker away and leaves everything else as it was: each tick has already been saved on
+   * its own (`toggleCompanion`'s queue), so nothing is lost by staying, and a second Close
+   * leaves the sheet as before.
+   */
   const close = () => {
+    if (expanded === 'who') {
+      setExpanded(null);
+      return;
+    }
     flushNote();
     onClose();
   };
@@ -1769,6 +1783,9 @@ function Body({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Close"
+            accessibilityHint={
+              expanded === 'who' ? 'Returns to the rest of this log.' : undefined
+            }
             onPress={close}
             hitSlop={theme.space[3]}
           >
