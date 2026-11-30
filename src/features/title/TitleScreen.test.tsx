@@ -7208,3 +7208,92 @@ describe('a title page opening', () => {
     await waitFor(() => expect(view.getByText(/^Inception/)).toBeTruthy());
   });
 });
+
+/**
+ * **One upcoming-release notice on an unreleased movie** (founder brief, 2026-11-29): the
+ * founder met an unreleased film with no runtime and could not tell whether the page was
+ * incomplete. The rules are `release-status.test.ts`; this is that the page draws them,
+ * once, with no Watchlist control and no action of its own inside it.
+ */
+describe('an upcoming movie', () => {
+  const inFuture = (days: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  it('says when it is coming, from the release-awareness date for the reader’s market', async () => {
+    const date = inFuture(20);
+    tableRows.media_items = [{ ...film, release_date: date, runtime_minutes: null, fetched_at: new Date().toISOString() }];
+    mockRpcResults.title_release_status = {
+      state: 'scheduled',
+      scheduled_date: date,
+      region: 'US',
+      viewer_region: 'US',
+      observed_at: new Date().toISOString(),
+      tmdb_status: 'Post Production',
+    };
+    const view = await open();
+
+    await waitFor(() => expect(view.getByTestId('release-status-label')).toBeTruthy());
+    expect(view.getByTestId('release-status-label').props.children).toMatch(/^Coming \w+ \d+, \d{4}$/);
+    expect(view.getAllByTestId('release-status')).toHaveLength(1);
+    // No second Watchlist control, and no action that does nothing.
+    expect(within(view.getByTestId('release-status')).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('says it is to be announced when nothing has a date', async () => {
+    tableRows.media_items = [{ ...film, release_date: null, runtime_minutes: null }];
+    mockRpcResults.title_release_status = {
+      state: 'announced',
+      scheduled_date: null,
+      region: 'US',
+      viewer_region: 'US',
+      observed_at: new Date().toISOString(),
+      tmdb_status: 'In Production',
+    };
+    const view = await open();
+
+    await waitFor(() =>
+      expect(view.getByText('Release date to be announced')).toBeTruthy(),
+    );
+  });
+
+  it('draws nothing for a released film, and does not ask for its release status', async () => {
+    const view = await open();
+    await waitFor(() => expect(view.getByTestId('title-action-rank')).toBeTruthy());
+
+    expect(view.queryByTestId('release-status')).toBeNull();
+    expect(mockRpc.mock.calls.some(([name]) => name === 'title_release_status')).toBe(false);
+  });
+
+  it('asks, and says coming, for a film that premiered abroad and opens here later', async () => {
+    const past = new Date();
+    past.setDate(past.getDate() - 60);
+    const premiered = `${past.getFullYear()}-${String(past.getMonth() + 1).padStart(2, '0')}-${String(past.getDate()).padStart(2, '0')}`;
+    const date = inFuture(25);
+    tableRows.media_items = [{ ...film, release_date: premiered, fetched_at: new Date().toISOString() }];
+    mockRpcResults.title_release_status = {
+      state: 'scheduled',
+      scheduled_date: date,
+      region: 'US',
+      viewer_region: 'US',
+      observed_at: new Date().toISOString(),
+      tmdb_status: 'Released',
+    };
+    const view = await open();
+
+    await waitFor(() => expect(view.getByTestId('release-status-label')).toBeTruthy());
+    expect(view.getByTestId('release-status-label').props.children).toMatch(/^Coming \w+ \d+, \d{4}$/);
+  });
+
+  it('falls back to the catalogue when the backend has no release-status read yet', async () => {
+    tableRows.media_items = [{ ...film, release_date: `${new Date().getFullYear() + 2}-12-31` }];
+    mockRpcErrors.title_release_status = { code: 'PGRST202', message: 'not found' };
+    const view = await open();
+
+    await waitFor(() =>
+      expect(view.getByText(`Coming in ${new Date().getFullYear() + 2}`)).toBeTruthy(),
+    );
+  });
+});

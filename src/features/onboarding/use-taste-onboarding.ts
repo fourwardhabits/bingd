@@ -419,9 +419,29 @@ export function useCompleteTasteOnboarding(userId: string) {
        * is the honest answer, and `sanitize` produces it from `undefined`.
        */
       const ended = intent.get(userId);
-      const counted = queryClient.getQueryData<TasteOnboarding>(
+      /**
+       * **The larger of two cached counts, and still undefined when neither is cached**
+       * (PostHog, 2026-11-29: five November accounts that ranked five each reported
+       * `titles_ranked = 0`).
+       *
+       * The flow's own query is seeded `{ ranked: 0 }` by `create-profile` for every fresh
+       * signup and has `staleTime: Infinity`, so nothing refetched it while the five were
+       * ranked: the signup path, which is the whole funnel, always reported the seed. The
+       * picker now writes its count into that query on every placement; and the ranked
+       * movies list, which every placement invalidates and refetches, is read beside it so a
+       * build or path that missed the write still reports what was ranked. Neither can
+       * manufacture a number: a missing cache is still an absent property.
+       */
+      const flowCount = queryClient.getQueryData<TasteOnboarding>(
         queryKeys.tasteOnboarding(userId),
       )?.ranked;
+      const listCount = queryClient.getQueryData<unknown[]>(
+        queryKeys.rankings(userId, 'movies'),
+      )?.length;
+      const counted =
+        flowCount === undefined && listCount === undefined
+          ? undefined
+          : Math.max(flowCount ?? 0, listCount ?? 0);
 
       // Synchronously, and before the write is awaited. `begin` checks this immediately
       // before its own write, which is what closes the race review found: begin reads an

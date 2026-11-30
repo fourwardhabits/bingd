@@ -669,6 +669,38 @@ describe('onboarding_completed', () => {
   });
 
   /**
+   * **The November defect** (PostHog, 2026-11-29): five signups that each ranked five in
+   * their first day reported `titles_ranked = 0`. `create-profile` seeds this query with
+   * `{ ranked: 0 }` for a fresh signup and nothing refetched it, so the seed was the
+   * number. The ranked movies list the placements refetch is the second witness.
+   */
+  it('reports what was ranked over the zero a signup seeded', async () => {
+    const { result, client } = await renderHookWithProviders(() =>
+      useCompleteTasteOnboarding('user-1'),
+    );
+    client.setQueryData(queryKeys.tasteOnboarding('user-1'), { ranked: 0, needed: true });
+    client.setQueryData(queryKeys.rankings('user-1', 'movies'), [{}, {}, {}, {}, {}]);
+    await act(async () => {
+      await result.current({ outcome: 'completed' });
+    });
+
+    expect(only(completions()).props).toEqual({ skipped: false, titles_ranked: 5 });
+  });
+
+  it('still says zero for a genuine skip with nothing ranked', async () => {
+    const { result, client } = await renderHookWithProviders(() =>
+      useCompleteTasteOnboarding('user-1'),
+    );
+    client.setQueryData(queryKeys.tasteOnboarding('user-1'), { ranked: 0, needed: true });
+    client.setQueryData(queryKeys.rankings('user-1', 'movies'), []);
+    await act(async () => {
+      await result.current({ outcome: 'skipped' });
+    });
+
+    expect(only(completions()).props).toEqual({ skipped: true, titles_ranked: 0 });
+  });
+
+  /**
    * An unknown outcome is still an *ending*. Declining to claim what happened does not
    * mean declining to act: the phase is `done`, so nobody who has already been through
    * the flow is put back into it.
