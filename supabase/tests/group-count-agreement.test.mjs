@@ -216,3 +216,57 @@ describe('a grouped post and its expanded list agree', () => {
     assert.equal(causalAfter.getTime(), causal.getTime());
   });
 });
+
+describe('the migration itself, as production will run it', () => {
+  it('repairs a post that already disagrees when the migration file is applied', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const { join, dirname } = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'migrations');
+    const migration = await readFile(join(dir, '20261203000200_a_group_that_counts_what_it_shows.sql'), 'utf8');
+
+    // The production state before the fix: Abisola's "Baby Driver + 1 more" with one member gone.
+    const baby = await rank('Baby Driver');
+    const other = await rank('Other');
+    const [group] = await posts();
+    await t.sql(`alter table feed_events disable trigger feed_events_group_member_gone`);
+    await t.sql(`delete from feed_events where presented_in = $1 and media_item_id = $2`, [group.id, other]);
+    await t.sql(`alter table feed_events enable trigger feed_events_group_member_gone`);
+    let [stale] = await posts();
+    assert.equal(headlineCount(stale), 2);
+    assert.deepEqual(stale.sheet, [baby]);
+    const causal = (await t.sql(`select causal_at from feed_events where id = $1`, [group.id])).rows[0].causal_at;
+
+    // Applying the migration (it is re-runnable) runs its one-time repair.
+    await t.actAs(null);
+    await t.exec(migration);
+    await t.actAs(user);
+
+    [stale] = await posts();
+    assert.equal(headlineCount(stale), 1);
+    assert.deepEqual(stale.sheet, [baby]);
+    assertAgrees([stale]);
+    const after = (await t.sql(`select causal_at from feed_events where id = $1`, [group.id])).rows[0].causal_at;
+    assert.equal(after.getTime(), causal.getTime(), 'the repair moves no post');
+  });
+
+  it('rolls back cleanly with the rollback script', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const { join, dirname } = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const sql = await readFile(join(root, 'docs', 'release', 'group-count', 'rollback-20261203000200.sql'), 'utf8');
+    await t.actAs(null);
+    await t.exec(sql);
+    const fns = (await t.sql(`select proname from pg_proc where proname in ('_group_recount', '_group_member_gone')`)).rows;
+    assert.equal(fns.length, 0);
+    const triggers = (await t.sql(`select tgname from pg_trigger where tgname like '%group_member_gone'`)).rows;
+    assert.equal(triggers.length, 0);
+    // Grouping still works without it, exactly as before the fix.
+    await t.actAs(user);
+    await rank('After rollback A');
+    await rank('After rollback B');
+    const list = await posts();
+    assert.equal(headlineCount(list.at(-1)), 2);
+  });
+});

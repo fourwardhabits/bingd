@@ -119,3 +119,11 @@ describe('title_release_status', () => {
     assert.equal(fn.provolatile, 's');
   });
 });
+
+describe('title_release_status rollback', () => {
+  it('is one drop, after which nothing else depends on it', async () => {
+    await t.exec(`drop function if exists title_release_status(uuid);`);
+    const left = (await t.sql(`select count(*)::int n from pg_proc where proname = 'title_release_status'`)).rows[0].n;
+    assert.equal(left, 0);
+  });
+});
