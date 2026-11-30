@@ -8,6 +8,7 @@ branch's `ReleaseStatusCard` action slot; merge the app-experience branch first)
 | Piece | Where | Production effect when applied |
 |---|---|---|
 | `20261203000300_a_reminder_somebody_asked_for.sql` | DB | **None by itself.** New table and RPC; the theatrical collector is rebuilt to read reminders only, behind the unchanged `proactive.generation_enabled` + `proactive.theatrical_enabled` (false) + `proactive.push_enabled` switches. |
+| `20261203000400_a_reminder_withdrawn_mid_tick.sql` | DB | **None by itself.** Serialises reminder collection with cancellation (Codex P1 on #394): the withdrawal takes a per-(reader, film) lock; the collector tries it, skips a busy row for that tick, and re-reads consent under it. Race suite: `supabase/tests/concurrency/races/release-reminders.mjs` (RR1–RR4). |
 | Remind me button (`src/features/reminders/*`, title page) | OTA (JS only) | Drawn only when the reminders table answers, so an OTA before the migration shows no button. |
 
 No new native module, no push-sender change (the `theatrical_release` copy and deep link are
@@ -23,7 +24,7 @@ allowlist**, and only accounts that tapped Remind me.
 
 ## Canary (requires approval)
 
-1. Apply `20261203000300` (after `20261203000100` / `20261203000200` from the app-experience
+1. Apply `20261203000300` and `20261203000400` (after `20261203000100` / `20261203000200` from the app-experience
    branch) through the normal migration gate.
 2. Ship the OTA. On the founder's test account, tap Remind me on a film whose US date is 8–14
    days out (`select * from release_status()` lists armed films; or pick from
@@ -42,7 +43,8 @@ allowlist also gates the social pilot.
 1. Kill switch, immediate: `proactive.theatrical_enabled = false` (checked at collection,
    selection and the claim).
 2. Code: republish the previous OTA (the button disappears; reminders stay stored).
-3. Schema, only if needed: `rollback-20261203000300.sql` (rehearsed by
+3. Schema, only if needed: `rollback-20261203000400.sql` first, then
+   `rollback-20261203000300.sql` (both rehearsed by
    `supabase/tests/release-reminders-rollback.test.mjs`). It restores the pre-reminder
    collector, which would notify **every** US watchlister if `theatrical_enabled` were later
    turned on, so leave that switch off after a schema rollback.
