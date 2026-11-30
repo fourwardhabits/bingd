@@ -173,6 +173,15 @@ describe('Remind me: the request', () => {
     assert.ok(err);
   });
 
+  it('accepts a film that premiered abroad and opens in the US later', async () => {
+    const r = await user('venice');
+    const m = await movie('Festival', '2026-09-01');
+    await observe(m, '2031-06-20', new Date().toISOString());
+    const res = await remind(r, m);
+    assert.equal(res.status, 'ok');
+    assert.ok(await reminderRow(r, m));
+  });
+
   it('is cancelled by the reader, and by removing the film from the Watchlist', async () => {
     const r = await user('cancel');
     const m = await movie('Cancelled');

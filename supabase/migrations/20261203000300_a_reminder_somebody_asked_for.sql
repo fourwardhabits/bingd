@@ -129,6 +129,8 @@ declare
   v_date     date;
   v_released boolean;
   v_listed   boolean;
+  v_us_state text;
+  v_us_date  date;
 begin
   perform assert_can_write();
 
@@ -158,12 +160,18 @@ begin
     raise exception 'only a movie can have a release reminder' using errcode = '22023';
   end if;
 
-  -- Out somewhere already: there is no upcoming release to be reminded of.
-  v_released := (v_date is not null and v_date <= current_date)
-             or exists (select 1 from release_events e
-                         where e.media_item_id = p_media_item_id
-                           and e.event_kind = 'theatrical_release'
-                           and e.state = 'released');
+  -- Out already, judged as the title page judges it: the US wide-theatrical event decides
+  -- first (a festival or overseas premiere is not the US release), and only without an
+  -- upcoming US date does a past primary date mean the film is out.
+  select e.state, e.scheduled_date into v_us_state, v_us_date
+    from release_events e
+   where e.media_item_id = p_media_item_id
+     and e.event_kind = 'theatrical_release'
+     and e.region = 'US';
+  v_released := v_us_state in ('released', 'withdrawn')
+             or (v_us_state = 'scheduled' and v_us_date <= current_date)
+             or (not (v_us_state is not distinct from 'scheduled' and v_us_date > current_date)
+                 and v_date is not null and v_date <= current_date);
   if v_released then
     return jsonb_build_object('status', 'released', 'on', false);
   end if;
