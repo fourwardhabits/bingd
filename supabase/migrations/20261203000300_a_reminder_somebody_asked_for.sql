@@ -101,7 +101,28 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_notes uuid[];
 begin
+  -- End every live candidate first (pending or already selected for tonight): a selected one
+  -- whose outbox job goes with its inbox row would otherwise stay `selected` for ever, and be
+  -- counted by the daily cap and proactive_status as a push that never happened.
+  with ended as (
+    update proactive_candidates
+       set state = 'suppressed',
+           suppression_reason = 'reminder_cancelled',
+           decided_at = now(),
+           selected_at = null,
+           selected_local_date = null
+     where recipient_id = p_user
+       and media_item_id = p_media
+       and type = 'theatrical_release'
+       and state in ('pending', 'selected')
+    returning notification_id
+  )
+  select array_agg(notification_id) filter (where notification_id is not null) into v_notes from ended;
+
+  -- Then the unsent inbox rows: those just ended, and any of an already-suppressed notice.
   delete from notifications n
    using proactive_candidates pc
    where pc.recipient_id = p_user
@@ -109,6 +130,9 @@ begin
      and pc.type = 'theatrical_release'
      and pc.state <> 'sent'
      and n.id = pc.notification_id;
+  if v_notes is not null then
+    delete from notifications where id = any (v_notes);
+  end if;
 end;
 $$;
 
@@ -131,6 +155,7 @@ declare
   v_listed   boolean;
   v_us_state text;
   v_us_date  date;
+  v_today    date;
 begin
   perform assert_can_write();
 
@@ -163,15 +188,23 @@ begin
   -- Out already, judged as the title page judges it: the US wide-theatrical event decides
   -- first (a festival or overseas premiere is not the US release), and only without an
   -- upcoming US date does a past primary date mean the film is out.
+  -- The reader's calendar day, as the title page counts it: a film opening tomorrow in
+  -- Los Angeles is not "already out" because it is already tomorrow in UTC.
+  select (now() at time zone coalesce(
+            (select ac.timezone from account_context ac
+              where ac.user_id = auth.uid()
+                and ac.timezone in (select name from pg_timezone_names)), 'UTC'))::date
+    into v_today;
+
   select e.state, e.scheduled_date into v_us_state, v_us_date
     from release_events e
    where e.media_item_id = p_media_item_id
      and e.event_kind = 'theatrical_release'
      and e.region = 'US';
   v_released := v_us_state in ('released', 'withdrawn')
-             or (v_us_state = 'scheduled' and v_us_date <= current_date)
-             or (not (v_us_state is not distinct from 'scheduled' and v_us_date > current_date)
-                 and v_date is not null and v_date <= current_date);
+             or (v_us_state = 'scheduled' and v_us_date <= v_today)
+             or (not (v_us_state is not distinct from 'scheduled' and v_us_date > v_today)
+                 and v_date is not null and v_date <= v_today);
   if v_released then
     return jsonb_build_object('status', 'released', 'on', false);
   end if;

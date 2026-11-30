@@ -370,6 +370,43 @@ describe('Remind me: the notice', () => {
     assert.equal((await inbox(s)).length, 0);
   });
 
+  it('a reminder cancelled after selection ends its candidate, so nothing is left counting', async () => {
+    const r = await user('afterselect');
+    const m = await movie('Selected', '2031-05-16');
+    await observe(m, '2031-05-16', '2031-05-09T06:00:00Z');
+    await remind(r, m);
+    await tick('2031-05-09T12:00:00Z');
+    await tick('2031-05-09T17:30:00Z');
+    assert.equal((await candidates(r))[0].state, 'selected');
+
+    await remind(r, m, false);
+    const [c] = await candidates(r);
+    assert.equal(c.state, 'suppressed');
+    assert.equal(c.suppression_reason, 'reminder_cancelled');
+    assert.equal(c.selected_local_date, null);
+    assert.equal((await inbox(r)).length, 0);
+    assert.equal((await claim('2031-05-09T17:35:00Z')).filter((j) => j.media_item_id === m).length, 0);
+    const status = await one(`proactive_status()`);
+    assert.ok(!(status.problems ?? []).includes('selected_not_sent'), JSON.stringify(status.problems));
+  });
+
+  it('judges "already out" by the reader’s own day, not UTC’s', async () => {
+    const la = await user('la', { timezone: 'Pacific/Kiritimati' });
+    // In Kiritimati (UTC+14) "today" can be a day ahead of UTC; a film dated the UTC
+    // today is out there, and one dated two days ahead is not.
+    const utcToday = new Date().toISOString().slice(0, 10);
+    const ahead = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+    const later = await movie('Later', ahead);
+    assert.equal((await remind(la, later)).status, 'ok');
+    const today = await movie('Today', utcToday);
+    assert.equal((await remind(la, today)).status, 'released');
+
+    const west = await user('west', { timezone: 'Pacific/Pago_Pago' });
+    const tomorrowUtc = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    // UTC-11: the UTC tomorrow is at least tomorrow locally too; never "out".
+    assert.equal((await remind(west, await movie('Tomorrow', tomorrowUtc))).status, 'ok');
+  });
+
   it('a notice already sent stays in the inbox when the reminder is cancelled afterwards', async () => {
     const r = await user('keepsent');
     const m = await movie('Sent', '2031-05-16');
