@@ -28,10 +28,12 @@
  * ---------------------------------------------------------------------------
  * THE RULES THAT KEEP A RELEASED FILM FROM BEING CALLED "COMING"
  *
- * - **Any past release anywhere is a release.** The primary date is the earliest release
- *   TMDB knows of; if it has passed, the film exists and is not labelled upcoming, however
- *   much later a digital, regional or wide date is. A festival premiere abroad followed by
- *   a US opening next month is the one case this under-claims, deliberately.
+ * - **The reader's market first.** A future wide-theatrical date for the reader's own
+ *   region (fresh or not) means the film is still coming *there*, whatever an earlier
+ *   festival or overseas premiere did to TMDB's primary date or status word.
+ * - **Otherwise any past release anywhere is a release.** With no upcoming regional date,
+ *   a passed primary date (or TMDB's "Released") means the film is out; a later digital or
+ *   regional release does not make it upcoming, and an unknown US date never does.
  * - **A `released` event is final**, whatever the cached date says.
  * - **A `withdrawn` event** (cancelled) draws nothing rather than "to be announced".
  * - **Dates are compared as calendar dates**, never as instants: `2026-12-19` is a date-only
@@ -162,25 +164,41 @@ export function releaseStatus(
   const event = input.event;
 
   if (event?.state === 'released' || event?.state === 'withdrawn') return null;
-  if (event?.tmdbStatus === 'Released' || event?.tmdbStatus === 'Canceled') return null;
-  // Out somewhere already: not upcoming, however late the reader's own release is.
-  if (primary && primary <= today) return null;
-  // The reader's own date has arrived, even if the refresh has not marked it released yet.
-  const regional = dateOnly(event?.scheduledDate);
-  if (regional && regional <= today) return null;
+  if (event?.tmdbStatus === 'Canceled') return null;
 
   const withRegion = (status: ReleaseStatus | null): ReleaseStatus | null =>
     status && event ? { ...status, viewerRegion: event.viewerRegion } : status;
 
+  /**
+   * **The reader's own market decides first** (release-candidate review, 2026-11-29).
+   *
+   * A festival or overseas premiere is not the reader's release. TMDB's primary date is
+   * the earliest release anywhere, and its status reads "Released" from that premiere on, so
+   * neither may overrule a future wide-theatrical date for the reader's market: a film that
+   * premiered at Venice in September and opens in the US in December is "Coming December
+   * 19" to a US reader. The regional event is the only evidence that can say so.
+   */
   if (event?.state === 'scheduled') {
     const date = dateOnly(event.scheduledDate);
     const regionOk = event.viewerRegion
       ? event.viewerRegion === event.region
       : event.region === DEFAULT_REGION;
-    if (date && date > today && regionOk && ageInDays(event.observedAt, now) <= EVENT_FRESH_DAYS) {
-      return withRegion(dated(date));
+    if (date && regionOk) {
+      // Arrived in the reader's market, even if the refresh has not marked it yet.
+      if (date <= today) return null;
+      return withRegion(
+        ageInDays(event.observedAt, now) <= EVENT_FRESH_DAYS
+          ? dated(date)
+          : yearOnly(Number(date.slice(0, 4))),
+      );
     }
   }
+
+  // No upcoming date for the reader's market: a release anywhere is a release. This is the
+  // rule that keeps a back-catalogue film from being called coming because its US
+  // theatrical date is unknown (a foreign film that went to streaming has none, ever).
+  if (primary && primary <= today) return null;
+  if (event?.tmdbStatus === 'Released') return null;
 
   if (primary) {
     // Coming: the cached primary date is in the future.

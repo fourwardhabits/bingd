@@ -7267,6 +7267,26 @@ describe('an upcoming movie', () => {
     expect(mockRpc.mock.calls.some(([name]) => name === 'title_release_status')).toBe(false);
   });
 
+  it('asks, and says coming, for a film that premiered abroad and opens here later', async () => {
+    const past = new Date();
+    past.setDate(past.getDate() - 60);
+    const premiered = `${past.getFullYear()}-${String(past.getMonth() + 1).padStart(2, '0')}-${String(past.getDate()).padStart(2, '0')}`;
+    const date = inFuture(25);
+    tableRows.media_items = [{ ...film, release_date: premiered, fetched_at: new Date().toISOString() }];
+    mockRpcResults.title_release_status = {
+      state: 'scheduled',
+      scheduled_date: date,
+      region: 'US',
+      viewer_region: 'US',
+      observed_at: new Date().toISOString(),
+      tmdb_status: 'Released',
+    };
+    const view = await open();
+
+    await waitFor(() => expect(view.getByTestId('release-status-label')).toBeTruthy());
+    expect(view.getByTestId('release-status-label').props.children).toMatch(/^Coming \w+ \d+, \d{4}$/);
+  });
+
   it('falls back to the catalogue when the backend has no release-status read yet', async () => {
     tableRows.media_items = [{ ...film, release_date: `${new Date().getFullYear() + 2}-12-31` }];
     mockRpcErrors.title_release_status = { code: 'PGRST202', message: 'not found' };

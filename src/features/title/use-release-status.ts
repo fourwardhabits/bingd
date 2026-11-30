@@ -40,12 +40,21 @@ export async function readReleaseEvent(mediaItemId: string): Promise<ReleaseEven
 }
 
 /**
- * The title page's release status for a movie, or null.
- *
- * Asked only for a movie that is not obviously out already: a film whose catalogue date is
- * in the past is released whatever the event says (see `releaseStatus`), so the read is
- * skipped and the page makes no extra request for the back catalogue.
+ * How long after its first (often festival) premiere a film can still be waiting for its
+ * reader's wide release. Past it, the read is skipped and the back catalogue makes no
+ * extra request; inside it, the regional event decides (see `releaseStatus`).
  */
+export const PREMIERE_TO_RELEASE_DAYS = 548;
+
+function longOut(releaseDate: string | null, today: string): boolean {
+  if (!releaseDate) return false;
+  const first = Date.parse(`${releaseDate.slice(0, 10)}T00:00:00Z`);
+  const now = Date.parse(`${today}T00:00:00Z`);
+  if (Number.isNaN(first) || Number.isNaN(now)) return false;
+  return (now - first) / 86_400_000 > PREMIERE_TO_RELEASE_DAYS;
+}
+
+/** The title page's release status for a movie, or null. */
 export function useReleaseStatus(title: {
   id: string;
   kind: string;
@@ -54,9 +63,7 @@ export function useReleaseStatus(title: {
 } | null): ReleaseStatus | null {
   const today = localToday();
   const candidate =
-    Boolean(title) &&
-    title!.kind === 'movie' &&
-    !(title!.release_date && title!.release_date.slice(0, 10) <= today);
+    Boolean(title) && title!.kind === 'movie' && !longOut(title!.release_date, today);
   const event = useQuery({
     queryKey: ['title-release-status', title?.id ?? 'none'],
     enabled: candidate,

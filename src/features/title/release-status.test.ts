@@ -100,8 +100,19 @@ describe('releaseStatus', () => {
   });
 
   describe('a released film is never called coming', () => {
-    it('when its primary date has passed, however late its theatrical date is', () => {
-      expect(releaseStatus(movie('2026-09-01', event({ scheduledDate: '2027-01-15' })), today, now)).toBeNull();
+    it('when its primary date has passed and the reader’s market has no upcoming date', () => {
+      expect(releaseStatus(movie('2026-09-01'), today, now)).toBeNull();
+      expect(releaseStatus(movie('2026-09-01', event({ state: null, scheduledDate: null })), today, now)).toBeNull();
+      // A foreign film with no US theatrical date ever is out, not "to be announced".
+      expect(
+        releaseStatus(movie('2026-09-01', event({ state: 'announced', scheduledDate: null })), today, now),
+      ).toBeNull();
+    });
+
+    it('when another market’s future date is all there is', () => {
+      expect(
+        releaseStatus(movie('2026-09-01', event({ scheduledDate: '2027-01-15', viewerRegion: 'GB' })), today, now),
+      ).toBeNull();
     });
 
     it('on its release day itself', () => {
@@ -121,6 +132,27 @@ describe('releaseStatus', () => {
     it('nor is a cancelled one called to be announced', () => {
       expect(releaseStatus(movie(null, event({ state: 'withdrawn', scheduledDate: null })), today, now)).toBeNull();
       expect(releaseStatus(movie('2027-02-01', event({ state: null, tmdbStatus: 'Canceled' })), today, now)).toBeNull();
+    });
+  });
+
+  describe('a festival or overseas premiere is not the reader’s release', () => {
+    it('a US opening after a festival premiere is still coming to a US reader', () => {
+      const venice = movie('2026-09-01', event({ scheduledDate: '2026-12-19', tmdbStatus: 'Released' }));
+      expect(releaseStatus(venice, today, now)?.label).toBe('Coming December 19, 2026');
+    });
+
+    it('says the year when that US date is from an old read', () => {
+      const venice = movie('2026-09-01', event({ scheduledDate: '2027-02-05', observedAt: stale }));
+      expect(releaseStatus(venice, today, now)?.label).toBe('Coming in 2027');
+    });
+
+    it('treats a reader with no region as the US market', () => {
+      const venice = movie('2026-09-01', event({ scheduledDate: '2026-12-19', viewerRegion: null }));
+      expect(releaseStatus(venice, today, now)?.kind).toBe('date');
+    });
+
+    it('is out once that US date arrives', () => {
+      expect(releaseStatus(movie('2026-09-01', event({ scheduledDate: '2026-11-29' })), today, now)).toBeNull();
     });
   });
 
