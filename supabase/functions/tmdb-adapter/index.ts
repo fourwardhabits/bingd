@@ -68,6 +68,7 @@ import {
   putList,
   putPeopleIndex,
   putPerson,
+  readCreditedTitles,
   readPeopleIndex,
   RateLimited,
   searchResultsFor,
@@ -104,6 +105,7 @@ import {
   type WatchAvailability,
 } from './normalize.ts';
 import * as tmdb from './tmdb.ts';
+import { titleCastSearch } from './title-cast.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -273,11 +275,36 @@ async function handleSearch(
     }
   }
 
+  /**
+   * **A title and a cast member** ("Dune Zendaya", "Titanic Leonardo DiCaprio"), page 1 only,
+   * and only when no title on it accounts for every word typed: see `title-cast.ts`. The
+   * performer comes from the index this search already reads, or, when page 1 has no title at
+   * all, from one /search/person request. Their acting credits come from the person page's
+   * own cache (`handlePerson`): free when cached, one charged request otherwise. A title is
+   * returned only when those credits name it.
+   */
+  const cast =
+    page === 1
+      ? await titleCastSearch(trimmed, rows, {
+          performers: () => performers,
+          searchPeople: async (name) =>
+            castSearchResults((await tmdb.searchPeople(name, charge)).results, MAX_CAST_CANDIDATES),
+          credits: async (personId) => {
+            await handlePerson(db, personId, userId);
+            return readCreditedTitles(db, personId);
+          },
+        })
+      : { ids: [] };
+
   // Exact names first, TMDB's order otherwise — see `exactTitleFirst`.
   rows = exactTitleFirst(rows, trimmed);
 
+  // Verified titles lead, as ordinary catalogue rows; the page follows, less any repeat.
+  const verified = new Set(cast.ids);
+  const ids = [...cast.ids, ...(await storeInOrder(db, rows)).filter((id) => !verified.has(id))];
+
   return json({
-    results: await searchResultsFor(db, await storeInOrder(db, rows)),
+    results: await searchResultsFor(db, ids),
     page,
     total_pages: totalPages,
     /** How many exact titles the recovery request added. Zero when it was not made. */
