@@ -482,13 +482,13 @@ export function searchKind(
   charge?: Charge,
   page = 1,
   patience?: RequestPatience,
+  // TMDB's own year filter: the primary release year of a film, the first-air year of a
+  // series. Used only by a search that named a year ("MAD 2023").
+  filters?: { year?: number },
 ): Promise<TmdbSearchPage<TmdbSearchResult>> {
-  return request(
-    `/search/${kind}`,
-    { query, include_adult: 'false', page: String(page) },
-    charge,
-    patience,
-  );
+  const params: Record<string, string> = { query, include_adult: 'false', page: String(page) };
+  if (filters?.year) params[kind === 'movie' ? 'primary_release_year' : 'first_air_date_year'] = String(filters.year);
+  return request(`/search/${kind}`, params, charge, patience);
 }
 
 /**
