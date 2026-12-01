@@ -174,13 +174,23 @@ export async function titleCastSearch(
   query: string,
   rows: readonly { title: string }[],
   provider: TitleCastProvider,
+  // The performers /search/multi already returned on this page: free, and the one place a
+  // performer outside the popular index can turn up without a request (Codex review).
+  pagePeople: readonly CastSearchResult[] = [],
 ): Promise<TitleCastMatch> {
-  if (hasConvincingTitle(rows, query) || !castSplits(query).length) return NONE;
+  const splits = castSplits(query);
+  if (hasConvincingTitle(rows, query) || !splits.length) return NONE;
   try {
-    let found = performerIn(query, await provider.performers());
-    if (found === null && rows.length === 0) {
-      // Page 1 came back with no title at all: the query is not a title as typed, so one
-      // person search is worth spending to find who it ends with.
+    let found = performerIn(query, [...(await provider.performers()), ...pagePeople]);
+    // One person search, only when the page itself says the last word is unexplained:
+    // - no title at all, so the query is not a title as typed; or
+    // - a title named exactly what is left once the name is taken off ("Happy Days" for
+    //   "Happy Days Tamannaah"), so the title is real and only the name is unaccounted for.
+    // A page of unrelated titles spends nothing: that is an ordinary search.
+    const titleOnPage = rows.some((row) =>
+      splits.some((split) => titleKey(row.title) === split.title),
+    );
+    if (found === null && (rows.length === 0 || titleOnPage)) {
       const word = personSearchWord(query);
       if (word) found = performerIn(query, await provider.searchPeople(word));
     }

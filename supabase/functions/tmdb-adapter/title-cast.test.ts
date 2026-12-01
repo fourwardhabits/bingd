@@ -300,3 +300,46 @@ Deno.test(
     assertEquals(creditedAs(credits, 'happy days'), ['a', 'd']);
   },
 );
+
+// ---------------------------------------------------------------------------
+// Page 1 not empty (Codex review question, 2026-12-01)
+// ---------------------------------------------------------------------------
+
+Deno.test(
+  '"Happy Days Tamannaah" when page 1 holds the Happy Days titles: still found, same two requests',
+  async () => {
+    // Before this fix the person search ran only for an empty page, so a TMDB that answered
+    // with the titles named "Happy Days" made the search silently find nothing.
+    const { provider, requests } = stub({ cached: false });
+    const page = [title('Happy Days'), title('Happy Days'), title('Happy Death Day')];
+    const out = await titleCastSearch('Happy Days Tamannaah', page, provider);
+    assertEquals(out.ids, ['happy-days-2007']);
+    assertEquals(requests, ['search/person:tamannaah', `person/${TAMANNAAH.id}`]);
+  },
+);
+
+Deno.test('a page of unrelated titles spends no person search', async () => {
+  const { provider, requests } = stub({ cached: false });
+  const out = await titleCastSearch(
+    'Happy Days Tamannaah',
+    [title('Happy Death Day'), title('Happy Gilmore')],
+    provider,
+  );
+  assertEquals(out.ids, []);
+  assertEquals(requests, []);
+});
+
+Deno.test(
+  'a performer /search/multi already returned is used for free, whatever the titles',
+  async () => {
+    const { provider, requests } = stub({ cached: true });
+    const out = await titleCastSearch(
+      'Happy Days Tamannaah',
+      [title('Happy Death Day'), title('Happy Gilmore')],
+      provider,
+      [TAMANNAAH],
+    );
+    assertEquals(out.ids, ['happy-days-2007']);
+    assertEquals(requests, [], 'identified from the page, credits cached');
+  },
+);

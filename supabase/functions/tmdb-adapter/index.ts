@@ -293,7 +293,10 @@ async function handleSearch(
             await handlePerson(db, personId, userId);
             return readCreditedTitles(db, personId);
           },
-        })
+        }, castSearchResults(
+          answer.results.filter((result) => result.media_type === 'person') as tmdb.TmdbPersonSearchResult[],
+          MAX_CAST_CANDIDATES,
+        ))
       : { ids: [] };
 
   // Exact names first, TMDB's order otherwise — see `exactTitleFirst`.
