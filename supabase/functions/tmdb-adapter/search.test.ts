@@ -44,7 +44,6 @@ const MAD_SERIES = series(33_428, 'MAD', '2010-09-06');
 const MAD_2016 = movie(990_002, 'Mad', '2016-08-01');
 const MAD_2007 = movie(990_003, 'Mad', '2007-05-11', 'fr');
 const HAPPY_DAYS_TELUGU = movie(990_101, 'Happy Days', '2007-10-02', 'te');
-const HAPPY_DAYS_SERIES = series(990_102, 'Happy Days', '1974-01-15');
 
 /** MAD's page 1 as reported: three other exact titles, and the Telugu film not among them. */
 const MAD_MULTI_BURIED = page(
@@ -96,17 +95,6 @@ const MAD_MOVIE_2023 = page(
     movie(980_401, 'Mad Cats', '2023-02-01', 'ja'),
   ],
   1,
-);
-
-const HAPPY_DAYS_MULTI = page(
-  [
-    HAPPY_DAYS_SERIES,
-    movie(980_500, 'Happy Days Are Here Again', '1930-01-01'),
-    ...filler(980_510, 6, 'Happy Death Day'),
-    HAPPY_DAYS_TELUGU,
-    ...filler(980_520, 11, 'Happy Gilmore'),
-  ],
-  3,
 );
 
 /** /search/movie "Happy Days": films only, the Telugu one third. */
