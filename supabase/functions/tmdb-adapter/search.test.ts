@@ -109,6 +109,18 @@ const HAPPY_DAYS_MULTI = page(
   3,
 );
 
+/** /search/movie "Happy Days": films only, the Telugu one third. */
+const HAPPY_DAYS_US_FILM = movie(990_103, 'Happy Days', '1929-09-13');
+const HAPPY_DAYS_MOVIE = page(
+  [
+    HAPPY_DAYS_US_FILM,
+    movie(980_500, 'Happy Days Are Here Again', '1930-01-01'),
+    HAPPY_DAYS_TELUGU,
+    ...filler(980_510, 6, 'Happy Death Day'),
+  ],
+  2,
+);
+
 /** What TMDB answers for a title word it has never seen: nothing. */
 const NOTHING = page([], 1);
 
@@ -213,58 +225,59 @@ Deno.test('the qualified order keeps every row and only moves the named titles',
 // ---------------------------------------------------------------------------
 
 Deno.test(
-  '"MAD Telugu" with the film buried: one extra films request, and it leads',
+  '"MAD Telugu": searched as typed first, then one films request for "MAD"; it leads',
   async () => {
+    // TMDB matches "Telugu" as a title word, so the literal search finds nothing.
     const { provider, calls } = stub({
-      multi: { 'MAD:1': MAD_MULTI_BURIED },
+      multi: { 'MAD Telugu:1': NOTHING },
       movies: { MAD: MAD_MOVIE },
     });
     const out = await searchTitlePage('MAD Telugu', 1, 20, provider, NOW);
+    assertEquals(calls, ['multi:MAD Telugu:1', 'movie:MAD']);
     assertEquals(rankOf(out.rows, MAD_TELUGU), 1);
-    assertEquals(out.recovered, 1);
-    assertEquals(calls, ['multi:MAD:1', 'movie:MAD']);
-    // The other films called MAD are still there, straight after it.
-    assertEquals(titles(out.rows, 4), [
-      'MAD 2023 te',
-      'MAD 2010 en',
-      'Mad 2016 en',
-      'Mad 2007 fr',
-    ]);
-    assertEquals(out.rows.length, 21, 'nothing removed: page 1 plus the one film found');
+    // The other films called MAD follow it: nothing of that name is dropped.
+    assertEquals(titles(out.rows, 3), ['MAD 2023 te', 'Mad 2016 en', 'Mad 2007 fr']);
+    assertEquals(out.recovered, 3);
   },
 );
 
-Deno.test('"MAD Telugu" with the film on page 1: no extra request, and it leads', async () => {
-  const { provider, calls } = stub({ multi: { 'MAD:1': MAD_MULTI_ON_PAGE } });
-  const out = await searchTitlePage('MAD Telugu', 1, 20, provider, NOW);
-  assertEquals(rankOf(out.rows, MAD_TELUGU), 1);
-  assertEquals(calls, ['multi:MAD:1']);
-  assertEquals(out.recovered, 0);
-});
+Deno.test(
+  '"MAD Telugu" when the literal page already has the Telugu film: no extra request',
+  async () => {
+    const { provider, calls } = stub({ multi: { 'MAD Telugu:1': MAD_MULTI_ON_PAGE } });
+    const out = await searchTitlePage('MAD Telugu', 1, 20, provider, NOW);
+    assertEquals(calls, ['multi:MAD Telugu:1']);
+    assertEquals(rankOf(out.rows, MAD_TELUGU), 1);
+    assertEquals(out.rows.length, 20, 'only reordered');
+  },
+);
 
 Deno.test(
   '"MAD 2023": the year goes to TMDB as its own filter, and the 2023 film leads',
   async () => {
     const { provider, calls } = stub({
-      multi: { 'MAD:1': MAD_MULTI_BURIED },
+      multi: { 'MAD 2023:1': NOTHING },
       movies: { 'MAD:2023': MAD_MOVIE_2023 },
     });
     const out = await searchTitlePage('MAD 2023', 1, 20, provider, NOW);
+    assertEquals(calls, ['multi:MAD 2023:1', 'movie:MAD:2023']);
     assertEquals(rankOf(out.rows, MAD_TELUGU), 1);
-    assertEquals(calls, ['multi:MAD:1', 'movie:MAD:2023']);
     // Mad Fate and Mad Cats are 2023 but not called MAD: not added.
     assertEquals(out.recovered, 1);
   },
 );
 
 Deno.test(
-  '"Happy Days Telugu": the Telugu film leads the American series, with no extra request',
+  '"Happy Days Telugu": the Telugu film leads the other film of that name',
   async () => {
-    const { provider, calls } = stub({ multi: { 'Happy Days:1': HAPPY_DAYS_MULTI } });
+    const { provider, calls } = stub({
+      multi: { 'Happy Days Telugu:1': NOTHING },
+      movies: { 'Happy Days': HAPPY_DAYS_MOVIE },
+    });
     const out = await searchTitlePage('Happy Days Telugu', 1, 20, provider, NOW);
+    assertEquals(calls, ['multi:Happy Days Telugu:1', 'movie:Happy Days']);
     assertEquals(rankOf(out.rows, HAPPY_DAYS_TELUGU), 1);
-    assertEquals(rankOf(out.rows, HAPPY_DAYS_SERIES), 2);
-    assertEquals(calls, ['multi:Happy Days:1']);
+    assertEquals(rankOf(out.rows, HAPPY_DAYS_US_FILM), 2);
   },
 );
 
@@ -315,24 +328,39 @@ Deno.test('"Hindi Medium" is searched as typed, in one request', async () => {
 });
 
 Deno.test(
-  'a real title ending in a year keeps first place, with no extra request',
+  'a real title ending in a year is searched as typed and goes the ordinary way (Codex)',
   async () => {
     const ww84 = movie(464_052, 'Wonder Woman 1984', '2020-12-16');
     const { provider, calls } = stub({
       multi: {
-        'Wonder Woman:1': page(
-          [
-            movie(297_762, 'Wonder Woman', '2017-05-30'),
-            series(990_301, 'Wonder Woman', '1975-11-07'),
-            ww84,
-          ],
-          4,
+        'Wonder Woman 1984:1': page(
+          [ww84, movie(990_302, 'Wonder Woman 1984: Behind the Scenes', '2021-01-01')],
+          1,
         ),
       },
+      movies: { 'Wonder Woman:1984': page([], 1) },
     });
     const out = await searchTitlePage('Wonder Woman 1984', 1, 20, provider, NOW);
+    assertEquals(calls, ['multi:Wonder Woman 1984:1'], 'no shortened search, no year filter');
     assertEquals(rankOf(out.rows, ww84), 1);
-    assertEquals(calls, ['multi:Wonder Woman:1']);
+    assertEquals(out.qualifier, null);
+  },
+);
+
+Deno.test(
+  'when the literal page has nothing of its own, its rows all stay and nothing is lost',
+  async () => {
+    // The worst case Codex described: the literal title is not on page 1. The page is still the
+    // literal search's, and the one extra request can only add films above it.
+    const unrelated = page(filler(970_100, 20, 'Wonder Years'), 4);
+    const { provider, calls } = stub({
+      multi: { 'Wonder Woman 1984:1': unrelated },
+      movies: { 'Wonder Woman:1984': page([], 1) },
+    });
+    const out = await searchTitlePage('Wonder Woman 1984', 1, 20, provider, NOW);
+    assertEquals(calls, ['multi:Wonder Woman 1984:1', 'movie:Wonder Woman:1984']);
+    assertEquals(out.rows.length, 20);
+    assertEquals(out.totalPages, 4, 'later pages are the literal query');
   },
 );
 
@@ -357,32 +385,25 @@ Deno.test(
 );
 
 Deno.test(
-  'a qualified search pages through the title, one request a page, never an extra one',
+  'a qualified search pages through the literal query, one request a page, never an extra one',
   async () => {
     const { provider, calls } = stub({
-      multi: { 'MAD:2': page(filler(970_000, 20, 'Mad Page Two'), 12) },
+      multi: { 'MAD Telugu:2': page(filler(970_000, 20, 'Mad Page Two'), 12) },
     });
     const out = await searchTitlePage('MAD Telugu', 2, 20, provider, NOW);
-    assertEquals(calls, ['multi:MAD:2']);
+    assertEquals(calls, ['multi:MAD Telugu:2']);
     assertEquals(out.totalPages, 10, 'capped at MAX_SEARCH_PAGE, as before');
     assertEquals(out.rows.length, 20);
   },
 );
 
-Deno.test('a one-page answer is the whole answer: no extra request', async () => {
-  const { provider, calls } = stub({ multi: { 'MAD:1': page([MAD_SERIES, MAD_2016], 1) } });
-  const out = await searchTitlePage('MAD Telugu', 1, 20, provider, NOW);
-  assertEquals(calls, ['multi:MAD:1']);
-  assertEquals(out.rows.length, 2);
-});
-
 Deno.test('a failed extra request leaves page 1 exactly as answered', async () => {
   const { provider, calls } = stub(
-    { multi: { 'MAD:1': MAD_MULTI_BURIED } },
+    { multi: { 'MAD Telugu:1': MAD_MULTI_BURIED } },
     { moviesFail: true },
   );
   const out = await searchTitlePage('MAD Telugu', 1, 20, provider, NOW);
-  assertEquals(calls, ['multi:MAD:1', 'movie:MAD']);
+  assertEquals(calls, ['multi:MAD Telugu:1', 'movie:MAD']);
   assertEquals(out.recovered, 0);
   assertEquals(out.rows.length, 20);
   assertEquals(titles(out.rows, 1), ['MAD 2010 en']);

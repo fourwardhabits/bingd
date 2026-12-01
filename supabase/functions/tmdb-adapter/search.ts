@@ -63,20 +63,24 @@ const BEST_EFFORT: RequestPatience = { retries: 0, timeoutMs: RECOVERY_TIMEOUT_M
  * most one /search/movie request for a missing exact title (`wantsExactRecovery`), then
  * exact titles first.
  *
- * **A qualified query** ("MAD Telugu", "MAD 2023", see `parseTitleQualifier`) asks TMDB for
- * the title alone, on every page, so pagination is the title's own. TMDB has no idea what
- * "Telugu" means in a title search: "MAD Telugu" matches nothing. Then:
+ * **A qualified query** ("MAD Telugu", "MAD 2023", see `parseTitleQualifier`) is searched
+ * **as typed first**, the same /search/multi request, on every page, as an ordinary query
+ * (Codex review, 2026-12-01). The suffix is only a reading of what was typed, never a reason
+ * to stop asking for it: *Wonder Woman 1984* is a title, and so is anything else ending in a
+ * year or a language word.
  *
- * - The order is `qualifiedTitleOrder`: the literal title typed, then *MAD* in Telugu (or
- *   of 2023), then the other films called *MAD*, then the rest. Nothing is dropped.
- * - On page 1 only, if no title of that name and language or year is on the page and TMDB
- *   has more pages, **one** best-effort /search/movie request, the same request and the
- *   same budget as the exact-title recovery it stands in for. A year goes to TMDB as its
- *   own `primary_release_year` filter. Only titles of that name *and* that language or
- *   year are kept from it.
+ * - If page 1 has a title that accounts for every word typed, the query is a title and goes
+ *   the ordinary way, recovery included. Nothing below happens.
+ * - Otherwise, on page 1 only, **one** best-effort /search/movie request for the title alone
+ *   ("MAD"), a year going to TMDB as its own `primary_release_year` filter. That is the same
+ *   request and the same budget as the exact-title recovery it stands in for. The films
+ *   named the title are added at the top, in `qualifiedTitleOrder`: that language or year
+ *   first, then the other films of that name. Nothing on the page is dropped.
+ * - It is skipped when page 1 already has a title of that name in that language or year;
+ *   the page is then only reordered.
  *
- * So no search makes more than two provider requests on page 1, or more than one on any
- * later page, whichever kind it is.
+ * Later pages are the literal query's own, so pagination is exactly what it was. No search
+ * makes more than two provider requests on page 1, or more than one on any later page.
  */
 export async function searchTitlePage(
   query: string,
@@ -86,44 +90,57 @@ export async function searchTitlePage(
   now: Date = new Date(),
 ): Promise<TitleSearch> {
   const trimmed = query.trim();
-  const qualifier = parseTitleQualifier(trimmed, now);
-  const asked = qualifier ? qualifier.title : trimmed;
-
-  const answer = await provider.multi(asked, page);
+  const answer = await provider.multi(trimmed, page);
   const totalPages = Math.min(Math.max(answer.total_pages ?? 1, 1), MAX_SEARCH_PAGE);
   let rows = normalizeList(answer.results, await provider.genres(answer.results), limit);
 
+  // Read as title + qualifier only when the query as typed found no title of its own.
+  const parsed = parseTitleQualifier(trimmed, now);
+  const qualifier = parsed && !accountsFor(rows, trimmed) ? parsed : null;
+
   let recovered = 0;
-  const wantsMore =
-    page === 1 &&
-    (qualifier
-      ? wantsQualifiedRecovery(trimmed, qualifier, rows, answer.total_pages ?? 1)
-      : wantsExactRecovery(trimmed, rows, answer.total_pages ?? 1));
-  if (wantsMore) {
+  if (page === 1 && qualifier) {
+    if (!rows.some((row) => isQualifiedMatch(row, qualifier))) {
+      try {
+        const movies = await provider.movies(
+          qualifier.title,
+          BEST_EFFORT,
+          qualifier.year ? { year: qualifier.year } : undefined,
+        );
+        const key = titleKey(qualifier.title);
+        const named = movies.results.filter((result) => titleKey(result.title) === key);
+        if (named.length) {
+          const known = new Set(rows.map((row) => `${row.kind}:${row.tmdb_id}`));
+          const extra = qualifiedTitleOrder(
+            normalizeList(named, await provider.genres(named), limit, 'movie').filter(
+              (row) => !known.has(`${row.kind}:${row.tmdb_id}`),
+            ),
+            trimmed,
+            qualifier,
+          );
+          recovered = extra.length;
+          rows = [...extra, ...rows];
+        }
+      } catch (cause) {
+        console.warn('tmdb-adapter qualified retrieval skipped', (cause as Error).message);
+      }
+    }
+  } else if (page === 1 && wantsExactRecovery(trimmed, rows, answer.total_pages ?? 1)) {
     // **Best effort, and never at page 1's expense** (independent review, 2026-09-14). Page
     // 1 has already been paid for and answered; a request refused by the hourly ceiling,
     // timed out or failed any other way leaves that answer exactly as it was.
     try {
-      const movies = await provider.movies(
-        asked,
-        BEST_EFFORT,
-        qualifier?.year ? { year: qualifier.year } : undefined,
-      );
-      const key = titleKey(asked);
-      const named = movies.results.filter((result) => titleKey(result.title) === key);
-      if (named.length) {
+      const movies = await provider.movies(trimmed, BEST_EFFORT);
+      const key = titleKey(trimmed);
+      const exact = movies.results.filter((result) => titleKey(result.title) === key);
+      if (exact.length) {
         const known = new Set(rows.map((row) => `${row.kind}:${row.tmdb_id}`));
-        // An ordinary query caps before the dedup, exactly as it always has. A qualified one
-        // filters by language or year first, so it reads the whole page before capping.
         const extra = normalizeList(
-          named,
-          await provider.genres(named),
-          qualifier ? limit : MAX_RECOVERED,
+          exact,
+          await provider.genres(exact),
+          MAX_RECOVERED,
           'movie',
-        )
-          .filter((row) => !known.has(`${row.kind}:${row.tmdb_id}`))
-          .filter((row) => !qualifier || matchesQualifier(row, qualifier))
-          .slice(0, MAX_RECOVERED);
+        ).filter((row) => !known.has(`${row.kind}:${row.tmdb_id}`));
         recovered = extra.length;
         rows = [...extra, ...rows];
       }
@@ -138,24 +155,18 @@ export async function searchTitlePage(
   return { rows, totalPages, recovered, results: answer.results, qualifier };
 }
 
-/**
- * Whether a qualified search spends its one extra request. Only when page 1 has neither the
- * literal title typed nor a title of that name in that language or year, and TMDB has more
- * pages to have buried it in.
- */
-function wantsQualifiedRecovery(
-  query: string,
-  qualifier: TitleQualifier,
-  rows: readonly TitleRow[],
-  totalPages: number,
-): boolean {
-  if (totalPages <= 1) return false;
-  const literal = titleKey(query);
-  const named = titleKey(qualifier.title);
-  return !rows.some((row) => {
-    const key = titleKey(row.title);
-    return key === literal || (key === named && matchesQualifier(row, qualifier));
+/** Whether a page has a title whose own words include every word typed. */
+function accountsFor(rows: readonly { title: string }[], query: string): boolean {
+  const typed = titleKey(query).split(' ');
+  return rows.some((row) => {
+    const own = new Set(titleKey(row.title).split(' '));
+    return typed.every((word) => own.has(word));
   });
+}
+
+/** A title of the qualifier's name, in its language or from its year. */
+function isQualifiedMatch(row: TitleRow, qualifier: TitleQualifier): boolean {
+  return titleKey(row.title) === titleKey(qualifier.title) && matchesQualifier(row, qualifier);
 }
 
 /**
