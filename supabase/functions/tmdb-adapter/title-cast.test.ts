@@ -8,6 +8,7 @@ import {
   namesPerson,
   personSearchWord,
   titleCastSearch,
+  withinDeadline,
   type CreditedTitle,
   type TitleCastProvider,
 } from './title-cast.ts';
@@ -343,3 +344,34 @@ Deno.test(
     assertEquals(requests, [], 'identified from the page, credits cached');
   },
 );
+
+// ---------------------------------------------------------------------------
+// Bounded in time (Codex review, 2026-12-01)
+// ---------------------------------------------------------------------------
+
+Deno.test('a fallback that never answers costs page 1 the deadline and no more', async () => {
+  const stalled: TitleCastProvider = {
+    performers: () => Promise.resolve(INDEX),
+    searchPeople: () => new Promise(() => {}),
+    credits: () => new Promise(() => {}),
+  };
+  const started = Date.now();
+  const out = await withinDeadline(titleCastSearch('Dune Zendaya', [], stalled), 50, {
+    ids: [] as string[],
+    person: null,
+    title: null,
+  });
+  assertEquals(out.ids, []);
+  const waited = Date.now() - started;
+  assertEquals(waited >= 45 && waited < 1_000, true, `waited ${waited}ms`);
+});
+
+Deno.test('a fallback that answers in time is not cut short', async () => {
+  const { provider } = stub({ cached: true });
+  const out = await withinDeadline(titleCastSearch('Dune Zendaya', [], provider), 1_000, {
+    ids: [] as string[],
+    person: null,
+    title: null,
+  });
+  assertEquals(out.ids, ['dune-2021']);
+});

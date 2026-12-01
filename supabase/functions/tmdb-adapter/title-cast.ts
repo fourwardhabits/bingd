@@ -205,3 +205,12 @@ export async function titleCastSearch(
     return NONE;
   }
 }
+
+/** `work`'s answer, or `fallback` if it has not answered within `ms`. Never rejects on time. */
+export function withinDeadline<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+}

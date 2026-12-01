@@ -105,7 +105,7 @@ import {
   type WatchAvailability,
 } from './normalize.ts';
 import * as tmdb from './tmdb.ts';
-import { titleCastSearch } from './title-cast.ts';
+import { titleCastSearch, withinDeadline } from './title-cast.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -285,19 +285,31 @@ async function handleSearch(
    */
   const cast =
     page === 1
-      ? await titleCastSearch(trimmed, rows, {
-          performers: () => performers,
-          searchPeople: async (name) =>
-            castSearchResults((await tmdb.searchPeople(name, charge)).results, MAX_CAST_CANDIDATES),
-          credits: async (personId) => {
-            await handlePerson(db, personId, userId);
-            return readCreditedTitles(db, personId);
-          },
-        }, castSearchResults(
-          answer.results.filter((result) => result.media_type === 'person') as tmdb.TmdbPersonSearchResult[],
-          MAX_CAST_CANDIDATES,
-        ))
-      : { ids: [] };
+      ? await withinDeadline(
+          titleCastSearch(
+            trimmed,
+            rows,
+            {
+              performers: () => performers,
+              searchPeople: async (name) =>
+                castSearchResults(
+                  (await tmdb.searchPeople(name, charge, CAST_PATIENCE)).results,
+                  MAX_CAST_CANDIDATES,
+                ),
+              credits: async (personId) => {
+                await handlePerson(db, personId, userId, CAST_PATIENCE);
+                return readCreditedTitles(db, personId);
+              },
+            },
+            castSearchResults(
+              answer.results.filter((result) => result.media_type === 'person') as tmdb.TmdbPersonSearchResult[],
+              MAX_CAST_CANDIDATES,
+            ),
+          ),
+          CAST_DEADLINE_MS,
+          { ids: [] as string[], person: null, title: null },
+        )
+      : { ids: [] as string[] };
 
   // Exact names first, TMDB's order otherwise — see `exactTitleFirst`.
   rows = exactTitleFirst(rows, trimmed);
@@ -340,6 +352,16 @@ async function handleSearch(
         : [],
   });
 }
+
+/**
+ * The title + cast fallback's patience (Codex review, 2026-12-01). It is optional enrichment of
+ * a page that has already been answered, so like the exact-title recovery it gets one attempt
+ * per request and a short timeout, and the whole of it a deadline: a slow or failing provider
+ * costs page 1 at most `CAST_DEADLINE_MS`, never the defaults' three attempts of eight seconds.
+ */
+// Three seconds: the exact-title recovery's own timeout (`RECOVERY_TIMEOUT_MS`).
+const CAST_PATIENCE: tmdb.RequestPatience = { retries: 0, timeoutMs: 3_000 };
+const CAST_DEADLINE_MS = 4_000;
 
 /** How many performers a title search hands back. The client shows at most three. */
 const MAX_SEARCH_PEOPLE = 5;
@@ -945,7 +967,13 @@ async function handleWatchProviders(
  * of the reader's own catalogue: what it lists is now what TMDB knows, and opening
  * one of them is not an import step.
  */
-async function handlePerson(db: Db, personId: number, userId: string) {
+async function handlePerson(
+  db: Db,
+  personId: number,
+  userId: string,
+  // The person page waits with the defaults; the title + cast search passes `CAST_PATIENCE`.
+  patience?: tmdb.RequestPatience,
+) {
   // Atomic, and it subsumes the freshness check: losing means either the row is
   // already good or somebody else is fetching it, and neither wants a second request.
   if (!(await claimPerson(db, personId))) {
@@ -953,7 +981,7 @@ async function handlePerson(db: Db, personId: number, userId: string) {
   }
 
   const charge = chargeTo(db, userId);
-  const detail = await tmdb.personDetail(personId, charge);
+  const detail = await tmdb.personDetail(personId, charge, patience);
   const genres = await tmdb.genreNames(
     charge,
     tmdb.genreIdsOf([
