@@ -860,6 +860,24 @@ describe('the refined person page', () => {
     expect(view.queryByText(/Los Angeles/)).toBeNull();
   });
 
+  it('keeps the filter beside Movies when Cast is the only role, without a blank toolbar row', async () => {
+    const view = await open();
+    const header = within(view.getByTestId('filmography-header-trailing'));
+    expect(header.getByTestId('filmography-medium')).toBeTruthy();
+    expect(header.getByTestId('filmography-filter-sort')).toBeTruthy();
+    expect(view.queryByTestId('filmography-controls')).toBeNull();
+    expect(view.queryByRole('tab', { name: 'Crew' })).toBeNull();
+
+    // Both controls remain reachable; the 44pt filter target is no longer on its own row.
+    const narrow = expectRowFitsNarrow(view.getByTestId, 'filmography-header');
+    expect(narrow.targets.map((target) => target.label)).toEqual([
+      'Showing Movies',
+      'Filters and sort. Sorted by Popular. No filters',
+    ]);
+    await fireEvent.press(header.getByTestId('filmography-filter-sort'));
+    expect(await view.findByTestId('filmography-sort-section')).toBeTruthy();
+  });
+
   it('heads the filmography at the large section size, Cast | Crew as the page’s navigation', async () => {
     tableRows.person_cache = [
       {
@@ -1385,7 +1403,7 @@ describe('critical data first', () => {
 
 
 /**
- * **The filmography's spacing, by token** (FU1113-C): `theme.layout.section.above` between
+ * **The two-role filmography's spacing, by token** (FU1113-C): `theme.layout.section.above` between
  * the biography (or the identity) and FILMOGRAPHY, `headingToControls` from the heading row
  * to Cast / Crew, `controlsToContent` from the controls to the first credit — the same
  * with a long biography, a short one, or none.
