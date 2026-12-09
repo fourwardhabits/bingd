@@ -80,14 +80,10 @@ import {
   castSearchResults,
   peopleIndexEntries,
   rankCast,
-  exactTitleFirst,
-  titleKey,
-  wantsExactRecovery,
   creditsFacet,
   videosFacet,
   episodesOf,
   fromMovieDetail,
-  fromSearchResult,
   fromSeasonDetail,
   fromSeriesDetail,
   movieReleaseObservation,
@@ -104,6 +100,7 @@ import {
   type WatchAvailability,
 } from './normalize.ts';
 import * as tmdb from './tmdb.ts';
+import { MAX_SEARCH_PAGE, normalizeList, searchTitlePage } from './search.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -226,55 +223,13 @@ async function handleSearch(
   // Started beside the provider request rather than after it: a database read, bounded by
   // its own deadline, so it adds no waiting a search did not already do.
   const performers = page === 1 ? popularPerformers(db) : Promise.resolve([]);
-  const answer = await tmdb.searchMulti(trimmed, charge, page);
-  const totalPages = Math.min(Math.max(answer.total_pages ?? 1, 1), MAX_SEARCH_PAGE);
-
-  let rows = normalizeList(answer.results, await tmdb.genreNames(charge, tmdb.genreIdsOf(answer.results)), limit);
-
-  /**
-   * **The exact title, recovered with at most one more request, on page 1 only.**
-   *
-   * Measured on staging: "Don" put *Don* (2006) at position 47 of /search/multi, page 3,
-   * behind a page of *Don Juan* and *Don't …*; /search/movie put it at position 16 of page
-   * 1. So when page 1 has no exact title and the query is a whole word those other titles
-   * are built from (`wantsExactRecovery`), one /search/movie page is read and **only its
-   * exact matches** are kept. Nothing else from it is added, so the list is the same list
-   * with the missing title found, not a second search mixed in.
-   *
-   * Films only: the TV endpoint did not have the exact series on page 1 either ("Don" TV is
-   * on page 3), so a second extra request there would buy nothing measured.
-   */
-  let recovered = 0;
-  if (page === 1 && wantsExactRecovery(trimmed, rows, answer.total_pages ?? 1)) {
-    // **Best effort, and never at page 1's expense** (independent review). Page 1 has
-    // already been paid for and answered; a recovery that is refused by the hourly ceiling,
-    // times out or fails any other way leaves that answer exactly as it was. One attempt,
-    // three seconds: a slow provider costs a search that much and no more.
-    try {
-      const movies = await tmdb.searchKind('movie', trimmed, charge, 1, {
-        retries: 0,
-        timeoutMs: RECOVERY_TIMEOUT_MS,
-      });
-      const key = titleKey(trimmed);
-      const exact = movies.results.filter((result) => titleKey(result.title) === key);
-      if (exact.length) {
-        const known = new Set(rows.map((row) => `${row.kind}:${row.tmdb_id}`));
-        const extra = normalizeList(
-          exact,
-          await tmdb.genreNames(charge, tmdb.genreIdsOf(exact)),
-          MAX_RECOVERED,
-          'movie',
-        ).filter((row) => !known.has(`${row.kind}:${row.tmdb_id}`));
-        recovered = extra.length;
-        rows = [...extra, ...rows];
-      }
-    } catch (cause) {
-      console.warn('tmdb-adapter exact-title recovery skipped', (cause as Error).message);
-    }
-  }
-
-  // Exact names first, TMDB's order otherwise — see `exactTitleFirst`.
-  rows = exactTitleFirst(rows, trimmed);
+  // The provider half, including the one bounded extra request on page 1 (the exact-title
+  // recovery, or a qualified search's retrieval): see `searchTitlePage` in search.ts.
+  const { rows, totalPages, recovered, results } = await searchTitlePage(trimmed, page, limit, {
+    multi: (text, n) => tmdb.searchMulti(text, charge, n),
+    movies: (text, patience, filters) => tmdb.searchKind('movie', text, charge, 1, patience, filters),
+    genres: (list) => tmdb.genreNames(charge, tmdb.genreIdsOf(list)),
+  });
 
   return json({
     results: await searchResultsFor(db, await storeInOrder(db, rows)),
@@ -301,7 +256,7 @@ async function handleSearch(
         ? rankCast(
             trimmed,
             castSearchResults(
-              answer.results.filter((result) => result.media_type === 'person') as tmdb.TmdbPersonSearchResult[],
+              results.filter((result) => result.media_type === 'person') as tmdb.TmdbPersonSearchResult[],
               MAX_CAST_CANDIDATES,
             ),
             await performers,
@@ -417,50 +372,6 @@ async function refreshPopularPerformers(db: Db): Promise<number> {
   return people.length;
 }
 
-/**
- * The deepest search page a reader can scroll to: ten pages, two hundred results.
- *
- * Every page is a charged request a reader asked for by reaching the end of the list, so
- * this is a bound on a runaway, not a budget anybody spends. Past it the list ends.
- */
-const MAX_SEARCH_PAGE = 10;
-
-/** At most this many exact titles are added by the recovery request. */
-const MAX_RECOVERED = 5;
-
-/** How long the best-effort recovery request may take before page 1 is answered without it. */
-const RECOVERY_TIMEOUT_MS = 3_000;
-
-/**
- * Search-shaped results into title rows, deduplicated and capped.
- *
- * The dedup is not tidiness: /search/multi can repeat an id across media types, and
- * a trending page can repeat one outright. Either way the upsert would hit the same
- * row twice in one statement, which Postgres refuses with "ON CONFLICT DO UPDATE
- * command cannot affect row a second time".
- */
-function normalizeList(
-  results: tmdb.TmdbSearchResult[],
-  genres: Map<number, string>,
-  limit: number,
-  // The kind to fall back on when the response omits `media_type`, which the
-  // single-kind endpoints are entitled to do and /movie/{id}/recommendations always
-  // does. Omitted for /search/multi, where a missing type means a person.
-  assume?: 'movie' | 'tv',
-): TitleRow[] {
-  const rows: TitleRow[] = [];
-  const seen = new Set<string>();
-  for (const result of results) {
-    const row = fromSearchResult(result, genres, assume);
-    if (!row) continue;
-    const key = `${row.kind}:${row.tmdb_id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    rows.push(row);
-    if (rows.length >= limit) break;
-  }
-  return rows;
-}
 
 /**
  * Writes the rows and hands back their Bingd ids in the order TMDB gave them.
