@@ -429,6 +429,19 @@ export default function PersonScreen() {
   // else's request is in flight, `usePerson` is polling for its result, and showing
   // "nothing here yet" in the meantime is what independent review 13 found two concurrent
   // readers stuck on.
+  // One role: keep the filter beside Movies/TV so it never occupies an orphan toolbar row.
+  // Two roles: it stays opposite Cast/Crew, sharing their second control row.
+  const filterButton = roleCredits.length > 1 ? (
+    <FilterIconButton
+      activeCount={decades.length ? 1 : 0}
+      accessibilityLabel={filterSortSpoken(axes, activeSort, decades.length ? 1 : 0)}
+      announceCount={false}
+      accessibilityHint="Opens the sort order and filters"
+      onPress={() => setFiltering(true)}
+      testID="filmography-filter-sort"
+    />
+  ) : null;
+
   const loading = person.isPending || awaitingClaim || (fetching && !detail);
   /**
    * The name and portrait the reader tapped on a cast rail or in people search, drawn while
@@ -562,15 +575,16 @@ export default function PersonScreen() {
                   this is their work, all of it that was kept, in an order the reader can
                   choose. */}
               {/**
-               * **The filmography's two control rows** (FU1113-C).
+               * **The filmography's controls** (FU1113-C).
                *
                *     FILMOGRAPHY                                  Movies ▾   ← what kind of work
                *     Cast   Crew                                        ⚙    ← whose half, and how
                *
-               * Row 1 is the large section heading with the Movies / TV selector opposite;
-               * row 2 is Cast / Crew as quiet text tabs with the Filters & Sort icon
-               * opposite. Both are `BrowseControlsRow`, so on a 320pt phone at the largest
-               * text size the controls keep their targets and the left side gives way.
+               * Row 1 is the heading and Movies / TV selector. When both Cast and Crew
+               * exist, row 2 holds their tabs opposite Filters & Sort. For a single
+               * role, the filter joins Movies / TV in row 1 instead of creating an
+               * otherwise empty second row. `BrowseControlsRow` keeps 44pt targets
+               * and lets the heading truncate on a narrow screen.
                * There is no All: one medium at a time. The sort (Popular, Release date,
                * Highest rated (TMDB)) and the Decade filter live in the icon's sheet; every
                * note about what TMDB kept is unchanged.
@@ -590,7 +604,8 @@ export default function PersonScreen() {
                 }
                 trailing={
                   roleCredits.length ? (
-                    <MediumSelector
+                    <>
+                      <MediumSelector
                       size="filter"
                       value={shownMedium}
                       options={MEDIUM_CHOICES}
@@ -603,12 +618,14 @@ export default function PersonScreen() {
                         setDecades([]);
                         setShown(PAGE);
                       }}
-                    />
+                      />
+                      {!(hasCast && hasCrew) ? filterButton : null}
+                    </>
                   ) : undefined
                 }
               />
 
-              {(hasCast && hasCrew) || roleCredits.length > 1 ? (
+              {hasCast && hasCrew ? (
                 <View style={styles.controls}>
                   <BrowseControlsRow
                     testID="filmography-controls"
@@ -635,16 +652,7 @@ export default function PersonScreen() {
                       ) : undefined
                     }
                     trailing={
-                      roleCredits.length > 1 ? (
-                        <FilterIconButton
-                          activeCount={decades.length ? 1 : 0}
-                          accessibilityLabel={filterSortSpoken(axes, activeSort, decades.length ? 1 : 0)}
-                          announceCount={false}
-                          accessibilityHint="Opens the sort order and filters"
-                          onPress={() => setFiltering(true)}
-                          testID="filmography-filter-sort"
-                        />
-                      ) : undefined
+                      filterButton
                     }
                   />
                 </View>
