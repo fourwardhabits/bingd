@@ -606,18 +606,18 @@ export default function PersonScreen() {
                   roleCredits.length ? (
                     <>
                       <MediumSelector
-                      size="filter"
-                      value={shownMedium}
-                      options={MEDIUM_CHOICES}
-                      accessibilityHint="Choose Movies or TV"
-                      testID="filmography-medium"
-                      onChange={(next) => {
-                        setMedium(next);
-                        // A different list: its first page, and no decade chosen over the
-                        // other medium (it may have nothing in it here). The order is kept.
-                        setDecades([]);
-                        setShown(PAGE);
-                      }}
+                        size="filter"
+                        value={shownMedium}
+                        options={MEDIUM_CHOICES}
+                        accessibilityHint="Choose Movies or TV"
+                        testID="filmography-medium"
+                        onChange={(next) => {
+                          setMedium(next);
+                          // A different list: its first page, and no decade chosen over the
+                          // other medium (it may have nothing in it here). The order is kept.
+                          setDecades([]);
+                          setShown(PAGE);
+                        }}
                       />
                       {!(hasCast && hasCrew) ? filterButton : null}
                     </>
