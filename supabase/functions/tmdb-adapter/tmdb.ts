@@ -633,8 +633,12 @@ export type TmdbPersonDetail = {
   };
 };
 
-export function personDetail(id: number, charge?: Charge): Promise<TmdbPersonDetail> {
-  return request(`/person/${id}`, { append_to_response: 'combined_credits' }, charge);
+export function personDetail(
+  id: number,
+  charge?: Charge,
+  patience?: RequestPatience,
+): Promise<TmdbPersonDetail> {
+  return request(`/person/${id}`, { append_to_response: 'combined_credits' }, charge, patience);
 }
 
 /**
@@ -657,8 +661,9 @@ export type TmdbPersonSearchResult = {
 export function searchPeople(
   query: string,
   charge?: Charge,
+  patience?: RequestPatience,
 ): Promise<{ results: TmdbPersonSearchResult[] }> {
-  return request('/search/person', { query, include_adult: 'false', page: '1' }, charge);
+  return request('/search/person', { query, include_adult: 'false', page: '1' }, charge, patience);
 }
 
 /**
