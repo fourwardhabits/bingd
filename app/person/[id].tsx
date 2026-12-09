@@ -425,10 +425,6 @@ export default function PersonScreen() {
     );
   };
 
-  // `claimed` counts as loading, and that is the point of carrying it up here: somebody
-  // else's request is in flight, `usePerson` is polling for its result, and showing
-  // "nothing here yet" in the meantime is what independent review 13 found two concurrent
-  // readers stuck on.
   // One role: keep the filter beside Movies/TV so it never occupies an orphan toolbar row.
   // Two roles: it stays opposite Cast/Crew, sharing their second control row.
   const filterButton = roleCredits.length > 1 ? (
@@ -442,6 +438,10 @@ export default function PersonScreen() {
     />
   ) : null;
 
+  // `claimed` counts as loading, and that is the point of carrying it up here: somebody
+  // else's request is in flight, `usePerson` is polling for its result, and showing
+  // "nothing here yet" in the meantime is what independent review 13 found two concurrent
+  // readers stuck on.
   const loading = person.isPending || awaitingClaim || (fetching && !detail);
   /**
    * The name and portrait the reader tapped on a cast rail or in people search, drawn while
@@ -651,9 +651,7 @@ export default function PersonScreen() {
                         </View>
                       ) : undefined
                     }
-                    trailing={
-                      filterButton
-                    }
+                    trailing={filterButton}
                   />
                 </View>
               ) : null}
