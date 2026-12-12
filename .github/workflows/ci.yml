@@ -101,3 +101,11 @@ jobs:
       - run: npx deno lint --config supabase/functions/push-sender/deno.json supabase/functions/push-sender
 
       - run: npx deno test --config supabase/functions/push-sender/deno.json --allow-net supabase/functions/push-sender
+
+      # The title-page Similar blend (#398): its property tests are the automated guard
+      # against a language-first or unbounded ranking. Only the blend's own file, so this
+      # step does not start gating every adapter test at once.
+      - run: npx deno test --config supabase/functions/tmdb-adapter/deno.json supabase/functions/tmdb-adapter/similar-title.test.ts
+
+      # And the #398 eval harness, offline against a fake TMDB.
+      - run: node --test scripts/rec-eval/similar-eval.test.mjs

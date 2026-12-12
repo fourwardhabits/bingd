@@ -168,7 +168,7 @@ describe('the expiry comes from configuration', () => {
    * whole value instead of merging into it, and a subset assertion would not see it.
    * The cost is that every migration adding a TTL updates this fixture — which is
    * the point. `reviews` and `person` were added by 20260817000500, `popular_people` by
-   * 20260919000100.
+   * 20260919000100, `similar_title` by 20261212000100.
    */
   it('leaves the existing facet TTLs alone', async () => {
     const t = await createTestDb();
@@ -184,6 +184,7 @@ describe('the expiry comes from configuration', () => {
         popular_people: 48,
         reviews: 24,
         similar: 168,
+        similar_title: 168,
         trending: 6,
       });
     } finally {
