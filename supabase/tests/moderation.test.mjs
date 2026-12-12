@@ -463,6 +463,9 @@ describe('the guard is wired in, not merely present', () => {
    * inspect the body for anything except the guard call.
    */
   const READ_ONLY = [
+    // 20261203000100. One film's release facts for its title page: `language sql stable`,
+    // writes nothing; the only personal fact is the caller's own region.
+    'title_release_status',
     /**
      * 20261020000100. The titles behind one grouped ranking post — `language sql stable`,
      * writes nothing, and gated on `can_view_profile` for the post's actor. A suspended

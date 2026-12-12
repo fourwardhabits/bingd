@@ -2222,6 +2222,83 @@ describe('who I watched with', () => {
     expect(callsTo('log_watched')[0][1].p_watched_on).toBeNull();
   });
 
+  /**
+   * **Close and Android Back from the picker return to the sheet** (founder QA,
+   * 2026-11-29): on the post-rank sheet, with its score, the picker is folded away and the
+   * selections and the ranking stay exactly as they were; only a second Close leaves.
+   */
+  describe('leaving the picker', () => {
+    const placed = { score: 8.7, position: 3, category: 'movies' as const };
+
+    const openPostRankWho = async (onClose: jest.Mock) => {
+      const sheet = await open(filmA, { postRank: placed, onClose });
+      await waitFor(() =>
+        expect(sheet.getByLabelText('Who I watched with').props.accessibilityState.disabled).toBe(
+          false,
+        ),
+      );
+      await fireEvent.press(sheet.getByRole('button', { name: 'Who I watched with' }));
+      await waitFor(() => expect(sheet.getByLabelText('Anna')).toBeTruthy());
+      await fireEvent.press(sheet.getByLabelText('Anna'));
+      await waitFor(() => expect(callsTo('set_watch_tags')).toHaveLength(1));
+      return sheet;
+    };
+
+    it('Close folds the picker away and keeps the sheet, its ranking and the choice', async () => {
+      withPeople([person('u1', 'Anna'), person('u2', 'Raj')].flat());
+      const onClose = jest.fn();
+      const sheet = await openPostRankWho(onClose);
+
+      await fireEvent.press(sheet.getByRole('button', { name: 'Close' }));
+
+      expect(onClose).not.toHaveBeenCalled();
+      expect(sheet.queryByLabelText('Anna')).toBeNull();
+      expect(sheet.getByText('Ranked')).toBeTruthy();
+      expect(sheet.getByText('#3 in Movies')).toBeTruthy();
+      // The tick stands: nothing was undone or re-sent, and the row says who.
+      expect(callsTo('set_watch_tags')).toHaveLength(1);
+      expect(callsTo('set_watch_tags')[0][1].p_tagged_ids).toEqual(['u1']);
+      await waitFor(() =>
+        expect(sheet.getByRole('button', { name: 'Who I watched with' })).toBeTruthy(),
+      );
+      // No ranking call of any kind: the placement is untouched.
+      expect(callsTo('rank_start')).toHaveLength(0);
+      expect(callsTo('rank_unrank')).toHaveLength(0);
+
+      // Reopening shows the choice still made.
+      await fireEvent.press(sheet.getByRole('button', { name: 'Who I watched with' }));
+      await waitFor(() => expect(sheet.getByLabelText('Anna')).toBeTruthy());
+      expect(sheet.getByLabelText('Anna').props.accessibilityState).toMatchObject({
+        checked: true,
+      });
+    });
+
+    it('Android Back (the sheet’s onRequestClose) does the same', async () => {
+      withPeople([person('u1', 'Anna')].flat());
+      const onClose = jest.fn();
+      const sheet = await openPostRankWho(onClose);
+
+      // Sheet routes the hardware back button through the Modal's own onRequestClose.
+      const modal = sheet.root!.queryAll((node) => node.type === 'Modal')[0];
+      await fireEvent(modal!, 'requestClose');
+
+      expect(onClose).not.toHaveBeenCalled();
+      expect(sheet.queryByLabelText('Anna')).toBeNull();
+      expect(sheet.getByText('Ranked')).toBeTruthy();
+    });
+
+    it('a second Close, with the picker folded, leaves as before', async () => {
+      withPeople([person('u1', 'Anna')].flat());
+      const onClose = jest.fn();
+      const sheet = await openPostRankWho(onClose);
+
+      await fireEvent.press(sheet.getByRole('button', { name: 'Close' }));
+      await fireEvent.press(sheet.getByRole('button', { name: 'Close' }));
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('untags on a second tap', async () => {
     withPeople([person('u1', 'Anna')].flat());
     const sheet = await openWho();
