@@ -184,3 +184,22 @@ test('B401: the baseline keeps only rows storage keeps', async () => {
   const { rows } = await run([CAMPUS], { '/movie/1': { ...DETAIL, recommendations: { results: recs } } });
   assert.deepEqual(rows[0].before.titles, ['Noise 2 (2010, en)']);
 });
+
+test('B401: a same-id row contradicting the label is conflicting evidence, not a hit', async () => {
+  const label = { title: 'Old Campus', year: 2007, lang: 'te' };
+  for (const wrong of [{ title: 'Other Movie', original_title: 'Other Movie' }, { release_date: '1997-01-01' }, { original_language: 'en' }]) {
+    const result = await run([{ ...CAMPUS, expect: [label] }], { '/discover/movie': { results: [{ ...KIN, ...wrong }] } });
+    const [e] = result.rows[0].expected;
+    assert.equal(e.inAfter, false, JSON.stringify(wrong));
+    assert.equal(e.diagnosis, 'conflict', JSON.stringify(wrong));
+    assert.equal(result.complete, false, JSON.stringify(wrong));
+  }
+});
+
+test('B401: a nameless same-kind adult flag removes that id from ranking and diagnosis', async () => {
+  const result = await run([{ ...CAMPUS, expect: [{ title: 'Old Campus', year: 2007, lang: 'te' }] }],
+    { '/movie/1': { ...DETAIL, recommendations: { results: NOISE }, similar: { results: [{ id: KIN.id, adult: true }] } } });
+  const [e] = result.rows[0].expected;
+  assert.equal(e.inAfter, false);
+  assert.notEqual(e.diagnosis, 'ranking');
+});

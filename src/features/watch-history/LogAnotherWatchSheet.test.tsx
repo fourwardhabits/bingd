@@ -262,6 +262,37 @@ describe('the note this viewing keeps', () => {
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps a tagged person who is no longer taggable removable, without their name', async () => {
+    let n = 0;
+    mockNewOperationId.mockImplementation(() => `op-${(n += 1)}`);
+    mockPeople = [{ id: 'u1', username: 'anna', name: 'Anna', avatarUri: null }];
+    mockRewatch.mockImplementationOnce(() => {
+      mockPeople = [];
+      return Promise.resolve({
+        outcome: 'failed',
+        message: 'Someone you tagged can no longer be tagged. Remove them to save this watch.',
+      }) as never;
+    });
+
+    const view = await draw();
+    await fireEvent.press(view.getByLabelText(/^Note/));
+    await fireEvent.changeText(view.getByPlaceholderText('What did you think?'), 'Held up.');
+    await fireEvent.press(view.getByLabelText(/Who I watched with/));
+    await fireEvent.press(view.getByLabelText('Anna'));
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(view.getByTestId('rewatch-error')).toBeTruthy());
+    expect(view.queryByText('Anna')).toBeNull();
+    await fireEvent.press(view.getByLabelText('Remove Unavailable person'));
+    expect(view.queryByLabelText('Remove Unavailable person')).toBeNull();
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalledTimes(2));
+    expect(mockRewatch.mock.calls[1]![0]).toMatchObject({
+      operationId: 'op-2',
+      companionIds: [],
+      note: 'Held up.',
+    });
+  });
+
   it('refreshes after an uncertain failure and never ranks', async () => {
     mockRewatch.mockImplementationOnce(
       () => Promise.resolve({ outcome: 'failed', message: 'Network error', changed: true }) as never,

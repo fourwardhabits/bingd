@@ -220,20 +220,23 @@ export async function runEval({ tmdb, set = EVAL_SET, log = () => {} } = {}) {
         continue;
       }
       const id = label.hit.id;
-      const has = (list) => storableIn('movie', list).some((r) => r.id === id);
+      // Verify each occurrence before deduplication. Contradictory identities invalidate the run.
+      const evidence = (list) => storableIn('movie', list).filter((r) => r.id === id && !r.adult && !adult.has(r.id));
+      const conflicts = (list) => evidence(list).some((r) => !matches(r, want));
+      const has = (list) => evidence(list).some((r) => matches(r, want));
+      const pool = Object.values(b.legs).flat();
+      let deeper = [];
+      if (!has(after) && !has(pool)) {
+        deeper = (await Promise.all(['recommendations', 'similar'].map((l) => tmdb.get(`/movie/${hit.id}/${l}`, { page: 2 })))).flatMap((p) => p.results ?? []);
+      }
+      if (conflicts(pool) || conflicts(deeper)) {
+        expected.push({ want, id, error: `conflicting evidence for TMDB ${id}`, inBefore: false, inAfter: false, diagnosis: 'conflict', page2: false });
+        continue;
+      }
       const inBefore = has(before);
       const inAfter = has(after);
-      let diagnosis = 'hit';
-      let page2 = false;
-      if (!inAfter) {
-        // Ranking only if the production pool (the adapter's page-1 lists) held it.
-        diagnosis = has([...b.byId.values()]) ? 'ranking' : 'recall';
-        if (diagnosis === 'recall') {
-          const deeper = await Promise.all(['recommendations', 'similar'].map((l) => tmdb.get(`/movie/${hit.id}/${l}`, { page: 2 })));
-          page2 = deeper.some((p) => has(p.results ?? []));
-        }
-      }
-      expected.push({ want, id, inBefore, inAfter, diagnosis, page2 });
+      const diagnosis = inAfter ? 'hit' : has(pool) ? 'ranking' : 'recall';
+      expected.push({ want, id, inBefore, inAfter, diagnosis, page2: has(deeper) });
     }
 
     rows.push({

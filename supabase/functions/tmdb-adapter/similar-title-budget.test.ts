@@ -74,3 +74,12 @@ Deno.test('B401: only named rows of the route kind are blended and cached', asyn
   const tv = fake({ keywords: false, language: null, kind: 'tv', recs: [named(9_000_401, { title: undefined, name: 'Series' }), named(9_000_402)] });
   assertEquals((await fillTitleBlend(9_000_001, tv.provider)).entries.map((r) => r.id), [9_000_401]);
 });
+
+Deno.test('B401: a same-kind adult flag removes the id even when nameless; another kind does not', async () => {
+  const recs = [
+    named(9_000_501), { id: 9_000_501, adult: true }, named(9_000_502),
+    named(9_000_503), { id: 9_000_503, adult: true, media_type: 'tv' },
+  ];
+  const { provider } = fake({ keywords: false, language: null, recs });
+  assertEquals((await fillTitleBlend(9_000_001, provider)).entries.map((r) => r.id), [9_000_502, 9_000_503]);
+});

@@ -100,6 +100,12 @@ export function LogAnotherWatchSheet({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // A chosen person who is no longer taggable (a lapsed follow) stays removable as an anonymous
+  // chip: no stale name, and gone once deselected.
+  const unavailable = companions
+    .filter((id) => !(people.data ?? []).some((person) => person.id === id))
+    .map((id) => ({ id, name: 'Unavailable person', username: '', avatarUri: null }));
+
   const basis = ((): Exclude<WatchBasis, 'diary'> => {
     if (date === null) return 'none';
     return chosen ? 'reader' : 'today_default';
@@ -194,7 +200,7 @@ export function LogAnotherWatchSheet({
             setDate(iso);
             setChosen(true);
           }}
-          people={taggableWith(people.data ?? [], [])}
+          people={taggableWith(people.data ?? [], unavailable)}
           peopleLoading={people.isPending}
           companionIds={companions}
           onToggleCompanion={(id) =>

@@ -165,7 +165,8 @@ export function storableIn<E extends BlendEntry>(kind: 'movie' | 'tv', list: rea
   const field = kind === 'movie' ? 'title' : 'name';
   return (list ?? []).filter((r) => {
     const label = r?.[field];
-    return (r?.media_type ?? kind) === kind && typeof label === 'string' && label.trim() !== '';
+    // A same-kind adult flag must reach adultIds even without a label. No flagged ID ranks.
+    return (r?.media_type ?? kind) === kind && (Boolean(r?.adult) || (typeof label === 'string' && label.trim() !== ''));
   });
 }
 
