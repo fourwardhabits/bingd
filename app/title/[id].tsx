@@ -129,6 +129,8 @@ import {
   useTitleRecommendations,
   type TitleRecommendation,
 } from '@/features/recommendations/use-title-recommendations';
+import { ReleaseStatusCard } from '@/features/title/ReleaseStatusCard';
+import { releaseStatusKey, useReleaseStatus } from '@/features/title/use-release-status';
 import { compactName } from '@/lib/titles';
 import {
   Avatar,
@@ -746,6 +748,12 @@ export default function TitleScreen() {
       // asked for. Reading it off the seasons let a one-season show vouch for a list it
       // had never re-read — see `seasonListIsStale`.
       seasonListIsStale(seasons.data ?? [], data?.title?.fetched_at ?? null));
+  /**
+   * **An upcoming movie says so** (founder brief, 2026-11-29): one standard notice, from the
+   * release-awareness read and the catalogue date. Null for anything released, undated and
+   * not known to be coming, or not a movie, and then nothing is drawn. See `release-status.ts`.
+   */
+  const releaseState = useReleaseStatus(data?.title ?? null, profile?.id ?? null);
   const { enriching } = useTitleEnrichment(
     data?.title ?? null,
     videos.data === null || seasonListNeedsReading,
@@ -855,10 +863,11 @@ export default function TitleScreen() {
         refetch(),
         ...(isSeriesTitle ? [seasons.refetch()] : []),
         personal.refetch(),
+        queryClient.invalidateQueries({ queryKey: releaseStatusKey(data?.title?.id) }),
         similar.refetch(),
         ...refreshReviews(),
       ],
-      [refetch, seasons, personal, similar, isSeriesTitle, refreshReviews],
+      [refetch, seasons, personal, similar, isSeriesTitle, refreshReviews, queryClient, data?.title?.id],
     ),
   );
   // The score is derived from the band, so this needs the whole category's
@@ -1872,6 +1881,12 @@ export default function TitleScreen() {
    */
   const notices = (
     <>
+        {releaseState ? (
+          <View style={styles.block}>
+            <ReleaseStatusCard status={releaseState} />
+          </View>
+        ) : null}
+
         {recommendationRows.length > 0 ? (
           <View style={styles.block}>
             <RecommendationCard
@@ -3441,7 +3456,15 @@ export default function TitleScreen() {
         // at a number. The same sheet, on the same title, with the score at the top of
         // it — there is one implementation of "the rest of your log" and this is it.
         onFinishLog={(result) => {
+          // B401 R: after a rewatch's re-rank, Add details opens this title's Watch History (this
+          // viewing's own note), never the first review as if it were this watch's.
+          const again = rankingSubject?.mode === 'again' && Boolean(rankingSubject.watchEventId);
           setRankingSubject(null);
+          if (again) {
+            setReviewAfterRank(false);
+            router.push(`/title/${id}/history` as never);
+            return;
+          }
           if (!rankedTitle) return;
           // A ranking begun by *Write a review* returns to the composer, review intent intact
           // (founder, 2026-11-22): the post-rank sheet opens on the Note row, focused, and a

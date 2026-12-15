@@ -6,6 +6,7 @@ import { feedItems, FEED_PAGE_SIZE, useActorActivity, useFeed } from './use-feed
 
 let mockFeedRows: unknown[] = [];
 let mockNoteRows: unknown[] = [];
+let mockWatchTagRows: unknown[] = [];
 let mockNoteError: unknown = null;
 /** `follow_activity_people`'s answer: who a follow story is about, for *this* viewer. */
 let mockFollowPeopleRows: unknown[] = [];
@@ -99,6 +100,7 @@ jest.mock('@/lib/supabase', () => ({
         if (table === 'follows') {
           return Promise.resolve({ data: [{ followee_id: 'friend' }], error: null });
         }
+        if (table === 'watch_tags') return Promise.resolve({ data: mockWatchTagRows, error: null });
         if (table !== 'feed_events') return Promise.resolve({ data: [], error: null });
         mockFeedReads.push(read);
         const next = mockFeedQueue.shift();
@@ -217,6 +219,7 @@ beforeEach(() => {
   mockWatchScoreRows = [];
   mockFeedRows = [];
   mockNoteRows = [];
+  mockWatchTagRows = [];
   mockNoteError = null;
   mockFollowPeopleRows = [];
   mockFollowPeopleError = null;
@@ -1591,6 +1594,57 @@ describe('a rewatch keeps each post at its own viewing', () => {
     expect(rpcCalls.filter((call) => call.name === 'feed_watch_scores')).toHaveLength(1);
   });
 
+  it('does not copy a title-level review from Watch 1 to a new rewatch post', async () => {
+    mockFeedRows = [posted('post-2', 8.5, 'loved', 'w2'), posted('post-1', 8.0, 'loved')];
+    mockNoteRows = [
+      {
+        user_id: 'user-1',
+        media_item_id: 'film-1',
+        note: 'Review from the first viewing.',
+        has_spoilers: true,
+      },
+    ];
+    mockWatchScoreRows = [
+      { event_id: 'post-1', score: '8.0', bucket: 'loved', watch_number: null },
+      { event_id: 'post-2', score: '8.5', bucket: 'loved', watch_number: 2 },
+    ];
+
+    const byId = new Map((await load()).map((item) => [item.id, item]));
+    expect(byId.get('post-1')?.note).toEqual({
+      text: 'Review from the first viewing.',
+      hasSpoilers: true,
+    });
+    expect(byId.get('post-2')).toMatchObject({ watchNumber: 2, score: 8.5, isRewatch: true });
+    expect(byId.get('post-2')?.note).toBeNull();
+  });
+
+  it('keeps public watch tags on the first post and gives none to the rewatch post', async () => {
+    mockFeedRows = [posted('post-2', 8.5, 'loved', 'w2'), posted('post-1', 8.0, 'loved')];
+    mockWatchTagRows = [
+      { tagger_id: 'user-1', media_item_id: 'film-1', profiles: { display_name: 'Anna', username: 'anna' } },
+    ];
+    mockWatchScoreRows = [
+      { event_id: 'post-1', score: '8.0', bucket: 'loved', watch_number: null },
+      { event_id: 'post-2', score: '8.5', bucket: 'loved', watch_number: 2 },
+    ];
+
+    const byId = new Map((await load()).map((item) => [item.id, item]));
+    expect(byId.get('post-1')?.companions).toEqual([expect.stringMatching(/anna/i)]);
+    expect(byId.get('post-2')?.companions).toEqual([]);
+  });
+
+  it('does not borrow the review even if the optional watch-score lookup fails', async () => {
+    mockFeedRows = [posted('post-2', 8.5, 'loved', 'w2')];
+    mockWatchScoreRows = null;
+    mockNoteRows = [
+      { user_id: 'user-1', media_item_id: 'film-1', note: 'Old review', has_spoilers: false },
+    ];
+
+    const item = await only();
+    expect(item).toMatchObject({ isRewatch: true, score: 8.5, watchNumber: null, note: null });
+    expect(rpcCalls.find((call) => call.name === 'public_notes')).toBeUndefined();
+  });
+
   it('keeps the posted score, and no watch line, when the watch read fails', async () => {
     mockFeedRows = [posted('post-2', 8.3, 'loved', 'w2')];
     mockScoreRows = [current];
@@ -1605,6 +1659,35 @@ describe('a rewatch keeps each post at its own viewing', () => {
       { event_id: 'post-2', score: '8.3', bucket: 'loved', watch_number: 2 },
     ];
     expect(await load()).toHaveLength(2);
+  });
+
+  /**
+   * B401 R preservation (GREEN on f71b42c): a backdated viewing may renumber the original
+   * post's watch, but the review stays where it was published. Only a post marked as a
+   * rewatch (`payload.again`) gives the review up; an ordinal never decides it. #400's
+   * legacy watch-number guard fails this.
+   */
+  it('keeps the review on the original post when a backdated watch renumbers it', async () => {
+    mockFeedRows = [
+      event({
+        id: 'post-1',
+        payload: { position: 1, category: 'movies', bucket: 'loved', score: 9.0, watch_event_id: 'w1' },
+      }),
+    ];
+    mockNoteRows = [
+      {
+        user_id: 'user-1',
+        media_item_id: 'film-1',
+        note: 'Review from the first viewing.',
+        has_spoilers: true,
+      },
+    ];
+    mockWatchScoreRows = [{ event_id: 'post-1', score: '9.0', bucket: 'loved', watch_number: 2 }];
+
+    expect(await only()).toMatchObject({
+      watchNumber: 2,
+      note: { text: 'Review from the first viewing.', hasSpoilers: true },
+    });
   });
 });
 

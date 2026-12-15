@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { queryKeys } from '@/lib/query';
 import { enrichTitle } from '@/lib/tmdb-adapter';
 
+import { releaseStatusKey } from './use-release-status';
 import { episodesKey } from './use-season-episodes';
 
 /** The subset of a catalogue row that decides whether the provider is worth asking. */
@@ -111,6 +112,7 @@ function useEnrichOnce(id: string | null | undefined, needed: boolean) {
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: queryKeys.title(id) }),
           queryClient.invalidateQueries({ queryKey: ['credits', id] }),
+          queryClient.invalidateQueries({ queryKey: releaseStatusKey(id) }),
           queryClient.invalidateQueries({ queryKey: queryKeys.seasons(id) }),
           // Both facets the same call writes. Without these the Videos tab and the
           // TMDB Reviews section stay absent until the screen is left and re-entered,

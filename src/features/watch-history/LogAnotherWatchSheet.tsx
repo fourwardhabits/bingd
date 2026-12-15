@@ -1,10 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { useCurrentProfile } from '@/features/auth';
 import { today } from '@/features/collection/dates';
 import { taggableWith, useTaggablePeople } from '@/features/collection/use-companions';
-import { useTitleNote } from '@/features/collection/use-title-note';
 import { track } from '@/lib/analytics';
 import { theme } from '@/ui/tokens';
 import {
@@ -17,7 +16,7 @@ import {
 
 import { WatchDetailsRows } from './WatchDetailsRows';
 import { logRewatch, newOperationId } from './writes';
-import type { WatchBasis } from './watch-history';
+import { normalWatchNote, WATCH_NOTE_MAX_LENGTH, type WatchBasis } from './watch-history';
 
 type BucketId = Parameters<BucketChoicesProps['onSelect']>[0];
 
@@ -81,9 +80,23 @@ export function LogAnotherWatchSheet({
   // which is exactly what `today_default` records.
   const [chosen, setChosen] = useState(false);
   const [companions, setCompanions] = useState<string[]>([]);
-  // The title's one note, with its two claims — the same object the log sheet writes
-  // (founder, 2026-09-25). Committing a bucket is this sheet's commit, so it flushes there.
-  const titleNote = useTitleNote(mediaItemId);
+  // The viewing owns this private note. Freeze the draft for retries since an uncertain
+  // failure may have committed. The title-level review stays untouched.
+  const [note, setNote] = useState('');
+  const operation = useRef<string | null>(null);
+  const [attempted, setAttempted] = useState(false);
+  const busy = useRef(false);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  const close = () => {
+    live.current = false;
+    onClose();
+  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -93,32 +106,40 @@ export function LogAnotherWatchSheet({
   })();
 
   const choose = async (bucket: BucketId) => {
-    if (saving) return;
+    if (busy.current) return;
+    busy.current = true;
     setSaving(true);
+    setAttempted(true);
     setError(null);
-    await titleNote.flush();
+    const operationId = (operation.current ??= newOperationId());
     const result = await logRewatch({
-      operationId: newOperationId(),
+      operationId,
       mediaItemId,
       watchedOn: date,
       basis,
+      note: normalWatchNote(note),
       companionIds: companions,
-    });
-    setSaving(false);
+    }).catch(() => null);
+    busy.current = false;
 
-    if (result.outcome === 'failed' || !result.watchEventId) {
-      setError(result.outcome === 'failed' ? result.message : 'Could not save this watch.');
+    if (!result || result.outcome === 'failed' || !result.watchEventId) {
+      if (!live.current) return;
+      setSaving(false);
+      setError(result?.outcome === 'failed' ? result.message : 'Could not save this watch.');
       return;
     }
 
     track({ name: 'watch_logged', props: { kind: 'rewatch', basis, surface: 'title' } });
-    track({ name: 'rewatch_decision', props: { choice: 'recheck' } });
+    // Refresh the saved viewing even when the reader dismissed the sheet during the save.
     onSaved();
+    if (!live.current) return;
+    setSaving(false);
+    track({ name: 'rewatch_decision', props: { choice: 'recheck' } });
     onRank(result.watchEventId, bucket);
   };
 
   return (
-    <Sheet visible={open} onClose={onClose} onDismissed={onDismissed} label={`Log another watch of ${title}`}>
+    <Sheet visible={open} onClose={close} onDismissed={onDismissed} label={`Log another watch of ${title}`}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" bounces={false}>
         <View style={styles.header}>
           <Poster uri={posterUri} title={title} size="xs" />
@@ -130,7 +151,7 @@ export function LogAnotherWatchSheet({
               {['Another watch', subtitle].filter(Boolean).join(' · ')}
             </Text>
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={theme.space[3]}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={close} hitSlop={theme.space[3]}>
             <Text variant="callout" tone="secondary">
               Close
             </Text>
@@ -153,6 +174,11 @@ export function LogAnotherWatchSheet({
             {error}
           </Text>
         ) : null}
+        {error ? (
+          <Text variant="footnote" tone="tertiary" style={styles.status} testID="rewatch-retry-hint">
+            Choose a band to try again. These details stay as they are, in case the first try saved.
+          </Text>
+        ) : null}
 
         <WatchDetailsRows
           date={date}
@@ -168,7 +194,8 @@ export function LogAnotherWatchSheet({
               current.includes(id) ? current.filter((c) => c !== id) : [...current, id],
             )
           }
-          note={{ kind: 'title', titleNote }}
+          note={{ kind: 'watch', value: note, onChangeText: setNote, maxLength: WATCH_NOTE_MAX_LENGTH }}
+          disabled={saving || attempted}
         />
       </ScrollView>
     </Sheet>

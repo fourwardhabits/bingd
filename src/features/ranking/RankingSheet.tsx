@@ -1114,7 +1114,11 @@ function Session({
                 : undefined
             }
             onFinishLog={
-              onFinishLog && !onPlaced
+              // Keep both show choices on the reveal for a season rewatch. The regular
+              // details sheet edits the original title. Viewing notes live in History.
+              onFinishLog &&
+              !onPlaced &&
+              !(onUpdateShow && subject.watchEventId && offersUpdateShow(subject, step))
                 ? () => {
                     // `close` is a no-op against the server at this point — `apply` cleared
                     // `openSession` the moment the placement landed, because the server

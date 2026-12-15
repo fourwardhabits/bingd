@@ -99,6 +99,8 @@ export type FeedItem = {
    * maps to no viewing. The card says `2nd watch` from it.
    */
   watchNumber: number | null;
+  /** A rewatch's own post (payload.again): it never carries the title's review. */
+  isRewatch?: boolean;
   category: 'movies' | 'tv_seasons' | 'tv_shows' | null;
   /**
    * **A TV ranking update** (20261114000300): a standalone re-ranking of a show or a season
@@ -270,6 +272,8 @@ type FeedRow = {
     score?: number;
     /** A TV ranking update (20261114000300). */
     update?: boolean;
+    /** A separately posted rewatch; see log_rewatch / payload.again. */
+    again?: boolean;
     bucket?: Bucket;
     /**
      * ranking_batch rows (20261020000100): how many titles that sitting placed.
@@ -924,6 +928,7 @@ async function hydrate(rows: FeedRow[]): Promise<FeedItem[]> {
       bucket: row.payload?.bucket ?? null,
       category: row.payload?.category ?? null,
       update: row.type === 'title_ranked' && row.payload?.update === true,
+      isRewatch: row.type === 'title_ranked' && row.payload?.again === true,
       note: null,
       companions: [],
       watchNumber: null,
@@ -972,6 +977,10 @@ async function hydrate(rows: FeedRow[]): Promise<FeedItem[]> {
    * Filtering the input is the whole fix, and it also narrows the two queries.
    */
   const watched = items.filter((item) => isWatchActivity(item.type));
+  // Title-level public enrichments stay on the post they belong to. A backdated viewing
+  // may change the ordinal. The post's payload still identifies a rewatch, whose own
+  // companions are owner-only.
+  const titleLevel = watched.filter((item) => !item.isRewatch);
   const follows = items.filter((item) => item.type === 'follow_added');
   /**
    * **`title_ranked`, and a sitting that placed exactly one title.**
@@ -999,8 +1008,8 @@ async function hydrate(rows: FeedRow[]): Promise<FeedItem[]> {
         (item.type === 'ranking_batch' && (item.rankedCount ?? 1) === 1)),
   );
   const [, , , , watchScores] = await Promise.all([
-    attachNotes(watched),
-    attachCompanions(watched),
+    attachNotes(titleLevel),
+    attachCompanions(titleLevel),
     attachScores(ranked),
     attachFollowPeople(follows),
     readWatchScores(ranked),

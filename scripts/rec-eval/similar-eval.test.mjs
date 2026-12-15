@@ -1,0 +1,159 @@
+/**
+ * The #398 eval harness, offline: a fake TMDB that answers every route the harness
+ * uses, with **synthetic** data. It proves the harness runs end to end, counts
+ * requests, and classifies an expected title's absence correctly as a recall or a
+ * ranking miss. It says nothing about real quality; the live run does.
+ */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { report, runEval, tmdbClient } from './similar-eval.mjs';
+
+const film = (id, title, year, lang, genre_ids) => ({
+  id,
+  title,
+  original_title: title,
+  release_date: `${year}-06-01`,
+  original_language: lang,
+  genre_ids,
+});
+
+const SRC = film(1, 'Campus', 2023, 'te', [35, 18]);
+const KIN = film(2, 'Old Campus', 2007, 'te', [18]);
+const LOST = film(3, 'Nowhere', 2001, 'te', [18]);
+const NOISE = Array.from({ length: 10 }, (_, i) => film(100 + i, `Noise ${i}`, 2010, 'en', [35, 10749]));
+
+function fakeFetch(url) {
+  const u = new URL(url);
+  const p = u.pathname.replace('/3', '');
+  const body = (() => {
+    if (p === '/search/movie') return { results: { Campus: [SRC], Nowhere: [LOST] }[u.searchParams.get('query')] ?? [KIN] };
+    if (p === '/movie/1')
+      return {
+        id: 1,
+        original_language: 'te',
+        genres: [{ id: 35 }, { id: 18 }],
+        keywords: { keywords: [{ id: 7, name: 'college' }, { id: 8, name: 'duringcreditsstinger' }] },
+        recommendations: { results: NOISE },
+        similar: { results: NOISE.slice(5) },
+      };
+    if (p === '/movie/2')
+      return { id: 2, original_language: 'te', genres: [{ id: 18 }], keywords: { keywords: [] }, recommendations: { results: NOISE }, similar: { results: [] } };
+    if (p === '/discover/movie') {
+      if (u.searchParams.get('with_original_language') === 'te' && u.searchParams.get('with_keywords')) return { results: [KIN] };
+      if (u.searchParams.get('with_genres')) return { results: [] };
+      return { results: [NOISE[0]] };
+    }
+    if (/^\/movie\/\d+\/keywords$/.test(p)) return { keywords: p === '/movie/2/keywords' ? [{ id: 7, name: 'college' }] : [] };
+    if (/\/(recommendations|similar)$/.test(p)) return { results: [] };
+    throw new Error(`unexpected ${p}`);
+  })();
+  return Promise.resolve({ ok: true, status: 200, json: async () => body });
+}
+
+test('runs end to end, finds the kin film after and not before, and labels misses', async () => {
+  const tmdb = tmdbClient({ token: 'x', fetchImpl: fakeFetch });
+  const result = await runEval({
+    tmdb,
+    set: [
+      { title: 'Campus', year: 2023, lang: 'te', expect: [{ title: 'Old Campus', year: 2007, lang: 'te' }, { title: 'Nowhere', year: 2001, lang: 'te' }] },
+    ],
+  });
+  const [row] = result.rows;
+  assert.equal(row.identity.id, 1);
+  assert.equal(row.adapterCalls, 3, 'detail + two discovers, the adapter bound');
+  const [kin, lost] = row.expected;
+  assert.deepEqual([kin.inBefore, kin.inAfter], [false, true]);
+  assert.equal(lost.diagnosis, 'recall');
+  assert.ok(result.stats.requests > 3);
+  const md = report(result);
+  assert.match(md, /expected hits in top 9 \| 0\/2 \| 1\/2/);
+  assert.match(md, /\*\*recall\*\* miss/);
+  void LOST;
+});
+
+// ===== B401 evaluator guards (offline, synthetic) =====
+const withOverrides = (over) => (url) => {
+  const u = new URL(url);
+  const key = u.pathname.replace('/3', '') + (u.searchParams.get('page') === '2' ? '?page=2' : '');
+  return key in over ? Promise.resolve({ ok: true, status: 200, json: async () => over[key] }) : fakeFetch(url);
+};
+const run = (set, over = {}) => runEval({ tmdb: tmdbClient({ token: 'x', fetchImpl: withOverrides(over) }), set });
+const CAMPUS = { title: 'Campus', year: 2023, lang: 'te' };
+
+test('B401: a wrong-language or ambiguous identity is refused, not evaluated', async () => {
+  for (const results of [[film(1, 'Campus', 2023, 'ta', [35])], [SRC, { ...SRC, id: 4 }]]) {
+    const { rows } = await run([CAMPUS], { '/search/movie': { results } });
+    assert.match(String(rows[0].error), /not found|ambiguous/);
+  }
+});
+
+test('B401: a named match must share the original language', async () => {
+  const impostor = { ...KIN, id: 5, original_language: 'en' };
+  const { rows } = await run([{ ...CAMPUS, expect: [{ title: 'Old Campus', year: 2007, lang: 'te' }] }], { '/discover/movie': { results: [impostor] } });
+  assert.equal(rows[0].expected[0].inAfter, false);
+});
+
+test('B401: page 2 only is a recall miss, not production-pool ranking', async () => {
+  const { rows } = await run([{ ...CAMPUS, expect: [{ title: 'Nowhere', year: 2001, lang: 'te' }] }], { '/movie/1/recommendations?page=2': { results: [LOST] } });
+  assert.equal(rows[0].expected[0].diagnosis, 'recall');
+  assert.equal(rows[0].expected[0].page2, true);
+});
+
+test('B401: an incomplete run is flagged and cannot read as a pass', async () => {
+  const result = await run([CAMPUS, { title: 'Ghost', year: 1999, lang: 'te' }]);
+  assert.equal(result.complete, false);
+  assert.match(report(result), /INCOMPLETE RUN/);
+});
+
+test('B401: the report states measured pass-bar quantities', async () => {
+  const md = report(await run([CAMPUS]));
+  assert.match(md, /top-9 kept, English titles/);
+  assert.match(md, /3\.00 avg, 3 max/);
+  assert.match(md, /same-lang \d+% → \d+%/);
+});
+
+// Adversarial evaluator checks, all synthetic.
+const DETAIL = { id: 1, original_language: 'te', genres: [{ id: 35 }, { id: 18 }], keywords: { keywords: [{ id: 7, name: 'college' }] }, similar: { results: [] } };
+
+test('B401: a detail whose id or language differs from the resolved source is refused', async () => {
+  for (const wrong of [{ id: 99 }, { original_language: 'en' }]) {
+    const result = await run([CAMPUS], { '/movie/1': { ...DETAIL, recommendations: { results: NOISE }, ...wrong } });
+    assert.match(String(result.rows[0].error), /detail mismatch/);
+    assert.equal(result.complete, false);
+  }
+});
+
+test('B401: an expected label is its exact provider id, not a same-name film', async () => {
+  const twin = { ...KIN, id: 6 };
+  const { rows } = await run([{ ...CAMPUS, expect: [{ title: 'Old Campus', year: 2007, lang: 'te' }] }], { '/discover/movie': { results: [twin] } });
+  assert.equal(rows[0].expected[0].id, KIN.id);
+  assert.equal(rows[0].expected[0].inAfter, false);
+});
+
+test('B401: an unresolved expected label makes the run incomplete', async () => {
+  const result = await run([{ ...CAMPUS, expect: [{ title: 'Phantom', year: 1990, lang: 'te' }] }]);
+  assert.equal(result.rows[0].expected[0].diagnosis, 'unresolved');
+  assert.equal(result.complete, false);
+  assert.match(report(result), /INCOMPLETE RUN/);
+});
+
+test('B401: baseline and candidates share one filter: no source, no adult, no duplicates', async () => {
+  const recs = [SRC, { ...NOISE[1], adult: true }, ...Array(9).fill(NOISE[0])];
+  const { rows } = await run([CAMPUS], { '/movie/1': { ...DETAIL, recommendations: { results: recs } } });
+  assert.equal(rows[0].before.n, 1);
+  assert.equal(rows[0].stability, 1);
+});
+
+test('B401: adapter requests are the measured delta, retries included', async () => {
+  let throttled = false;
+  const flaky = (url) => {
+    if (!throttled && new URL(url).pathname.endsWith('/discover/movie')) {
+      throttled = true;
+      return Promise.resolve({ ok: false, status: 429, json: async () => ({}) });
+    }
+    return fakeFetch(url);
+  };
+  const { rows } = await runEval({ tmdb: tmdbClient({ token: 'x', fetchImpl: flaky }), set: [CAMPUS] });
+  assert.equal(rows[0].adapterCalls, 4);
+});
