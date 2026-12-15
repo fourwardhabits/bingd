@@ -645,6 +645,8 @@ describe('arbitration across four types', () => {
     await observeMovie(film, '2031-05-18', '2031-05-11T06:00:00Z');
     await one(`_release_evaluate($1::timestamptz)`, [at('2031-05-11T06:00:00Z')]);
     await t.sql(`insert into watchlist (user_id, media_item_id) values ($1, $2)`, [r, film]);
+    // Remind me (20261203000300): a film's notice needs explicit consent.
+    await t.sql(`insert into release_reminders (user_id, media_item_id) values ($1, $2)`, [r, film]);
     const s = await seasonRelease({ release: '2031-05-12', observedAt: '2031-05-12T14:00:00Z' });
     await save(r, s.id);
     await tick('2031-05-12T18:00:00Z');
@@ -1286,6 +1288,8 @@ describe('arbitration: every type pair, both candidates live and due', () => {
     await observeMovie(film, '2031-05-23', '2031-05-16T06:00:00Z');
     await one(`_release_evaluate($1::timestamptz)`, [at('2031-05-16T06:00:00Z')]);
     await save(r, film);
+    // Remind me (20261203000300): a film's notice needs explicit consent.
+    await t.sql(`insert into release_reminders (user_id, media_item_id) values ($1, $2)`, [r, film]);
     return film;
   }
   const outcome = async (r) =>

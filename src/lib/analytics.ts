@@ -124,6 +124,14 @@ export type OnboardingStep =
    * funnel into two that no dashboard can add together.
    */
   | 'pick'
+  /**
+   * The ranking half of the five-first run (founder brief, 2026-11-29). Viewed when the
+   * first comparison sheet of the run is asked for; completed `continued` when the fifth
+   * placement lands, `skipped` on *Not now* once at least one of the five is ranked. `pick`
+   * is now the selection half alone: completed `continued` when five chosen titles start the
+   * run, `skipped` on *Not now* before any is ranked. Same two events, one more word.
+   */
+  | 'rank'
   | 'payoff'
   /**
    * The optional *Already use Letterboxd?* step (2026-09-13). `skipped` is *Not now* when

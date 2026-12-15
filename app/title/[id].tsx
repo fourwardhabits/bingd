@@ -129,6 +129,10 @@ import {
   useTitleRecommendations,
   type TitleRecommendation,
 } from '@/features/recommendations/use-title-recommendations';
+import { RemindMeButton } from '@/features/reminders/RemindMeButton';
+import { useReleaseReminder } from '@/features/reminders/use-release-reminder';
+import { ReleaseStatusCard } from '@/features/title/ReleaseStatusCard';
+import { useReleaseStatus } from '@/features/title/use-release-status';
 import { compactName } from '@/lib/titles';
 import {
   Avatar,
@@ -746,6 +750,24 @@ export default function TitleScreen() {
       // asked for. Reading it off the seasons let a one-season show vouch for a list it
       // had never re-read — see `seasonListIsStale`.
       seasonListIsStale(seasons.data ?? [], data?.title?.fetched_at ?? null));
+  /**
+   * **An upcoming movie says so** (founder brief, 2026-11-29): one standard notice, from the
+   * release-awareness read and the catalogue date. Null for anything released, undated and
+   * not known to be coming, or not a movie, and then nothing is drawn. See `release-status.ts`.
+   */
+  const releaseState = useReleaseStatus(data?.title ?? null);
+  /** Remind me, in the release card's one action slot; drawn only once the feature answers. */
+  // Only where its notice can arrive: the reminder is a US theatrical date, so a reader
+  // reporting another country is not offered one (the server refuses it too).
+  const reminderMarket =
+    releaseState?.viewerRegion === undefined
+      ? false
+      : releaseState.viewerRegion === null || releaseState.viewerRegion === 'US';
+  const reminder = useReleaseReminder(
+    profile.id,
+    data?.title?.id ?? null,
+    Boolean(releaseState) && reminderMarket,
+  );
   const { enriching } = useTitleEnrichment(
     data?.title ?? null,
     videos.data === null || seasonListNeedsReading,
@@ -1588,6 +1610,8 @@ export default function TitleScreen() {
         // The watchlist itself and Queue Dragon, which counts it (collection/invalidate.ts).
         invalidateAfterWatchlistChange(queryClient, profile.id),
         queryClient.invalidateQueries({ queryKey: queryKeys.title(id ?? '') }),
+        // Removing a film from the Watchlist cancels its reminder (20261203000300).
+        queryClient.invalidateQueries({ queryKey: ['release-reminder', profile.id] }),
         queryClient.invalidateQueries({ queryKey: queryKeys.collection(profile.id) }),
       ]);
     }
@@ -1872,6 +1896,15 @@ export default function TitleScreen() {
    */
   const notices = (
     <>
+        {releaseState ? (
+          <View style={styles.block}>
+            <ReleaseStatusCard
+              status={releaseState}
+              action={reminder.available ? <RemindMeButton reminder={reminder} /> : undefined}
+            />
+          </View>
+        ) : null}
+
         {recommendationRows.length > 0 ? (
           <View style={styles.block}>
             <RecommendationCard

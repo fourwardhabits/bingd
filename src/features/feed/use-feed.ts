@@ -99,6 +99,15 @@ export type FeedItem = {
    * maps to no viewing. The card says `2nd watch` from it.
    */
   watchNumber: number | null;
+  /**
+   * True only for a fresh rewatch ranking post (payload.again). A review is a
+   * title-level opinion, not a note written about this viewing, so it must not
+   * be presented as though the reader reviewed the film again.
+   *
+   * Independent of feed_watch_scores: older/offline backends can fail that
+   * optional lookup, but the post itself still identifies the rewatch.
+   */
+  isRewatch?: boolean;
   category: 'movies' | 'tv_seasons' | 'tv_shows' | null;
   /**
    * **A TV ranking update** (20261114000300): a standalone re-ranking of a show or a season
@@ -109,6 +118,8 @@ export type FeedItem = {
   update: boolean;
   /**
    * The actor's public note on this title, live rather than snapshotted.
+   * Only an initial watch activity can carry it: a rewatch has not authored
+   * a new review merely by being logged.
    *
    * The opposite choice from the score, and for a reason: a score is a fact about a
    * moment, and a note is a piece of writing its author can correct, retract or make
@@ -270,6 +281,8 @@ type FeedRow = {
     score?: number;
     /** A TV ranking update (20261114000300). */
     update?: boolean;
+    /** A separately posted rewatch; see log_rewatch / payload.again. */
+    again?: boolean;
     bucket?: Bucket;
     /**
      * ranking_batch rows (20261020000100): how many titles that sitting placed.
@@ -924,6 +937,7 @@ async function hydrate(rows: FeedRow[]): Promise<FeedItem[]> {
       bucket: row.payload?.bucket ?? null,
       category: row.payload?.category ?? null,
       update: row.type === 'title_ranked' && row.payload?.update === true,
+      isRewatch: row.type === 'title_ranked' && row.payload?.again === true,
       note: null,
       companions: [],
       watchNumber: null,
@@ -972,6 +986,10 @@ async function hydrate(rows: FeedRow[]): Promise<FeedItem[]> {
    * Filtering the input is the whole fix, and it also narrows the two queries.
    */
   const watched = items.filter((item) => isWatchActivity(item.type));
+  // `public_notes` is the author's title-level review, not this viewing's note.
+  // Rewatches still get their own score, count and companions, but never inherit
+  // a review originally published on a different watch.
+  const reviewEligible = watched.filter((item) => !item.isRewatch);
   const follows = items.filter((item) => item.type === 'follow_added');
   /**
    * **`title_ranked`, and a sitting that placed exactly one title.**
@@ -999,7 +1017,7 @@ async function hydrate(rows: FeedRow[]): Promise<FeedItem[]> {
         (item.type === 'ranking_batch' && (item.rankedCount ?? 1) === 1)),
   );
   const [, , , , watchScores] = await Promise.all([
-    attachNotes(watched),
+    attachNotes(reviewEligible),
     attachCompanions(watched),
     attachScores(ranked),
     attachFollowPeople(follows),
@@ -1007,6 +1025,12 @@ async function hydrate(rows: FeedRow[]): Promise<FeedItem[]> {
   ]);
   // After the live scores, because a superseded viewing's frozen score replaces them.
   applyWatchScores(ranked, watchScores);
+  // Legacy ranking posts can lack payload.again but still resolve to Watch 2+.
+  // The watch-number read is an additional guard, never a prerequisite for the
+  // payload guard above. The original viewing keeps its live, retractable review.
+  for (const item of ranked) {
+    if (item.watchNumber !== null && item.watchNumber >= 2) item.note = null;
+  }
 
   /**
    * **A follow story with nobody the reader may see is not a row.**

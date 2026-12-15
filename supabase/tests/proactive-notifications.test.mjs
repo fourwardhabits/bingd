@@ -86,12 +86,23 @@ const friends = async (a, b) => {
   await follow(b, a);
 };
 
-const save = (u, m, savedAt = '2030-01-01T00:00:00Z') =>
-  t.sql(`insert into watchlist (user_id, media_item_id, created_at) values ($1, $2, $3)`, [
+/**
+ * A save, **with Remind me** (20261203000300). Since then a theatrical notice needs explicit
+ * consent, so the film cases here, which pin the ledger, window and arbiter mechanics, save
+ * with a reminder; the consent rule itself is `release-reminders.test.mjs`. Social and
+ * resurfacing never read the reminder.
+ */
+const save = async (u, m, savedAt = '2030-01-01T00:00:00Z') => {
+  await t.sql(`insert into watchlist (user_id, media_item_id, created_at) values ($1, $2, $3)`, [
     u,
     m,
     savedAt,
   ]);
+  await t.sql(
+    `insert into release_reminders (user_id, media_item_id) values ($1, $2) on conflict do nothing`,
+    [u, m],
+  );
+};
 const unsave = (u, m) => t.sql(`delete from watchlist where user_id = $1 and media_item_id = $2`, [u, m]);
 const markWatched = (u, m) =>
   t.sql(

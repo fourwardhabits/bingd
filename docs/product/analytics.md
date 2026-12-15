@@ -598,6 +598,32 @@ already mid-flow when this shipped, or a device whose preference write lost. `ti
 is missing on the same terms, when the last step was reached before the taste count had
 been read at all.
 
+**`titles_ranked = 0` from a completed run, September to 2026-11-29: a seeded count.**
+PostHog (2026-11-29) found five production signups of November 8–14 that each completed five
+rankings in their first day and reported `titles_ranked = 0`. The count was read from the
+flow's own query, which `create-profile` seeds as `{ ranked: 0 }` for every fresh signup and
+which has `staleTime: Infinity`; nothing refetched it while the five were ranked, so the
+signup path, which is nearly the whole funnel, reported the seed. From the five-first run
+(2026-11-29) the picker writes its count into that query at every placement, and the event
+reports the larger of that and the cached ranked-movies list (absent when neither is
+cached). **Historical `titles_ranked` for signups is not usable**; join `ranking_completed`
+with `surface = 'onboarding'` and `first_five_index` instead, which was always right.
+
+**The five-first run's phases (2026-11-29)** reuse the two step events with one new step
+word, `rank`, so no new event name exists:
+
+| Phase | Event |
+|---|---|
+| Selection entered | `onboarding_step_viewed { step: 'pick' }` |
+| Five selected (the run started) | `onboarding_step_completed { step: 'pick', outcome: 'continued' }` |
+| Ranking entered | `onboarding_step_viewed { step: 'rank' }` |
+| Five ranked | `onboarding_step_completed { step: 'rank', outcome: 'continued' }` (and five `ranking_completed`, `first_five_index` 1–5) |
+| Skipped | `onboarding_step_completed { step: 'pick' \| 'rank', outcome: 'skipped' }`, then `onboarding_completed { skipped: true }` |
+| Completed | `onboarding_completed { skipped: false, titles_ranked }` |
+
+Before 2026-11-29, `pick` / `continued` was never sent (choosing and ranking were one loop),
+and `pick` / `skipped` meant *Not now* at any point of the run.
+
 This is worth the awkwardness in a query because both properties have already been wrong
 in the flattering direction. `skipped` was first derived from the taste count at the moment
 the last button was pressed, and that count is a query the step can mount before: an
