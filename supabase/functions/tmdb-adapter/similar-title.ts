@@ -153,6 +153,28 @@ function jaccard(a: ReadonlySet<number>, b: readonly number[] | undefined): numb
   return inter / (a.size + bs.size - inter);
 }
 
+/**
+ * Ignore a same-kind ID whose records disagree on original language. Choosing the first
+ * record could cache the wrong metadata. Localized titles, release years and missing
+ * languages do not establish a conflict.
+ */
+function inconsistentIds(lists: BlendLists): Set<number> {
+  const seen = new Map<number, { lang: string; kind: unknown }[]>();
+  const out = new Set<number>();
+  for (const entries of Object.values(lists)) {
+    for (const entry of entries) {
+      const lang = typeof entry?.original_language === 'string' ? entry.original_language.trim().toLowerCase() : '';
+      if (!lang || !Number.isSafeInteger(entry.id)) continue;
+      const kind = entry.media_type ?? null;
+      const prior = seen.get(entry.id) ?? [];
+      if (prior.some((p) => p.lang !== lang && (p.kind === null || kind === null || p.kind === kind))) out.add(entry.id);
+      prior.push({ lang, kind });
+      seen.set(entry.id, prior);
+    }
+  }
+  return out;
+}
+
 /** An adult flag on any list excludes that ID from the entire result. */
 export function adultIds(lists: BlendLists): Set<number> {
   const out = new Set<number>();
@@ -187,6 +209,7 @@ export function blendSimilar(source: BlendSource, lists: BlendLists): Scored[] {
   const sourceGenres = new Set(source.genreIds);
   const lang = source.originalLanguage;
   const adult = adultIds(lists);
+  const inconsistent = inconsistentIds(lists);
 
   type Acc = { entry: BlendEntry; rrf: number; theme: boolean; best: number; kw: number };
   const acc = new Map<number, Acc>();
@@ -204,7 +227,7 @@ export function blendSimilar(source: BlendSource, lists: BlendLists): Scored[] {
     const seenInLeg = new Set<number>();
     let rank = 0;
     for (const entry of entries) {
-      if (!entry || !Number.isSafeInteger(entry.id) || entry.id === source.id || adult.has(entry.id)) continue;
+      if (!entry || !Number.isSafeInteger(entry.id) || entry.id === source.id || adult.has(entry.id) || inconsistent.has(entry.id)) continue;
       if (seenInLeg.has(entry.id)) continue;
       seenInLeg.add(entry.id);
       const contribution = (weight * BLEND.rankK) / (BLEND.rankK + rank);

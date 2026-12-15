@@ -83,3 +83,17 @@ Deno.test('B401: a same-kind adult flag removes the id even when nameless; anoth
   const { provider } = fake({ keywords: false, language: null, recs });
   assertEquals((await fillTitleBlend(9_000_001, provider)).entries.map((r) => r.id), [9_000_502, 9_000_503]);
 });
+
+Deno.test('B401: an id whose rows disagree on original language is omitted; aliases, years, gaps, case and other kinds are not conflicts', async () => {
+  // fake(): detail, then /discover global -> 9_000_202 ('te'), language leg -> 9_000_203 ('te').
+  const recs = [
+    named(9_000_202, { original_language: 'en' }),
+    named(9_000_601), named(9_000_601, { title: 'Alias', release_date: '1999-01-01' } as Partial<BlendEntry>),
+    named(9_000_602), named(9_000_602, { original_language: undefined }), named(9_000_602, { original_language: ' TE ' }),
+    named(9_000_603), { id: 9_000_603, name: 'Series', original_language: 'ko', media_type: 'tv' },
+  ];
+  const { provider } = fake({ recs });
+  const ids = (await fillTitleBlend(9_000_001, provider)).entries.map((r) => r.id);
+  assert(!ids.includes(9_000_202), 'conflicting language must be omitted');
+  for (const id of [9_000_203, 9_000_601, 9_000_602, 9_000_603]) assert(ids.includes(id), `${id} wrongly omitted`);
+});

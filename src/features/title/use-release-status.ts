@@ -19,12 +19,22 @@ import {
  * own schedule, so a build can reach a database where PostgREST answers 404 for it. That is
  * read as "no event", and the classifier falls back to the catalogue's own date; the page
  * never waits on it or shows an error for it.
+ *
+ * Other failures throw so TanStack keeps the last successful answer. This keeps a
+ * cancelled or released film out of the upcoming list after a failed refresh.
+ * A cold page uses the catalogue alone. The query does not retry.
  */
 export async function readReleaseEvent(mediaItemId: string): Promise<ReleaseEvent | null> {
   const { data, error } = await supabase.rpc('title_release_status', {
     p_media_item_id: mediaItemId,
   });
-  if (error || !data || typeof data !== 'object') return null;
+  if (error?.code === 'PGRST202') return null;
+  if (error) throw new Error(error.message || 'title_release_status failed');
+  if (data === null || data === undefined) return null;
+  // An authenticated answer always contains the reader's market, even without an event.
+  if (typeof data !== 'object' || Array.isArray(data) || typeof (data as { region?: unknown }).region !== 'string') {
+    throw new Error('title_release_status returned a malformed row');
+  }
   // Answered: from here on `null` means "no regional event", not "not known".
   const row = data as Record<string, unknown>;
   const state = row.state;
