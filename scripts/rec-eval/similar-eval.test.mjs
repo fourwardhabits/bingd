@@ -157,3 +157,30 @@ test('B401: adapter requests are the measured delta, retries included', async ()
   const { rows } = await runEval({ tmdb: tmdbClient({ token: 'x', fetchImpl: flaky }), set: [CAMPUS] });
   assert.equal(rows[0].adapterCalls, 4);
 });
+
+test('B401: an id any leg marks adult is out of the baseline too', async () => {
+  const { rows } = await run([CAMPUS], { '/movie/1': { ...DETAIL, recommendations: { results: NOISE }, similar: { results: [{ ...NOISE[0], adult: true }] } } });
+  assert.ok(!rows[0].before.titles.some((t) => t.startsWith('Noise 0 (')));
+});
+
+test('B401: a source detail contradicting the resolved title or year is refused', async () => {
+  const base = { ...DETAIL, recommendations: { results: NOISE } };
+  for (const [extra, refused] of [[{ title: 'Other Film' }, true], [{ title: 'Campus', release_date: '1999-01-01' }, true], [{ title: 'Campus', release_date: '2023-06-01' }, false]]) {
+    const { rows } = await run([CAMPUS], { '/movie/1': { ...base, ...extra } });
+    assert.equal(/detail mismatch/.test(String(rows[0].error)), refused, JSON.stringify(extra));
+  }
+});
+
+test('B401: a row of another kind, or without a title, never counts as the expected film', async () => {
+  for (const bad of [{ ...KIN, media_type: 'tv' }, { ...KIN, media_type: 'person' }, { ...KIN, title: '' }, { ...KIN, title: undefined }]) {
+    const { rows } = await run([{ ...CAMPUS, expect: [{ title: 'Old Campus', year: 2007, lang: 'te' }] }], { '/discover/movie': { results: [bad] } });
+    assert.equal(rows[0].expected[0].inAfter, false, JSON.stringify(bad));
+    assert.notEqual(rows[0].expected[0].diagnosis, 'ranking');
+  }
+});
+
+test('B401: the baseline keeps only rows storage keeps', async () => {
+  const recs = [{ ...NOISE[0], title: '' }, { ...NOISE[1], media_type: 'tv' }, NOISE[2]];
+  const { rows } = await run([CAMPUS], { '/movie/1': { ...DETAIL, recommendations: { results: recs } } });
+  assert.deepEqual(rows[0].before.titles, ['Noise 2 (2010, en)']);
+});

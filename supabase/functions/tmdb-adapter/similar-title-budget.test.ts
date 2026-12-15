@@ -3,20 +3,22 @@ import { assert, assertEquals, assertRejects } from '@std/assert';
 
 import { type BlendEntry, type BlendProvider, fillTitleBlend, MAX_COLD_ATTEMPTS } from './similar-title.ts';
 
-type Opts = { keywords?: boolean; language?: string | null; fail?: 'detail' | 'discover' };
+type Opts = { recs?: BlendEntry[]; kind?: 'movie' | 'tv'; detailId?: number; keywords?: boolean; language?: string | null; fail?: 'detail' | 'discover' };
 
-function fake({ keywords = true, language = 'te', fail }: Opts = {}) {
+function fake({ keywords = true, language = 'te', fail, detailId = 9_000_001, recs, kind = 'movie' }: Opts = {}) {
   const calls: { op: string; retries: number }[] = [];
-  const entry = (id: number): BlendEntry => ({ id, genre_ids: [18], original_language: 'te' });
+  const entry = (id: number): BlendEntry => ({ id, title: `T${id}`, genre_ids: [18], original_language: 'te' });
   const boom = () => Promise.reject(new Error('TMDB 429'));
   const provider: BlendProvider<BlendEntry> = {
+    kind,
     titleSignals: (patience) => {
       calls.push({ op: 'detail', retries: patience.retries });
       return fail === 'detail' ? boom() : Promise.resolve({
+        id: detailId,
         original_language: language ?? undefined,
         genres: [{ id: 18 }],
         keywords: { keywords: keywords ? [{ id: 7, name: 'college' }] : [] },
-        recommendations: { results: [entry(9_000_101)] },
+        recommendations: { results: recs ?? [entry(9_000_101)] },
         similar: { results: [] },
       });
     },
@@ -51,4 +53,24 @@ Deno.test('B401: a failed call rejects the whole fill and is never retried', asy
     await assertRejects(() => fillTitleBlend(9_000_001, provider));
     assertEquals(calls.length, spent);
   }
+});
+
+Deno.test('B401: a detail for another id is refused before any discovery or cache write', async () => {
+  const { provider, calls } = fake({ detailId: 9_000_900 });
+  await assertRejects(() => fillTitleBlend(9_000_001, provider), Error, 'was requested');
+  assertEquals(calls.map((c) => c.op), ['detail']);
+});
+
+const named = (id: number, extra: Partial<BlendEntry> = {}): BlendEntry =>
+  ({ id, title: `T${id}`, genre_ids: [18], original_language: 'te', ...extra });
+
+Deno.test('B401: only named rows of the route kind are blended and cached', async () => {
+  const recs = [
+    named(9_000_301), named(9_000_302, { title: ' ' }), named(9_000_303, { title: undefined }),
+    named(9_000_304, { media_type: 'tv' }), named(9_000_305, { media_type: 'person' }), named(9_000_306, { media_type: 'movie' }),
+  ];
+  const movie = fake({ keywords: false, language: null, recs });
+  assertEquals((await fillTitleBlend(9_000_001, movie.provider)).entries.map((r) => r.id), [9_000_301, 9_000_306]);
+  const tv = fake({ keywords: false, language: null, kind: 'tv', recs: [named(9_000_401, { title: undefined, name: 'Series' }), named(9_000_402)] });
+  assertEquals((await fillTitleBlend(9_000_001, tv.provider)).entries.map((r) => r.id), [9_000_401]);
 });

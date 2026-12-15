@@ -241,6 +241,83 @@ describe('the note this viewing keeps', () => {
     expect(mockRewatch.mock.calls[1]![0]).toMatchObject({ operationId: 'op-1', note: 'Held up.' });
   });
 
+  it('unlocks details after a definite refusal so a lapsed tag can be removed', async () => {
+    let n = 0;
+    mockNewOperationId.mockImplementation(() => `op-${(n += 1)}`);
+    mockPeople = [{ id: 'u1', username: 'anna', name: 'Anna', avatarUri: null }];
+    mockRewatch.mockImplementationOnce(
+      () => Promise.resolve({ outcome: 'failed', message: 'You can only tag people who follow you back.' }) as never,
+    );
+    const onSaved = jest.fn();
+    const view = await drawWith({ onSaved });
+    await fireEvent.press(view.getByLabelText(/Who I watched with/));
+    await fireEvent.press(view.getByLabelText('Anna'));
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(view.getByText('You can only tag people who follow you back.')).toBeTruthy());
+    await fireEvent.press(view.getByLabelText('Remove Anna'));
+    expect(view.queryByLabelText('Remove Anna')).toBeNull();
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalledTimes(2));
+    expect(mockRewatch.mock.calls[1]![0]).toMatchObject({ operationId: 'op-2', companionIds: [] });
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes after an uncertain failure and never ranks', async () => {
+    mockRewatch.mockImplementationOnce(
+      () => Promise.resolve({ outcome: 'failed', message: 'Network error', changed: true }) as never,
+    );
+    const onRank = jest.fn();
+    const onSaved = jest.fn();
+    const view = await drawWith({ onRank, onSaved });
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(view.getByTestId('rewatch-retry-hint')).toBeTruthy());
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onRank).not.toHaveBeenCalled();
+  });
+
+  it('refreshes after a thrown save that returns once the sheet is gone', async () => {
+    let fail: (error: unknown) => void = () => {};
+    mockRewatch.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }) as never);
+    const onRank = jest.fn();
+    const onSaved = jest.fn();
+    const view = await drawWith({ onRank, onSaved });
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalled());
+    await view.unmount();
+    await act(async () => fail(new Error('timeout')));
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onRank).not.toHaveBeenCalled();
+  });
+
+  it('keeps the operation and the freeze when a refusal follows an uncertain try', async () => {
+    let n = 0;
+    mockNewOperationId.mockImplementation(() => `op-${(n += 1)}`);
+    mockRewatch
+      .mockImplementationOnce(() => Promise.reject(new Error('timeout')) as never)
+      .mockImplementationOnce(() => Promise.resolve({ outcome: 'failed', message: 'Refused.' }) as never);
+    const view = await draw();
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(view.getByTestId('rewatch-error')).toBeTruthy());
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalledTimes(2));
+    expect(view.getByTestId('rewatch-retry-hint')).toBeTruthy();
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalledTimes(3));
+    expect(mockRewatch.mock.calls.map(([input]) => (input as { operationId: string }).operationId)).toEqual([
+      'op-1', 'op-1', 'op-1',
+    ]);
+  });
+
+  it('dispatches nothing more after a known success', async () => {
+    const view = await draw();
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalledTimes(1));
+    await settle();
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await settle();
+    expect(mockRewatch).toHaveBeenCalledTimes(1);
+  });
+
   it('logs one watch when a band is pressed twice during a save', async () => {
     let release: (value: unknown) => void = () => {};
     mockRewatch.mockImplementationOnce(

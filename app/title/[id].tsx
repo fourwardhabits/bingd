@@ -130,7 +130,7 @@ import {
   type TitleRecommendation,
 } from '@/features/recommendations/use-title-recommendations';
 import { ReleaseStatusCard } from '@/features/title/ReleaseStatusCard';
-import { releaseStatusKey, useReleaseStatus } from '@/features/title/use-release-status';
+import { useRefreshReleaseStatus, useReleaseStatus } from '@/features/title/use-release-status';
 import { compactName } from '@/lib/titles';
 import {
   Avatar,
@@ -846,6 +846,7 @@ export default function TitleScreen() {
   const isSeriesTitle = data?.title?.kind === 'series';
   // The title whose reviews a pull reloads: this one, of any kind (a whole show too).
   const refreshReviews = useRefreshTitleReviews(titleId);
+  const refreshReleaseStatus = useRefreshReleaseStatus(titleId);
   const pull = usePullRefresh(
     // Memoised, because the hook's callback depends on it: a new array-builder every
     // render would hand `RefreshControl` a new `onRefresh` on every re-render of this
@@ -863,11 +864,11 @@ export default function TitleScreen() {
         refetch(),
         ...(isSeriesTitle ? [seasons.refetch()] : []),
         personal.refetch(),
-        queryClient.invalidateQueries({ queryKey: releaseStatusKey(data?.title?.id) }),
+        ...refreshReleaseStatus(),
         similar.refetch(),
         ...refreshReviews(),
       ],
-      [refetch, seasons, personal, similar, isSeriesTitle, refreshReviews, queryClient, data?.title?.id],
+      [refetch, seasons, personal, similar, isSeriesTitle, refreshReviews, refreshReleaseStatus],
     ),
   );
   // The score is derived from the band, so this needs the whole category's

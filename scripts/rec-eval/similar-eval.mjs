@@ -34,7 +34,7 @@
  */
 import { writeFileSync } from 'node:fs';
 
-import { BLEND, blendSimilar, thematicKeywords } from '../../supabase/functions/tmdb-adapter/similar-title.ts';
+import { adultIds, BLEND, blendSimilar, storableIn, thematicKeywords } from '../../supabase/functions/tmdb-adapter/similar-title.ts';
 
 /**
  * 25 films: Telugu and other Indian cinema, other non-English, mainstream English, and one
@@ -113,14 +113,15 @@ export async function blendFor(tmdb, id) {
   const language = signals.original_language ?? null;
   const genreIds = (signals.genres ?? []).map((g) => g.id);
   const legs = {
-    recommendations: signals.recommendations?.results ?? [],
-    similar: signals.similar?.results ?? [],
+    recommendations: storableIn('movie', signals.recommendations?.results),
+    similar: storableIn('movie', signals.similar?.results),
     keywordGlobal: [],
     keywordLanguage: [],
     genreLanguage: [],
   };
-  const discover = (filters) =>
-    tmdb.get('/discover/movie', { include_adult: 'false', sort_by: 'vote_count.desc', page: 1, ...filters });
+  const discover = async (filters) => ({
+    results: storableIn('movie', (await tmdb.get('/discover/movie', { include_adult: 'false', sort_by: 'vote_count.desc', page: 1, ...filters })).results),
+  });
   if (keywords.length) {
     const kw = keywords.join('|');
     legs.keywordGlobal = (await discover({ with_keywords: kw })).results ?? [];
@@ -137,11 +138,11 @@ export async function blendFor(tmdb, id) {
 }
 
 const titleOf = (r) => `${r?.title ?? r?.name ?? '?'} (${(r?.release_date ?? r?.first_air_date ?? '').slice(0, 4) || '—'}, ${r?.original_language ?? '?'})`;
-const topNine = (list, sourceId) => {
+const topNine = (list, sourceId, adult = new Set()) => {
   const seen = new Set();
   const out = [];
   for (const r of list ?? []) {
-    if (!r || !Number.isSafeInteger(r.id) || r.id === sourceId || r.adult || seen.has(r.id)) continue;
+    if (!r || !Number.isSafeInteger(r.id) || r.id === sourceId || r.adult || adult.has(r.id) || seen.has(r.id)) continue;
     seen.add(r.id);
     out.push(r);
     if (out.length === 9) break;
@@ -154,7 +155,8 @@ const matches = (r, want) =>
   Boolean(r) &&
   (norm(r.title) === norm(want.title) || norm(r.original_title) === norm(want.title)) &&
   (r.release_date ?? '').startsWith(String(want.year)) &&
-  r.original_language === want.lang;
+  r.original_language === want.lang &&
+  (r.media_type ?? 'movie') === 'movie';
 
 export async function runEval({ tmdb, set = EVAL_SET, log = () => {} } = {}) {
   const rows = [];
@@ -178,8 +180,12 @@ export async function runEval({ tmdb, set = EVAL_SET, log = () => {} } = {}) {
     const before0 = tmdb.stats();
     const b = await blendFor(tmdb, hit.id);
     const after0 = tmdb.stats();
-    if (b.signals.id !== hit.id || b.signals.original_language !== film.lang) {
-      rows.push({ film, error: `detail mismatch: asked ${hit.id}/${film.lang}, got ${b.signals.id}/${b.signals.original_language}` });
+    const d = b.signals;
+    const titled = d.title != null || d.original_title != null;
+    if (d.id !== hit.id || d.original_language !== film.lang ||
+        (titled && norm(d.title) !== norm(film.title) && norm(d.original_title) !== norm(film.title)) ||
+        (d.release_date && !String(d.release_date).startsWith(String(film.year)))) {
+      rows.push({ film, error: `detail mismatch: asked ${hit.id} ${film.title} (${film.year}, ${film.lang}), got ${d.id} ${d.title ?? d.original_title ?? '—'} (${d.release_date ?? '—'}, ${d.original_language})` });
       continue;
     }
     const sourceGenres = new Set((b.signals.genres ?? []).map((g) => g.id));
@@ -188,8 +194,9 @@ export async function runEval({ tmdb, set = EVAL_SET, log = () => {} } = {}) {
     // expected hits and the side-by-side lists are the measures to read first.
     const sourceKw = new Set(thematicKeywords(b.signals.keywords?.keywords ?? [], Infinity));
 
-    const before = topNine(b.legs.recommendations, hit.id);
-    const after = topNine(b.order.map((s) => b.byId.get(s.id)), hit.id);
+    const adult = adultIds(b.legs);
+    const before = topNine(b.legs.recommendations, hit.id, adult);
+    const after = topNine(b.order.map((s) => b.byId.get(s.id)), hit.id, adult);
 
     const score = async (list) => {
       let sameLang = 0;
@@ -213,7 +220,7 @@ export async function runEval({ tmdb, set = EVAL_SET, log = () => {} } = {}) {
         continue;
       }
       const id = label.hit.id;
-      const has = (list) => list.some((r) => r?.id === id);
+      const has = (list) => storableIn('movie', list).some((r) => r.id === id);
       const inBefore = has(before);
       const inAfter = has(after);
       let diagnosis = 'hit';

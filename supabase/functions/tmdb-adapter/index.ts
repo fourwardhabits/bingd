@@ -695,6 +695,7 @@ async function handleSimilarTitle(db: Db, mediaItemId: string, userId: string) {
   const charge = chargeTo(db, userId);
   // The built-in table keeps an unknown genre from triggering two extra requests.
   const blend = await fillTitleBlend<tmdb.TmdbSearchResult>(tmdbId, {
+    kind,
     titleSignals: (patience) => tmdb.titleSignals(kind, tmdbId, charge, patience),
     discover: (filters, patience) => tmdb.discover(kind, filters, charge, patience),
   });

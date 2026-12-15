@@ -84,7 +84,7 @@ export function LogAnotherWatchSheet({
   // failure may have committed. The title-level review stays untouched.
   const [note, setNote] = useState('');
   const operation = useRef<string | null>(null);
-  const [attempted, setAttempted] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
   const busy = useRef(false);
   const live = useRef(true);
   useEffect(() => {
@@ -109,7 +109,6 @@ export function LogAnotherWatchSheet({
     if (busy.current) return;
     busy.current = true;
     setSaving(true);
-    setAttempted(true);
     setError(null);
     const operationId = (operation.current ??= newOperationId());
     const result = await logRewatch({
@@ -120,15 +119,24 @@ export function LogAnotherWatchSheet({
       note: normalWatchNote(note),
       companionIds: companions,
     }).catch(() => null);
-    busy.current = false;
 
     if (!result || result.outcome === 'failed' || !result.watchEventId) {
+      busy.current = false;
+      // A confirmed refusal unlocks this draft unless a previous attempt may have committed.
+      // Refresh the collection after an uncertain result, even if the sheet has closed.
+      const definite = !uncertain && result?.outcome === 'failed' && result.changed !== true;
+      if (definite) operation.current = null;
+      else onSaved();
       if (!live.current) return;
       setSaving(false);
-      setError(result?.outcome === 'failed' ? result.message : 'Could not save this watch.');
+      if (!definite) setUncertain(true);
+      setError(
+        definite && result?.outcome === 'failed' ? result.message : 'Could not confirm this watch was saved.',
+      );
       return;
     }
 
+    // Keep the guard set after success to prevent another submission before dismissal.
     track({ name: 'watch_logged', props: { kind: 'rewatch', basis, surface: 'title' } });
     // Refresh the saved viewing even when the reader dismissed the sheet during the save.
     onSaved();
@@ -174,9 +182,9 @@ export function LogAnotherWatchSheet({
             {error}
           </Text>
         ) : null}
-        {error ? (
+        {uncertain ? (
           <Text variant="footnote" tone="tertiary" style={styles.status} testID="rewatch-retry-hint">
-            Choose a band to try again. These details stay as they are, in case the first try saved.
+            Choose a band to try again with these details. It will not be saved twice.
           </Text>
         ) : null}
 
@@ -195,7 +203,7 @@ export function LogAnotherWatchSheet({
             )
           }
           note={{ kind: 'watch', value: note, onChangeText: setNote, maxLength: WATCH_NOTE_MAX_LENGTH }}
-          disabled={saving || attempted}
+          disabled={saving || uncertain}
         />
       </ScrollView>
     </Sheet>

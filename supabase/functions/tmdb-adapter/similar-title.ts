@@ -49,6 +49,9 @@ export type BlendEntry = {
   genre_ids?: number[];
   original_language?: string;
   adult?: boolean;
+  title?: unknown;
+  name?: unknown;
+  media_type?: unknown;
 };
 
 export type BlendSource = {
@@ -150,6 +153,22 @@ function jaccard(a: ReadonlySet<number>, b: readonly number[] | undefined): numb
   return inter / (a.size + bs.size - inter);
 }
 
+/** An adult flag on any list excludes that ID from the entire result. */
+export function adultIds(lists: BlendLists): Set<number> {
+  const out = new Set<number>();
+  for (const entries of Object.values(lists)) for (const entry of entries) if (entry?.adult) out.add(entry.id);
+  return out;
+}
+
+/** TMDB IDs are per kind. Rank only named entries the route can store. */
+export function storableIn<E extends BlendEntry>(kind: 'movie' | 'tv', list: readonly E[] | undefined): E[] {
+  const field = kind === 'movie' ? 'title' : 'name';
+  return (list ?? []).filter((r) => {
+    const label = r?.[field];
+    return (r?.media_type ?? kind) === kind && typeof label === 'string' && label.trim() !== '';
+  });
+}
+
 export type Scored = {
   id: number;
   score: number;
@@ -166,6 +185,7 @@ export type Scored = {
 export function blendSimilar(source: BlendSource, lists: BlendLists): Scored[] {
   const sourceGenres = new Set(source.genreIds);
   const lang = source.originalLanguage;
+  const adult = adultIds(lists);
 
   type Acc = { entry: BlendEntry; rrf: number; theme: boolean; best: number; kw: number };
   const acc = new Map<number, Acc>();
@@ -183,7 +203,7 @@ export function blendSimilar(source: BlendSource, lists: BlendLists): Scored[] {
     const seenInLeg = new Set<number>();
     let rank = 0;
     for (const entry of entries) {
-      if (!entry || !Number.isSafeInteger(entry.id) || entry.id === source.id || entry.adult) continue;
+      if (!entry || !Number.isSafeInteger(entry.id) || entry.id === source.id || adult.has(entry.id)) continue;
       if (seenInLeg.has(entry.id)) continue;
       seenInLeg.add(entry.id);
       const contribution = (weight * BLEND.rankK) / (BLEND.rankK + rank);
@@ -236,6 +256,7 @@ export type Patience = typeof SINGLE_ATTEMPT;
 export const MAX_COLD_ATTEMPTS = 3;
 
 export type BlendSignals<E extends BlendEntry> = {
+  id: number;
   original_language?: string;
   genres?: { id: number }[];
   keywords?: { keywords?: Keyword[]; results?: Keyword[] };
@@ -244,6 +265,7 @@ export type BlendSignals<E extends BlendEntry> = {
 };
 
 export type BlendProvider<E extends BlendEntry> = {
+  kind: 'movie' | 'tv';
   titleSignals: (patience: Patience) => Promise<BlendSignals<E>>;
   discover: (filters: Record<string, string>, patience: Patience) => Promise<{ results?: E[] }>;
 };
@@ -260,19 +282,20 @@ export async function fillTitleBlend<E extends BlendEntry>(
   };
   spend();
   const signals = await provider.titleSignals(SINGLE_ATTEMPT);
+  if (signals.id !== tmdbId) throw new Error(`similar-title: detail for ${signals.id} when ${tmdbId} was requested`);
   const keywords = thematicKeywords(signals.keywords?.keywords ?? signals.keywords?.results);
   const language = signals.original_language ?? null;
   const genreIds = (signals.genres ?? []).map((g) => g.id).filter(Number.isSafeInteger);
   const legs: { [K in keyof BlendLists]: E[] } = {
-    recommendations: signals.recommendations?.results ?? [],
-    similar: signals.similar?.results ?? [],
+    recommendations: storableIn(provider.kind, signals.recommendations?.results),
+    similar: storableIn(provider.kind, signals.similar?.results),
     keywordGlobal: [],
     keywordLanguage: [],
     genreLanguage: [],
   };
   const discover = async (filters: Record<string, string>) => {
     spend();
-    return (await provider.discover(filters, SINGLE_ATTEMPT)).results ?? [];
+    return storableIn(provider.kind, (await provider.discover(filters, SINGLE_ATTEMPT)).results);
   };
 
   if (keywords.length > 0) {

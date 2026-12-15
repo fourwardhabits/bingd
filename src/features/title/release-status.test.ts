@@ -27,6 +27,24 @@ const movie = (releaseDate: string | null, ev: ReleaseEvent | null = null, fetch
 });
 
 describe('releaseStatus', () => {
+  it('says to be announced only when TMDB confirms the film is in the works', () => {
+    const dateless = (over: Partial<ReleaseEvent>) =>
+      releaseStatus(movie(null, event({ state: 'announced', scheduledDate: null, ...over })), today, now);
+    expect(dateless({ tmdbStatus: null })).toBeNull();
+    expect(dateless({ tmdbStatus: 'Rumored' })).toBeNull();
+    expect(dateless({ state: null, tmdbStatus: 'Rumored' })).toBeNull();
+    expect(dateless({ tmdbStatus: 'Planned' })?.kind).toBe('tba');
+  });
+
+  it('treats one far-future read or ingest time as corrupt, even beside a current one', () => {
+    const label = (over: Partial<ReleaseEvent>) =>
+      releaseStatus(movie(null, event({ scheduledDate: '2027-03-05', ...over })), today, now)?.label;
+    expect(label({ readAt: '2099-01-01T00:00:00Z' })).toBe('Coming in 2027');
+    expect(label({ observedAt: '2099-01-01T00:00:00Z' })).toBe('Coming in 2027');
+    const skew = '2026-11-30T06:00:00Z';
+    expect(label({ readAt: skew, observedAt: skew })).toBe('Coming March 5, 2027');
+  });
+
   it('measures freshness by the TMDB read behind the event, bounded by its ingestion', () => {
     const label = (over: Partial<ReleaseEvent>) => releaseStatus(movie(null, event(over)), today, now)?.label;
     expect(label({ scheduledDate: '2027-03-05', readAt: stale })).toBe('Coming in 2027');

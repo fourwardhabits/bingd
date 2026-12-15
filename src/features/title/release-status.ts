@@ -79,8 +79,8 @@ export const EVENT_FRESH_DAYS = 14;
 /** The default market of release awareness (release-awareness.md, decision 1). */
 const DEFAULT_REGION = 'US';
 
-/** TMDB's words for a film that has not come out. */
-const UPCOMING_STATUSES = new Set(['Rumored', 'Planned', 'In Production', 'Post Production']);
+/** A missing regional date alone can generate an announced event. Require confirmation. */
+const UPCOMING_STATUSES = new Set(['Planned', 'In Production', 'Post Production']);
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -115,8 +115,8 @@ function freshRead(event: ReleaseEvent, now: Date): boolean {
   const read = Date.parse(event.readAt ?? '');
   const ingested = Date.parse(event.observedAt ?? '');
   if (Number.isNaN(read) || Number.isNaN(ingested)) return false;
-  const age = (now.getTime() - Math.min(read, ingested)) / 86_400_000;
-  return age >= -1 && age <= EVENT_FRESH_DAYS;
+  if (Math.max(read, ingested) - now.getTime() > 86_400_000) return false;
+  return (now.getTime() - Math.min(read, ingested)) / 86_400_000 <= EVENT_FRESH_DAYS;
 }
 
 const MONTHS = [
@@ -202,7 +202,6 @@ export function releaseStatus(
   if (primary) return yearOnly(Number(primary.slice(0, 4)));
 
   // No date at all: only "to be announced" when something says the film is coming.
-  if (event?.state === 'announced') return tba;
   if (event?.tmdbStatus && UPCOMING_STATUSES.has(event.tmdbStatus)) return tba;
   return null;
 }

@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback } from 'react';
 
 import { deviceContext } from '@/lib/device-context';
 import { supabase } from '@/lib/supabase';
@@ -58,6 +59,16 @@ function longOut(releaseDate: string | null, today: string): boolean {
 
 export const releaseStatusKey = (titleId: string | undefined) =>
   ['title-release-status', titleId ?? 'none'] as const;
+
+/** Refresh all cached markets for the current title. Only active queries refetch. */
+export function useRefreshReleaseStatus(mediaItemId: string | null) {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (): Promise<void>[] =>
+      mediaItemId ? [queryClient.invalidateQueries({ queryKey: releaseStatusKey(mediaItemId) })] : [],
+    [queryClient, mediaItemId],
+  );
+}
 
 /** The title page's release status for a movie, or null. */
 export function useReleaseStatus(title: {

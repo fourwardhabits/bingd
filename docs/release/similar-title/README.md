@@ -97,4 +97,4 @@ refills the facet, and `similar` is never touched.
   The adapter uses one attempt per call. More than three measured requests fails the gate.
 - Resolve expected labels to a single TMDB ID by title, year and original language. A missing
   label or mismatched detail record leaves the run incomplete. Both lists exclude the source,
-  adult titles and duplicate IDs.
+  IDs flagged as adult on any eligible list, unnamed entries, wrong kinds and duplicate IDs.

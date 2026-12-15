@@ -163,3 +163,12 @@ Deno.test('B401: a duplicated language leg changes nothing (no double keyword cr
   assert(kept >= 6, `kept ${kept}/9 of the provider's nine`);
   assertEquals(twice, blendSimilar(heist, base));
 });
+
+Deno.test('B401: an id any leg marks adult is excluded from every leg, whichever leg comes first', () => {
+  const x = e(9_950_001, [COMEDY, DRAMA], 'te');
+  const flagged = { ...x, adult: true };
+  const a = blendSimilar(source, { ...empty, recommendations: [x], keywordLanguage: [flagged] });
+  const b = blendSimilar(source, { ...empty, recommendations: [flagged], keywordLanguage: [x] });
+  assert(!ids(a).includes(x.id), 'ordinary first, flagged later');
+  assert(!ids(b).includes(x.id), 'flagged first, ordinary later');
+});
