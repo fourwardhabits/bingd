@@ -128,7 +128,17 @@ export async function logRewatch(input: {
         p_basis: input.basis,
       });
 
-  if (error) return interpret(error);
+  if (error) {
+    // _apply_watch_details refuses a lapsed mutual follow with 42501. Other permission errors
+    // retain their usual interpretation.
+    if (error.code === '42501' && error.message === 'you can only add people who follow you back') {
+      return {
+        outcome: 'failed',
+        message: 'Someone you tagged can no longer be tagged. Remove them to save this watch.',
+      };
+    }
+    return interpret(error);
+  }
   const row = data as
     | { watch_event_id?: string; watch_count?: number; posted?: boolean }
     | null;

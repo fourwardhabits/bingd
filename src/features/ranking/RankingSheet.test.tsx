@@ -3068,6 +3068,23 @@ describe('Update Show on a season reveal', () => {
    * **Founder spec t168u §3A** (WS-TVC): Add details (secondary) | Update Show (primary),
    * Keep Show quiet under the pair, no Done — the sheet's close and Back are the dismissal.
    */
+  it('keeps the show decision on the rewatch reveal without opening title-level details', async () => {
+    answering(seasonPlaced(ranked));
+    const onUpdateShow = jest.fn();
+    const sheet = await openSheet({
+      subject: { ...season, mode: 'again', watchEventId: 'w2' },
+      onFinishLog: jest.fn(),
+      onUpdateShow,
+    });
+    const update = await sheet.findByText('Update Show Ranking');
+    expect(sheet.getByTestId('reveal-keep-show')).toBeTruthy();
+    expect(sheet.queryByText('Add details')).toBeNull();
+    await fireEvent.press(update);
+    expect(onUpdateShow).toHaveBeenCalledWith({
+      showId: 'shameless', bucket: 'fine', linkedPlacementId: 'placement-s4',
+    });
+  });
+
   it('lays out Add details | Update Show, Keep Show under them, and hands over the link', async () => {
     answering(seasonPlaced(ranked));
     const onUpdateShow = jest.fn();

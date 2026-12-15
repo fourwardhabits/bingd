@@ -1,21 +1,20 @@
-import { fireEvent, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, waitFor } from '@testing-library/react-native';
 
-import { controlRowSite, type Host } from '@/test-utils/hit-rect';
 import { renderWithProviders } from '@/test-utils/render';
-import { theme } from '@/ui/tokens';
 
 import { LogAnotherWatchSheet } from './LogAnotherWatchSheet';
 
 /**
- * *Another watch*, and the note it writes (founder item 11, 2026-09-25).
+ * *Another watch*, and the note it writes (founder item 11, 2026-09-25; B401 R, 2026-12-15).
  *
- * This sheet had a Note field with no claims beside it, because it was writing
- * `watch_events.note` — a private diary line, owner-only by schema, which cannot be
- * published and so had nothing for "Contains spoilers" or "Share as a review" to act on.
- * It writes the title's one note now, through the same `save_note` the log sheet uses.
+ * B401 R reverses item 11's routing. The Note row here is **this viewing's own note**
+ * (`watch_events.note`): empty when the sheet opens, owner-only by schema, and saved in the
+ * same `log_rewatch_with_details` call as the viewing. The title's review (`user_media.note`,
+ * `save_note`) is never read or written from this sheet; publishing a review stays an
+ * explicit act in Watch History's *Edit watch*.
  *
- * What only this file can prove is the hand-off: the reader's commit here is **choosing a
- * bucket**, not a Save button, so the note has to be flushed before the rewatch is logged.
+ * The reader's commit here is still **choosing a bucket**, not a Save button, so the note
+ * travels with that press.
  */
 
 jest.mock('@/features/auth/session', () => ({
@@ -34,9 +33,10 @@ jest.mock('@/features/collection/use-companions', () => ({
 const mockRewatch = jest.fn((_input: unknown) =>
   Promise.resolve({ outcome: 'ok', watchEventId: 'w-new' }),
 );
+const mockNewOperationId = jest.fn(() => 'op-rewatch');
 jest.mock('./writes', () => ({
   logRewatch: (input: unknown) => mockRewatch(input),
-  newOperationId: () => 'op-rewatch',
+  newOperationId: () => mockNewOperationId(),
 }));
 
 const mockSaveNote = jest.fn((_input: unknown) =>
@@ -74,6 +74,12 @@ beforeEach(() => {
   mockPrefs.clear();
   mockRewatch.mockClear();
   mockSaveNote.mockClear();
+  // B401 R: every test starts on a title with no note; a test that needs a review says so.
+  mockLogState.mockClear();
+  mockNewOperationId.mockImplementation(() => 'op-rewatch');
+  mockLogState.mockImplementation(() => ({
+    data: { note: '', noteVisibility: 'private' as const, noteSpoilers: false, noteVersion: null },
+  }));
 });
 
 const draw = () =>
@@ -88,133 +94,279 @@ const draw = () =>
     />,
   );
 
-it('offers the same two claims as the log sheet', async () => {
-  const view = await draw();
+/** The title already has a public review with spoilers, written at the first viewing. */
+const REVIEW = 'Review from the first viewing.';
+const titleHasPublicReview = () =>
+  mockLogState.mockImplementation(
+    () =>
+      ({
+        data: {
+          note: REVIEW,
+          noteVisibility: 'public',
+          noteSpoilers: true,
+          noteVersion: '2026-09-01T00:00:00Z',
+        },
+      }) as never,
+  );
 
-  await fireEvent.press(view.getByLabelText(/^Note/));
-
-  expect(view.getByLabelText('This note contains spoilers')).toBeTruthy();
-  expect(view.getByLabelText('Share this note as a public review')).toBeTruthy();
-});
+/** Lets pending promises run, so a write that must not happen has had its chance. */
+const settle = () =>
+  act(
+    () =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 50);
+      }),
+  );
 
 /**
- * **Both claims answer 44pt in the composer, and nothing in it moves** (A11Y-44,
- * design-system v3 A.2 #12). Measured in the real note box (gutter padding, `space[2]`
- * gap) at 360pt, where the two chips wrap, and at a width where they share a line; the
- * chips stay `space[2]` from the field above and the caption below (`hit-rect.ts`).
+ * **The note this viewing keeps** (B401 R, 2026-12-15): empty when the sheet opens, owner-only,
+ * and sent with the watch it belongs to. RED on f71b42c, where this sheet edits and saves the
+ * title's review instead. The last test is preservation (GREEN on f71b42c).
  */
-it('gives both claims a 44pt target without moving the chips or the gaps', async () => {
-  const sheet = await draw();
-  await fireEvent.press(sheet.getByLabelText(/^Note/));
-  const chips = [
-    sheet.getByLabelText('This note contains spoilers'),
-    sheet.getByLabelText('Share this note as a public review'),
-  ] as unknown as Host[];
-  for (const width of [360, 1000]) {
-    const site = controlRowSite(chips, width);
-    expect(site.wrapped).toBe(width === 360);
-    for (const [index, hit] of site.hits.entries()) {
-      expect(site.chips[index]!.height).toBe(theme.layout.control.chipHeight);
-      expect(hit.height).toBeGreaterThanOrEqual(theme.layout.minTapTarget);
-    }
-    if (site.wrapped) expect(site.hits[0]!.bottom).toBeLessThanOrEqual(site.hits[1]!.top);
-    expect(site.spaceAbove).toBe(theme.space[2]);
-    expect(site.spaceBelow).toBe(theme.space[2]);
-  }
-});
+describe('the note this viewing keeps', () => {
+  it('opens empty, without the review the title already has', async () => {
+    titleHasPublicReview();
+    const view = await draw();
 
-it('opens a first-ever note private, the same as the log sheet', async () => {
-  const view = await draw();
+    await fireEvent.press(view.getByLabelText(/^Note/));
 
-  await fireEvent.press(view.getByLabelText(/^Note/));
+    await waitFor(() =>
+      expect(view.getByPlaceholderText('What did you think?').props.value ?? '').toBe(''),
+    );
+    expect(view.queryByDisplayValue(REVIEW)).toBeNull();
+    // Opening a composer is not an act: nothing is written until the reader commits.
+    expect(mockSaveNote).not.toHaveBeenCalled();
+    expect(mockRewatch).not.toHaveBeenCalled();
+  });
 
-  await waitFor(() =>
-    expect(
-      view.getByLabelText('Share this note as a public review').props.accessibilityState
-        .checked,
-    ).toBe(false),
-  );
-  // Opening a composer is not an act: nothing is written until the reader writes.
-  expect(mockSaveNote).not.toHaveBeenCalled();
-});
+  it('stays private, with no Share or Spoilers claim, even for a reader who usually shares', async () => {
+    mockPrefs.set('user-1.notes.share-choice', 'public');
+    const view = await draw();
 
-it('opens a new note on the reader’s remembered Share choice, shown before any typing', async () => {
-  mockPrefs.set('user-1.notes.share-choice', 'public');
-  const view = await draw();
+    await fireEvent.press(view.getByLabelText(/^Note/));
 
-  await fireEvent.press(view.getByLabelText(/^Note/));
+    await waitFor(() => expect(view.getByTestId('watch-note-private-hint')).toBeTruthy());
+    expect(view.queryByLabelText('Share this note as a public review')).toBeNull();
+    expect(view.queryByLabelText('This note contains spoilers')).toBeNull();
+  });
 
-  await waitFor(() =>
-    expect(
-      view.getByLabelText('Share this note as a public review').props.accessibilityState.checked,
-    ).toBe(true),
-  );
-  expect(mockSaveNote).not.toHaveBeenCalled();
-});
+  it('sends the note with this watch, in the same call, and never writes the review', async () => {
+    titleHasPublicReview();
+    const view = await draw();
 
-it('remembers a Share tap on a new note, and nothing about a save without one', async () => {
-  const view = await draw();
-  await fireEvent.press(view.getByLabelText(/^Note/));
-  await fireEvent.changeText(view.getByPlaceholderText('What did you think?'), 'Held up.');
-  await fireEvent.press(view.getByLabelText('I liked it'));
-  await waitFor(() => expect(mockSaveNote).toHaveBeenCalled());
-  expect(mockPrefs.has('user-1.notes.share-choice')).toBe(false);
-});
+    await fireEvent.press(view.getByLabelText(/^Note/));
+    await fireEvent.changeText(view.getByPlaceholderText('What did you think?'), 'Better second time.');
+    await fireEvent.press(view.getByLabelText('I liked it'));
 
-it('shares a new note only when the reader turns Share as a review on', async () => {
-  const view = await draw();
-
-  await fireEvent.press(view.getByLabelText(/^Note/));
-  await fireEvent.press(view.getByLabelText('Share this note as a public review'));
-  await fireEvent.changeText(view.getByPlaceholderText('What did you think?'), 'Held up.');
-  await fireEvent.press(view.getByLabelText('I liked it'));
-
-  await waitFor(() =>
-    expect(mockSaveNote).toHaveBeenCalledWith(expect.objectContaining({ noteVisibility: 'public' })),
-  );
-  expect(mockPrefs.get('user-1.notes.share-choice')).toBe('public');
-});
-
-it('writes the note to the title, not to the watch', async () => {
-  const view = await draw();
-
-  await fireEvent.press(view.getByLabelText(/^Note/));
-  await fireEvent.changeText(view.getByPlaceholderText('What did you think?'), 'Better second time.');
-  await fireEvent.press(view.getByLabelText('I liked it'));
-
-  await waitFor(() => expect(mockSaveNote).toHaveBeenCalledTimes(1));
-  expect(mockSaveNote).toHaveBeenCalledWith(
-    expect.objectContaining({
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalledTimes(1));
+    expect(mockRewatch.mock.calls[0]![0]).toMatchObject({
       mediaItemId: 'film-1',
       note: 'Better second time.',
-      // A first-ever note, so private (2026-11-04) — the same rule the log sheet follows.
-      noteVisibility: 'private',
-    }),
-  );
-
-  // The rewatch itself carries no note: `watch_events.note` is not written from here.
-  await waitFor(() => expect(mockRewatch).toHaveBeenCalledTimes(1));
-  const [rewatch] = mockRewatch.mock.calls[0] as [Record<string, unknown>];
-  expect(rewatch.note).toBeUndefined();
-});
-
-it('flushes the note before the watch is logged, so a bucket press cannot lose it', async () => {
-  const order: string[] = [];
-  mockSaveNote.mockImplementation((_input: unknown) => {
-    order.push('note');
-    return Promise.resolve({ outcome: 'ok', noteVersion: 'v1' });
-  });
-  mockRewatch.mockImplementation((_input: unknown) => {
-    order.push('rewatch');
-    return Promise.resolve({ outcome: 'ok', watchEventId: 'w-new' });
+    });
+    expect(mockSaveNote).not.toHaveBeenCalled();
+    expect(mockPrefs.has('user-1.notes.share-choice')).toBe(false);
   });
 
-  const view = await draw();
-  await fireEvent.press(view.getByLabelText(/^Note/));
-  await fireEvent.changeText(view.getByPlaceholderText('What did you think?'), 'Held up.');
-  await fireEvent.press(view.getByLabelText('It was fine'));
+  it('writes nothing when the reader leaves the note without choosing a band', async () => {
+    titleHasPublicReview();
+    const view = await draw();
 
-  await waitFor(() => expect(order).toEqual(['note', 'rewatch']));
+    await fireEvent.press(view.getByLabelText(/^Note/));
+    await fireEvent.changeText(view.getByPlaceholderText('What did you think?'), 'Changed my mind.');
+    await fireEvent(view.getByPlaceholderText('What did you think?'), 'blur');
+    await settle();
+
+    expect(mockSaveNote).not.toHaveBeenCalled();
+    expect(mockRewatch).not.toHaveBeenCalled();
+  });
+
+  it('keeps the typed note when the save fails, and sends it again on retry', async () => {
+    mockRewatch.mockImplementationOnce(
+      () => Promise.resolve({ outcome: 'failed', message: 'Could not save this watch.' }) as never,
+    );
+    const view = await draw();
+
+    await fireEvent.press(view.getByLabelText(/^Note/));
+    await fireEvent.changeText(view.getByPlaceholderText('What did you think?'), 'Held up.');
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(view.getByTestId('rewatch-error')).toBeTruthy());
+    expect(view.getByDisplayValue('Held up.')).toBeTruthy();
+
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalledTimes(2));
+    expect(mockRewatch.mock.calls[1]![0]).toMatchObject({ note: 'Held up.' });
+  });
+
+  const drawWith = (props: Partial<Parameters<typeof LogAnotherWatchSheet>[0]>) =>
+    renderWithProviders(
+      <LogAnotherWatchSheet open title="The Operative" mediaItemId="film-1" onClose={() => {}} onRank={() => {}} onSaved={() => {}} {...props} />,
+    );
+
+  it('dispatches one save for two presses in the same render', async () => {
+    const view = await draw();
+    const band = view.getByLabelText('It was fine');
+    await act(async () => {
+      await Promise.all([fireEvent.press(band), fireEvent.press(band)]);
+    });
+    await settle();
+    expect(mockRewatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('records but does not rank a save that returns after the sheet is gone', async () => {
+    let release: (value: unknown) => void = () => {};
+    mockRewatch.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }) as never);
+    const onRank = jest.fn();
+    const onSaved = jest.fn();
+    const view = await drawWith({ onRank, onSaved });
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalled());
+    await view.unmount();
+    await act(async () => release({ outcome: 'ok', watchEventId: 'w-new' }));
+    expect(onRank).not.toHaveBeenCalled();
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries an uncertain save under the same operation, with the details frozen', async () => {
+    let n = 0;
+    mockNewOperationId.mockImplementation(() => `op-${(n += 1)}`);
+    mockRewatch.mockImplementationOnce(() => Promise.reject(new Error('timeout')) as never);
+    const view = await draw();
+    await fireEvent.press(view.getByLabelText(/^Note/));
+    await fireEvent.changeText(view.getByPlaceholderText('What did you think?'), 'Held up.');
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(view.getByTestId('rewatch-error')).toBeTruthy());
+    expect(view.getByPlaceholderText('What did you think?').props.editable).toBe(false);
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalledTimes(2));
+    expect(mockRewatch.mock.calls[1]![0]).toMatchObject({ operationId: 'op-1', note: 'Held up.' });
+  });
+
+  it('unlocks details after a definite refusal so a lapsed tag can be removed', async () => {
+    let n = 0;
+    mockNewOperationId.mockImplementation(() => `op-${(n += 1)}`);
+    mockPeople = [{ id: 'u1', username: 'anna', name: 'Anna', avatarUri: null }];
+    mockRewatch.mockImplementationOnce(
+      () => Promise.resolve({ outcome: 'failed', message: 'You can only tag people who follow you back.' }) as never,
+    );
+    const onSaved = jest.fn();
+    const view = await drawWith({ onSaved });
+    await fireEvent.press(view.getByLabelText(/Who I watched with/));
+    await fireEvent.press(view.getByLabelText('Anna'));
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(view.getByText('You can only tag people who follow you back.')).toBeTruthy());
+    await fireEvent.press(view.getByLabelText('Remove Anna'));
+    expect(view.queryByLabelText('Remove Anna')).toBeNull();
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalledTimes(2));
+    expect(mockRewatch.mock.calls[1]![0]).toMatchObject({ operationId: 'op-2', companionIds: [] });
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a tagged person who is no longer taggable removable, without their name', async () => {
+    let n = 0;
+    mockNewOperationId.mockImplementation(() => `op-${(n += 1)}`);
+    mockPeople = [{ id: 'u1', username: 'anna', name: 'Anna', avatarUri: null }];
+    mockRewatch.mockImplementationOnce(() => {
+      mockPeople = [];
+      return Promise.resolve({
+        outcome: 'failed',
+        message: 'Someone you tagged can no longer be tagged. Remove them to save this watch.',
+      }) as never;
+    });
+
+    const view = await draw();
+    await fireEvent.press(view.getByLabelText(/^Note/));
+    await fireEvent.changeText(view.getByPlaceholderText('What did you think?'), 'Held up.');
+    await fireEvent.press(view.getByLabelText(/Who I watched with/));
+    await fireEvent.press(view.getByLabelText('Anna'));
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(view.getByTestId('rewatch-error')).toBeTruthy());
+    expect(view.queryByText('Anna')).toBeNull();
+    await fireEvent.press(view.getByLabelText('Remove Unavailable person'));
+    expect(view.queryByLabelText('Remove Unavailable person')).toBeNull();
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalledTimes(2));
+    expect(mockRewatch.mock.calls[1]![0]).toMatchObject({
+      operationId: 'op-2',
+      companionIds: [],
+      note: 'Held up.',
+    });
+  });
+
+  it('refreshes after an uncertain failure and never ranks', async () => {
+    mockRewatch.mockImplementationOnce(
+      () => Promise.resolve({ outcome: 'failed', message: 'Network error', changed: true }) as never,
+    );
+    const onRank = jest.fn();
+    const onSaved = jest.fn();
+    const view = await drawWith({ onRank, onSaved });
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(view.getByTestId('rewatch-retry-hint')).toBeTruthy());
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onRank).not.toHaveBeenCalled();
+  });
+
+  it('refreshes after a thrown save that returns once the sheet is gone', async () => {
+    let fail: (error: unknown) => void = () => {};
+    mockRewatch.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }) as never);
+    const onRank = jest.fn();
+    const onSaved = jest.fn();
+    const view = await drawWith({ onRank, onSaved });
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalled());
+    await view.unmount();
+    await act(async () => fail(new Error('timeout')));
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onRank).not.toHaveBeenCalled();
+  });
+
+  it('keeps the operation and the freeze when a refusal follows an uncertain try', async () => {
+    let n = 0;
+    mockNewOperationId.mockImplementation(() => `op-${(n += 1)}`);
+    mockRewatch
+      .mockImplementationOnce(() => Promise.reject(new Error('timeout')) as never)
+      .mockImplementationOnce(() => Promise.resolve({ outcome: 'failed', message: 'Refused.' }) as never);
+    const view = await draw();
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(view.getByTestId('rewatch-error')).toBeTruthy());
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalledTimes(2));
+    expect(view.getByTestId('rewatch-retry-hint')).toBeTruthy();
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalledTimes(3));
+    expect(mockRewatch.mock.calls.map(([input]) => (input as { operationId: string }).operationId)).toEqual([
+      'op-1', 'op-1', 'op-1',
+    ]);
+  });
+
+  it('dispatches nothing more after a known success', async () => {
+    const view = await draw();
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalledTimes(1));
+    await settle();
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await settle();
+    expect(mockRewatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('logs one watch when a band is pressed twice during a save', async () => {
+    let release: (value: unknown) => void = () => {};
+    mockRewatch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }) as never,
+    );
+    const view = await draw();
+
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(mockRewatch).toHaveBeenCalled());
+    await act(async () => release({ outcome: 'ok', watchEventId: 'w-new' }));
+    await settle();
+
+    expect(mockRewatch).toHaveBeenCalledTimes(1);
+  });
 });
 
 /**
