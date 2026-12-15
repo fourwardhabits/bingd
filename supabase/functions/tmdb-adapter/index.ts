@@ -104,6 +104,7 @@ import {
   type WatchAvailability,
 } from './normalize.ts';
 import * as tmdb from './tmdb.ts';
+import { blendSimilar, thematicKeywords } from './similar-title.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -614,6 +615,126 @@ async function handleSimilar(db: Db, mediaItemId: string, userId: string) {
   // caching that fact is what stops every slate rebuild asking TMDB again.
   await putFacet(db, targetId, 'similar', { ids });
   return { id: targetId, written: ids.length };
+}
+
+// ---------------------------------------------------------------------------
+// similar-title (#398)
+// ---------------------------------------------------------------------------
+
+/**
+ * Whether the title page's blended Similar is on: `app_config` key `similar.title_blend`,
+ * `{"enabled": true}`. Off when the row is absent, unreadable or anything else, so the
+ * safe state never depends on a migration having run.
+ */
+async function titleBlendEnabled(db: Db): Promise<boolean> {
+  const { data, error } = await db
+    .from('app_config')
+    .select('value')
+    .eq('key', 'similar.title_blend')
+    .maybeSingle();
+  if (error) return false;
+  return (data?.value as { enabled?: unknown } | null)?.enabled === true;
+}
+
+/**
+ * The title page's Similar list, cached as its **own** facet, `similar_title`.
+ *
+ * **For You and group picks are untouched by construction.** They read `similar`, which
+ * `handleSimilar` alone writes, in TMDB's order. This writes a different facet and never
+ * reads or rewrites that one, except to copy it while the switch is off.
+ *
+ * - **Switch off** (the default): the facet is a copy of `similar`'s ids, so the page shows
+ *   what it shows today. `handleSimilar` fills `similar` if it is cold, and that is the only
+ *   provider request.
+ * - **Switch on**: `blendSimilar` over one detail request (keywords, recommendations and
+ *   similar appended) and at most two `/discover` requests. Three at most, all charged to
+ *   the caller, under the same claim, and cached for the facet's TTL.
+ *
+ * The facet has a TTL, so flipping the switch takes effect as entries expire. The release
+ * runbook deletes the `similar_title` rows when it flips the switch either way.
+ */
+async function handleSimilarTitle(db: Db, mediaItemId: string, userId: string) {
+  const row = await catalogueRow(db, mediaItemId);
+  if (!row) return { id: mediaItemId, written: 0, reason: 'not_found' as const };
+  const targetId = row.kind === 'season' ? row.parent_id : row.id;
+  if (!targetId) return { id: mediaItemId, written: 0, reason: 'malformed_season' as const };
+  const target = targetId === row.id ? row : await catalogueRow(db, targetId);
+  if (!target || (row.kind === 'season' && target.kind !== 'series')) {
+    return { id: mediaItemId, written: 0, reason: 'malformed_season' as const };
+  }
+  const kind = row.kind === 'movie' ? 'movie' : 'tv';
+  const tmdbId = row.kind === 'movie' ? row.tmdb_id : target.tmdb_id;
+  if (!tmdbId) return { id: targetId, written: 0, reason: 'no_tmdb_id' as const };
+
+  const enabled = await titleBlendEnabled(db);
+
+  if (!(await claimFacet(db, targetId, 'similar_title'))) {
+    return { id: targetId, written: 0, reason: 'cached' as const };
+  }
+
+  if (!enabled) {
+    // Today's list, unchanged: `similar`'s own ids, filled first if it is cold.
+    await handleSimilar(db, mediaItemId, userId);
+    const { data, error } = await db
+      .from('media_cache')
+      .select('payload')
+      .eq('media_item_id', targetId)
+      .eq('facet', 'similar')
+      .maybeSingle();
+    if (error) throw new Error(`media_cache: ${error.message}`);
+    const copied = (data?.payload as { ids?: unknown } | null)?.ids;
+    // Another caller holds `similar`'s own claim, so there is nothing to copy yet. Writing
+    // `[]` here would cache "no similar titles" for a week. Leaving our claim to expire
+    // shows the tab's "filling" state instead, with pull-to-refresh behind it.
+    if (!Array.isArray(copied)) return { id: targetId, written: 0, reason: 'cached' as const };
+    const ids = copied.filter((id): id is string => typeof id === 'string');
+    await putFacet(db, targetId, 'similar_title', { ids, source: 'similar' });
+    return { id: targetId, written: ids.length, source: 'similar' as const };
+  }
+
+  const charge = chargeTo(db, userId);
+  const signals = await tmdb.titleSignals(kind, tmdbId, charge);
+  const keywords = thematicKeywords(signals.keywords?.keywords ?? signals.keywords?.results);
+  const language = signals.original_language ?? null;
+  const genreIds = (signals.genres ?? []).map((g) => g.id).filter(Number.isSafeInteger);
+
+  const legs = {
+    recommendations: signals.recommendations?.results ?? [],
+    similar: signals.similar?.results ?? [],
+    keywordGlobal: [] as tmdb.TmdbSearchResult[],
+    keywordLanguage: [] as tmdb.TmdbSearchResult[],
+    genreLanguage: [] as tmdb.TmdbSearchResult[],
+  };
+  if (keywords.length > 0) {
+    const withKeywords = keywords.join('|');
+    const [global, local] = await Promise.all([
+      tmdb.discover(kind, { with_keywords: withKeywords }, charge),
+      language
+        ? tmdb.discover(kind, { with_keywords: withKeywords, with_original_language: language }, charge)
+        : Promise.resolve({ results: [] }),
+    ]);
+    legs.keywordGlobal = global.results ?? [];
+    legs.keywordLanguage = local.results ?? [];
+  } else if (language && genreIds.length > 0) {
+    const local = await tmdb.discover(
+      kind,
+      { with_genres: genreIds.join('|'), with_original_language: language },
+      charge,
+    );
+    legs.genreLanguage = local.results ?? [];
+  }
+
+  const order = blendSimilar({ id: tmdbId, genreIds, originalLanguage: language }, legs);
+  const byId = new Map<number, tmdb.TmdbSearchResult>();
+  for (const list of Object.values(legs)) {
+    for (const r of list) if (!byId.has(r.id)) byId.set(r.id, r);
+  }
+  const results = order.map((s) => byId.get(s.id)).filter((r): r is tmdb.TmdbSearchResult => Boolean(r));
+  const genres = await tmdb.genreNames(charge, tmdb.genreIdsOf(results));
+  const ids = await storeInOrder(db, normalizeList(results, genres, SIMILAR_SIZE, kind));
+
+  await putFacet(db, targetId, 'similar_title', { ids, source: 'blend', keywords: keywords.length });
+  return { id: targetId, written: ids.length, source: 'blend' as const };
 }
 
 // ---------------------------------------------------------------------------
@@ -1142,6 +1263,17 @@ Deno.serve(async (req) => {
         const id = String(body.mediaItemId ?? '');
         if (!id) return fail('BG400', 'mediaItemId is required', 400);
         const result = await handleSimilar(db, id, caller.id);
+        if (result.reason === 'not_found') return fail('BG404', 'No such title', 404);
+        return json(result);
+      }
+
+      // The title page's own Similar (#398): a separate facet, so For You's `similar` is
+      // never reordered. User-charged and claim-bounded exactly like `similar`.
+      case 'similar-title': {
+        if (caller.kind !== 'user') return fail('BG403', 'similar-title is a user action', 403);
+        const id = String(body.mediaItemId ?? '');
+        if (!id) return fail('BG400', 'mediaItemId is required', 400);
+        const result = await handleSimilarTitle(db, id, caller.id);
         if (result.reason === 'not_found') return fail('BG404', 'No such title', 404);
         return json(result);
       }

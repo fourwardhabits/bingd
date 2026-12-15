@@ -529,6 +529,46 @@ export function recommendations(
   return request(`/${kind}/${id}/recommendations`, {}, charge);
 }
 
+/**
+ * What the title page's Similar blend reads about its source, in **one** request (#398).
+ *
+ * `append_to_response` returns the keywords, `/recommendations` and `/similar` with the
+ * detail, so the blend's two provider lists and its theme cost what `similar` alone cost.
+ * A movie sends `keywords.keywords`; a series sends `keywords.results`.
+ */
+export type TmdbTitleSignals = {
+  id: number;
+  original_language?: string;
+  genres?: { id: number; name?: string }[];
+  keywords?: { keywords?: { id: number; name: string }[]; results?: { id: number; name: string }[] };
+  recommendations?: { results?: TmdbSearchResult[] };
+  similar?: { results?: TmdbSearchResult[] };
+};
+
+export function titleSignals(
+  kind: 'movie' | 'tv',
+  id: number,
+  charge?: Charge,
+): Promise<TmdbTitleSignals> {
+  return request(`/${kind}/${id}`, { append_to_response: 'keywords,recommendations,similar' }, charge);
+}
+
+/**
+ * One page of `/discover`, for the blend's recall legs. Never adult; most-voted first, so a
+ * keyword shared by one obscure upload does not lead. The caller supplies the filters.
+ */
+export function discover(
+  kind: 'movie' | 'tv',
+  filters: Record<string, string>,
+  charge?: Charge,
+): Promise<{ results: TmdbSearchResult[] }> {
+  return request(
+    `/discover/${kind}`,
+    { include_adult: 'false', sort_by: 'vote_count.desc', page: '1', ...filters },
+    charge,
+  );
+}
+
 export function movieDetail(id: number, charge?: Charge): Promise<TmdbMovieDetail> {
   // One HTTP request, not three: `append_to_response` is TMDB's own mechanism for
   // exactly that, so credits, videos and the certification cost nothing beyond the

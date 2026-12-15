@@ -300,6 +300,17 @@ export type RankingSheetProps = {
    * coach, and omits both properties.
    */
   onboardingContext?: { index: number; coachShown: boolean; onCoachShown?: () => void };
+  /**
+   * **Whether a placement ends on the full reveal** (default `true`).
+   *
+   * `false` is the First Five's batch run (founder brief, 2026-11-29: "choose five movies,
+   * compare them, reveal your ranking"): the five scores are revealed together on Your First
+   * Five, so each placement draws one quiet line and the caller closes the sheet itself from
+   * `onPlaced`. Everything else about the placement is unchanged — the same `apply`, the same
+   * `ranking_completed`, the same invalidations and the same held celebration queue. Only
+   * meaningful with `onPlaced`, which is how the caller learns it may close.
+   */
+  reveal?: boolean;
 };
 
 /**
@@ -326,6 +337,7 @@ export function RankingSheet({
   onDismissed,
   onShown,
   onboardingContext,
+  reveal = true,
 }: RankingSheetProps) {
   if (!subject) return null;
 
@@ -345,6 +357,7 @@ export function RankingSheet({
       onDismissed={onDismissed}
       onShown={onShown}
       onboardingContext={onboardingContext}
+      reveal={reveal}
     />
   );
 }
@@ -409,6 +422,7 @@ function Session({
   onDismissed,
   onShown,
   onboardingContext,
+  reveal = true,
 }: RankingSheetProps & { subject: NonNullable<RankingSheetProps['subject']> }) {
   const queryClient = useQueryClient();
   /**
@@ -1077,7 +1091,23 @@ function Session({
       label={`Rank ${subject.title}`}
     >
       <View style={styles.sheet}>
-        {step?.state === 'placed' ? (
+        {step?.state === 'placed' && !reveal && onPlaced ? (
+          /**
+           * The batch run's placement: one line while the caller closes the sheet. No score
+           * here — the First Five reveals all five together — and no control, because the
+           * caller's close is already on its way (`onPlaced`).
+           */
+          <Centred>
+            <Text
+              variant="headline"
+              style={styles.centre}
+              accessibilityLiveRegion="polite"
+              testID="placement-quiet"
+            >
+              {`${subject.title} is ranked.`}
+            </Text>
+          </Centred>
+        ) : step?.state === 'placed' ? (
           <Reveal
             score={step.score}
             position={step.position}

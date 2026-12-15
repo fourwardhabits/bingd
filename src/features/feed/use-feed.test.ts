@@ -1591,6 +1591,54 @@ describe('a rewatch keeps each post at its own viewing', () => {
     expect(rpcCalls.filter((call) => call.name === 'feed_watch_scores')).toHaveLength(1);
   });
 
+  it('does not copy a title-level review from Watch 1 to a new rewatch post', async () => {
+    mockFeedRows = [posted('post-2', 8.5, 'loved', 'w2'), posted('post-1', 8.0, 'loved')];
+    mockNoteRows = [
+      {
+        user_id: 'user-1',
+        media_item_id: 'film-1',
+        note: 'Review from the first viewing.',
+        has_spoilers: true,
+      },
+    ];
+    mockWatchScoreRows = [
+      { event_id: 'post-1', score: '8.0', bucket: 'loved', watch_number: null },
+      { event_id: 'post-2', score: '8.5', bucket: 'loved', watch_number: 2 },
+    ];
+
+    const byId = new Map((await load()).map((item) => [item.id, item]));
+    expect(byId.get('post-1')?.note).toEqual({
+      text: 'Review from the first viewing.',
+      hasSpoilers: true,
+    });
+    expect(byId.get('post-2')).toMatchObject({ watchNumber: 2, score: 8.5, isRewatch: true });
+    expect(byId.get('post-2')?.note).toBeNull();
+  });
+
+  it('does not borrow the review even if the optional watch-score lookup fails', async () => {
+    mockFeedRows = [posted('post-2', 8.5, 'loved', 'w2')];
+    mockWatchScoreRows = null;
+    mockNoteRows = [
+      { user_id: 'user-1', media_item_id: 'film-1', note: 'Old review', has_spoilers: false },
+    ];
+
+    const item = await only();
+    expect(item).toMatchObject({ isRewatch: true, score: 8.5, watchNumber: null, note: null });
+    expect(rpcCalls.find((call) => call.name === 'public_notes')).toBeUndefined();
+  });
+
+  it('uses the watch number to protect legacy rewatch posts without an again payload', async () => {
+    mockFeedRows = [posted('legacy-post-2', 8.5, 'loved')];
+    mockNoteRows = [
+      { user_id: 'user-1', media_item_id: 'film-1', note: 'Old review', has_spoilers: false },
+    ];
+    mockWatchScoreRows = [
+      { event_id: 'legacy-post-2', score: '8.5', bucket: 'loved', watch_number: 2 },
+    ];
+
+    expect(await only()).toMatchObject({ isRewatch: false, watchNumber: 2, note: null });
+  });
+
   it('keeps the posted score, and no watch line, when the watch read fails', async () => {
     mockFeedRows = [posted('post-2', 8.3, 'loved', 'w2')];
     mockScoreRows = [current];
