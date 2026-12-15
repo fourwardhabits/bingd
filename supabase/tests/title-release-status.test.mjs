@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { readFileSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 
 import { createTestDb } from './harness.mjs';
@@ -127,6 +128,32 @@ describe('title_release_status', () => {
       await t.sql(`select provolatile from pg_proc where proname = 'title_release_status'`)
     ).rows[0];
     assert.equal(fn.provolatile, 's');
+  });
+});
+
+const migration = (name) => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8');
+
+describe('title_release_status upgrade from the applied #393 draft', () => {
+  it('adds read_at to the historical function while retaining the original grants and security', async () => {
+    const id = await movie('Upgrade Path');
+    const us = [{ region: 'US', theatrical: '2031-10-01', limited: null, digital: null, premiere: null }];
+    await observe(id, us, '2031-05-01T00:00:00Z', 'Post Production', '2031-01-01T00:00:00Z');
+    const u = await reader('US');
+
+    await t.exec(migration('20261203000100_a_release_date_the_title_page_can_read.sql'));
+    const draft = await statusAs(u, id);
+    assert.equal(draft.scheduled_date, '2031-10-01');
+    assert.equal('read_at' in draft, false);
+
+    await t.exec(migration('20261215000200_title_release_status_read_at.sql'));
+    const upgraded = await statusAs(u, id);
+    assert.equal(new Date(upgraded.read_at).toISOString(), '2031-01-01T00:00:00.000Z');
+    const { rows } = await t.sql(
+      `select has_function_privilege('anon', 'title_release_status(uuid)', 'execute') as anon,
+              has_function_privilege('authenticated', 'title_release_status(uuid)', 'execute') as authed,
+              (select prosecdef from pg_proc where proname = 'title_release_status') as secdef`,
+    );
+    assert.deepEqual(rows[0], { anon: false, authed: true, secdef: true });
   });
 });
 

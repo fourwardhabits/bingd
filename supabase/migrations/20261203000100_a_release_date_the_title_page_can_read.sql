@@ -47,8 +47,6 @@ as $$
     'region',         coalesce((select region from ev), (select coalesce(region, 'US') from viewer)),
     'viewer_region',  (select region from viewer),
     'observed_at',    (select last_observed_at from ev),
-    'read_at',        (select rs.facts->>'read_at' from release_subjects rs
-                        where rs.media_item_id = p_media_item_id),
     'tmdb_status',    (select rs.tmdb_status from release_subjects rs
                         where rs.media_item_id = p_media_item_id)
   ) end;
