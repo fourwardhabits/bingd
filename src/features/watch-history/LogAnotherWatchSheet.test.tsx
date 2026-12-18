@@ -34,8 +34,10 @@ const mockRewatch = jest.fn((_input: unknown) =>
   Promise.resolve({ outcome: 'ok', watchEventId: 'w-new' }),
 );
 const mockNewOperationId = jest.fn(() => 'op-rewatch');
+const mockShare = jest.fn((_input: unknown) => Promise.resolve({ outcome: 'ok' }));
 jest.mock('./writes', () => ({
   logRewatch: (input: unknown) => mockRewatch(input),
+  setWatchSharing: (input: unknown) => mockShare(input),
   newOperationId: () => mockNewOperationId(),
 }));
 
@@ -73,6 +75,7 @@ beforeEach(() => {
   mockPeople = [];
   mockPrefs.clear();
   mockRewatch.mockClear();
+  mockShare.mockClear();
   mockSaveNote.mockClear();
   // B401 R: every test starts on a title with no note; a test that needs a review says so.
   mockLogState.mockClear();
@@ -139,15 +142,76 @@ describe('the note this viewing keeps', () => {
     expect(mockRewatch).not.toHaveBeenCalled();
   });
 
-  it('stays private, with no Share or Spoilers claim, even for a reader who usually shares', async () => {
+  it('offers Share and Spoilers for this watch, both off, even for a reader who usually shares', async () => {
     mockPrefs.set('user-1.notes.share-choice', 'public');
     const view = await draw();
 
     await fireEvent.press(view.getByLabelText(/^Note/));
 
-    await waitFor(() => expect(view.getByTestId('watch-note-private-hint')).toBeTruthy());
-    expect(view.queryByLabelText('Share this note as a public review')).toBeNull();
-    expect(view.queryByLabelText('This note contains spoilers')).toBeNull();
+    await waitFor(() => expect(view.getByLabelText('Share this note as a public review')).toBeTruthy());
+    expect(view.getByLabelText('Share this note as a public review').props.accessibilityState).toMatchObject({
+      checked: false,
+    });
+    expect(view.getByLabelText('This note contains spoilers').props.accessibilityState).toMatchObject({
+      checked: false,
+    });
+  });
+
+  it('shares this new watch after it is saved, with its spoiler flag and text, then ranks', async () => {
+    titleHasPublicReview();
+    const onRank = jest.fn();
+    const view = await renderWithProviders(
+      <LogAnotherWatchSheet open title="The Operative" mediaItemId="film-1" onClose={() => {}} onRank={onRank} onSaved={() => {}} />,
+    );
+    await fireEvent.press(view.getByLabelText(/^Note/));
+    await fireEvent.changeText(view.getByPlaceholderText('What did you think?'), 'Better second time.');
+    await fireEvent.press(view.getByLabelText('Share this note as a public review'));
+    await fireEvent.press(view.getByLabelText('This note contains spoilers'));
+    await fireEvent.press(view.getByLabelText('I liked it'));
+
+    await waitFor(() => expect(onRank).toHaveBeenCalledWith('w-new', expect.anything()));
+    expect(mockShare).toHaveBeenCalledTimes(1);
+    expect(mockShare.mock.calls[0]![0]).toMatchObject({
+      watchEventId: 'w-new',
+      visibility: 'public',
+      spoilers: true,
+      expectedNote: 'Better second time.',
+    });
+    expect(mockSaveNote).not.toHaveBeenCalled();
+  });
+
+  it('asks for a note before sharing an empty one, and saves nothing', async () => {
+    const view = await draw();
+    await fireEvent.press(view.getByLabelText(/^Note/));
+    await fireEvent.press(view.getByLabelText('Share this note as a public review'));
+    await fireEvent.press(view.getByLabelText('I liked it'));
+    await waitFor(() => expect(view.getByText(/Write a note to share it as a review/)).toBeTruthy());
+    expect(mockRewatch).not.toHaveBeenCalled();
+    expect(mockShare).not.toHaveBeenCalled();
+  });
+
+  it('a failed share keeps the sheet, says the watch is saved privately, and a retry shares then ranks', async () => {
+    mockShare.mockImplementationOnce(() => Promise.resolve({ outcome: 'failed', message: 'Network down.' }));
+    const onRank = jest.fn();
+    const view = await renderWithProviders(
+      <LogAnotherWatchSheet open title="The Operative" mediaItemId="film-1" onClose={() => {}} onRank={onRank} onSaved={() => {}} />,
+    );
+    await fireEvent.press(view.getByLabelText(/^Note/));
+    await fireEvent.changeText(view.getByPlaceholderText('What did you think?'), 'Kept private for now.');
+    await fireEvent.press(view.getByLabelText('Share this note as a public review'));
+    await fireEvent.press(view.getByLabelText('I liked it'));
+
+    await waitFor(() => expect(view.getByText(/saved, but its note wasn’t shared/)).toBeTruthy());
+    expect(onRank).not.toHaveBeenCalled();
+
+    await fireEvent.press(view.getByLabelText('I liked it'));
+    await waitFor(() => expect(onRank).toHaveBeenCalledWith('w-new', expect.anything()));
+    // The same viewing: replayed under the same operation, never a second watch.
+    expect(mockRewatch.mock.calls.map((call) => (call[0] as { operationId: string }).operationId)).toEqual([
+      'op-rewatch',
+      'op-rewatch',
+    ]);
+    expect(mockShare).toHaveBeenCalledTimes(2);
   });
 
   it('sends the note with this watch, in the same call, and never writes the review', async () => {

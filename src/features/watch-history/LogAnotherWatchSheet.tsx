@@ -15,7 +15,7 @@ import {
 } from '@/ui/components';
 
 import { WatchDetailsRows } from './WatchDetailsRows';
-import { logRewatch, newOperationId } from './writes';
+import { logRewatch, newOperationId, setWatchSharing } from './writes';
 import { normalWatchNote, WATCH_NOTE_MAX_LENGTH, type WatchBasis } from './watch-history';
 
 type BucketId = Parameters<BucketChoicesProps['onSelect']>[0];
@@ -83,6 +83,13 @@ export function LogAnotherWatchSheet({
   // The viewing owns this private note. Freeze the draft for retries since an uncertain
   // failure may have committed. The title-level review stays untouched.
   const [note, setNote] = useState('');
+  /**
+   * **Share this watch's note as its own review** (B403R). Off every time the sheet opens,
+   * whatever the reader usually chooses: a watch is shared only by choosing it here or in
+   * its editor. Written after the watch is saved, on that watch only.
+   */
+  const [share, setShare] = useState(false);
+  const [spoilers, setSpoilers] = useState(false);
   const operation = useRef<string | null>(null);
   const [uncertain, setUncertain] = useState(false);
   const busy = useRef(false);
@@ -113,6 +120,10 @@ export function LogAnotherWatchSheet({
 
   const choose = async (bucket: BucketId) => {
     if (busy.current) return;
+    if (share && !normalWatchNote(note)) {
+      setError('Write a note to share it as a review.');
+      return;
+    }
     busy.current = true;
     setSaving(true);
     setError(null);
@@ -140,6 +151,28 @@ export function LogAnotherWatchSheet({
         definite && result?.outcome === 'failed' ? result.message : 'Could not confirm this watch was saved.',
       );
       return;
+    }
+
+    if (share) {
+      const shared = await setWatchSharing({
+        operationId: newOperationId(),
+        watchEventId: result.watchEventId,
+        visibility: 'public',
+        spoilers,
+        expectedNote: normalWatchNote(note),
+      }).catch(() => null);
+      if (!shared || shared.outcome === 'failed') {
+        // The watch is saved, privately. The sheet stays: a band again replays the same
+        // operation (the same watch, never a second) and shares it before ranking.
+        busy.current = false;
+        onSaved();
+        if (!live.current) return;
+        setSaving(false);
+        setError(
+          `Your watch is saved, but its note wasn’t shared. ${shared?.outcome === 'failed' ? shared.message : 'Try again.'}`,
+        );
+        return;
+      }
     }
 
     // Keep the guard set after success to prevent another submission before dismissal.
@@ -208,7 +241,21 @@ export function LogAnotherWatchSheet({
               current.includes(id) ? current.filter((c) => c !== id) : [...current, id],
             )
           }
-          note={{ kind: 'watch', value: note, onChangeText: setNote, maxLength: WATCH_NOTE_MAX_LENGTH }}
+          note={{
+            kind: 'watch',
+            value: note,
+            onChangeText: setNote,
+            maxLength: WATCH_NOTE_MAX_LENGTH,
+            share: {
+              visibility: share ? 'public' : 'private',
+              spoilers,
+              onVisibility: (next) => {
+                setShare(next === 'public');
+                setError(null);
+              },
+              onSpoilers: setSpoilers,
+            },
+          }}
           disabled={saving || uncertain}
         />
       </ScrollView>
