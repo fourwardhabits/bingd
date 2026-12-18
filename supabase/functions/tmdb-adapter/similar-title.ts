@@ -125,10 +125,31 @@ export const BLEND = {
    */
   plot: 1.0,
   plotFull: 0.5,
+  /**
+   * A synopsis overlap that is a real part of the source's: at least this plot score, over at
+   * least `plotThemeTerms` distinct words. It counts as a shared theme (B403Q, live: an
+   * untagged film sharing "engineering" and "college" ranked under tagged films sharing no
+   * word at all), and it is what spares a candidate the `unrelated` penalty.
+   */
+  plotReal: 0.25,
+  plotThemeTerms: 2,
   /** Keywords at which a keyword leg earns its whole theme credit; fewer earn a share. */
   fullTheme: 3,
-  /** Subtracted when a candidate shares no genre and no theme with the source. */
+  /**
+   * Subtracted when a candidate shares no genre and no theme with the source. For a sparse
+   * source (fewer than `fullTheme` keywords), also when it shares no theme, no real plot and
+   * not even the source's language: genre and TMDB's rank alone are co-occurrence there, not
+   * kinship (B403Q, live: three such films in a regional comedy's first six).
+   */
   unrelated: 1.0,
+  /**
+   * TMDB's own first nine, when they are mostly in the source's language (`healthy` of
+   * `window`), are blended into rather than replaced: the first nine keep `keep` of them, the
+   * blend's best new films take the rest (B403Q, live: English films kept 3.7 of 9). And when
+   * the blend's first nine hold no other language, the best relevant other-language film from
+   * TMDB's first nine takes the ninth place.
+   */
+  retain: { window: 9, keep: 6, healthy: 5 },
   /** How many ids the facet keeps, the same twenty `similar` does. */
   size: 20,
   /** How many source keywords reach `/discover`. */
@@ -235,7 +256,16 @@ export type Scored = {
   id: number;
   score: number;
   /** For the eval report and the PR's before/after: why this one is where it is. */
-  why: { rrf: number; theme: boolean; genre: number; language: boolean; plot: number; unrelated: boolean };
+  why: {
+    rrf: number;
+    theme: boolean;
+    genre: number;
+    language: boolean;
+    plot: number;
+    unrelated: boolean;
+    /** Placed by `BLEND.retain` rather than by its score: TMDB's first nine, or its other language. */
+    held?: 'baseline' | 'otherLanguage';
+  };
 };
 
 /**
@@ -337,24 +367,35 @@ export function blendSimilar(source: BlendSource, lists: BlendLists): Scored[] {
   let sourceWeight = 0;
   for (const term of sourceTerms) sourceWeight += idf(term);
   const plotOf = (id: number) => {
-    if (sourceWeight === 0) return 0;
+    if (sourceWeight === 0) return { plot: 0, words: 0 };
     let shared = 0;
-    for (const term of candidateTerms.get(id) ?? []) if (sourceTerms.has(term)) shared += idf(term);
-    return Math.min(1, shared / (BLEND.plotFull * sourceWeight));
+    let words = 0;
+    for (const term of candidateTerms.get(id) ?? []) {
+      if (!sourceTerms.has(term)) continue;
+      shared += idf(term);
+      words += 1;
+    }
+    return { plot: Math.min(1, shared / (BLEND.plotFull * sourceWeight)), words };
   };
   const themeCredit =
     BLEND.theme * (source.keywordCount === undefined ? 1 : Math.min(1, source.keywordCount / BLEND.fullTheme));
+  const sparse = source.keywordCount !== undefined && source.keywordCount < BLEND.fullTheme;
 
-  const scored: (Scored & { best: number })[] = [];
+  const scored: (Scored & { best: number; lang: string | null })[] = [];
   for (const [id, a] of acc) {
     const genre = jaccard(sourceGenres, a.entry.genre_ids);
     const language = Boolean(lang) && a.entry.original_language === lang;
-    const plot = Math.round(plotOf(id) * 10_000) / 10_000;
-    // Related by genre, by a keyword, or by a synopsis that shares a real part of the source's.
-    const unrelated = genre === 0 && !a.theme && plot < 0.25;
+    const overlap = plotOf(id);
+    const plot = Math.round(overlap.plot * 10_000) / 10_000;
+    const realPlot = plot >= BLEND.plotReal;
+    // A keyword leg found it, or its synopsis shares a real, several-word part of the source's.
+    const theme = a.theme || (realPlot && overlap.words >= BLEND.plotThemeTerms);
+    // Related by genre, by a theme, or by a real part of the synopsis. A sparse source asks one
+    // more thing of a candidate: its language, when nothing else but genre ties them.
+    const unrelated = !theme && !realPlot && (genre === 0 || (sparse && Boolean(lang) && !language));
     const score =
       a.rrf +
-      (a.theme ? themeCredit : 0) +
+      (theme ? themeCredit : 0) +
       BLEND.genre * genre +
       (language ? BLEND.language : 0) +
       BLEND.plot * plot -
@@ -362,13 +403,75 @@ export function blendSimilar(source: BlendSource, lists: BlendLists): Scored[] {
     scored.push({
       id,
       score: Math.round(score * 10_000) / 10_000,
-      why: { rrf: Math.round(a.rrf * 10_000) / 10_000, theme: a.theme, genre, language, plot, unrelated },
+      why: { rrf: Math.round(a.rrf * 10_000) / 10_000, theme, genre, language, plot, unrelated },
       best: a.best,
+      lang: typeof a.entry.original_language === 'string' ? a.entry.original_language : null,
     });
   }
 
   scored.sort((x, y) => y.score - x.score || x.best - y.best || x.id - y.id);
-  return scored.slice(0, BLEND.size).map(({ best: _best, ...rest }) => rest);
+  const held = holdBaseline(scored, lists.recommendations, lang, source.id);
+  return held.slice(0, BLEND.size).map(({ best: _best, lang: _lang, ...rest }) => rest);
+}
+
+/**
+ * `BLEND.retain`, applied to the scored order (best first). Only TMDB's own first nine, as
+ * they rank in the blend, are ever moved, and only into the first nine: the blend's own best
+ * films keep their order above them.
+ */
+function holdBaseline<S extends Scored & { lang: string | null }>(
+  order: S[],
+  recommendations: readonly BlendEntry[],
+  lang: string | null,
+  sourceId: number,
+): S[] {
+  const { window, keep, healthy } = BLEND.retain;
+  const byId = new Map(order.map((row) => [row.id, row]));
+  const first: S[] = [];
+  for (const entry of recommendations) {
+    const row = entry && byId.get(entry.id);
+    if (!row || row.id === sourceId || first.includes(row)) continue;
+    first.push(row);
+    if (first.length === window) break;
+  }
+  const inFirst = new Set(first.map((row) => row.id));
+  let top = order.slice(0, window);
+
+  // Swaps one row into the first nine for the lowest one that is not TMDB's, if any.
+  const swapIn = (row: S, why: 'baseline' | 'otherLanguage') => {
+    const marked = { ...row, why: { ...row.why, held: why } };
+    if (top.length < window) {
+      top = [...top, marked];
+      return true;
+    }
+    const out = [...top].reverse().find((r) => !inFirst.has(r.id)) ?? (why === 'otherLanguage' ? top[top.length - 1] : undefined);
+    if (!out) return false;
+    top = [...top.filter((r) => r !== out), marked];
+    return true;
+  };
+
+  // 1. A healthy baseline keeps `keep` of its first nine, the best-scored of them first.
+  if (lang && first.filter((row) => row.lang === lang).length >= healthy) {
+    // In the blend's order, so the ones the blend itself rates highest come back first.
+    const missing = order.filter((row) => inFirst.has(row.id) && !top.some((r) => r.id === row.id));
+    let short = Math.min(keep, first.length) - (first.length - missing.length);
+    for (const row of missing) {
+      if (short <= 0 || !swapIn(row, 'baseline')) break;
+      short -= 1;
+    }
+  }
+
+  // 2. Another language from TMDB's first nine, when the blend's first nine hold none.
+  const other = (row: S) => Boolean(lang) && row.lang !== null && row.lang !== lang;
+  if (!top.some(other)) {
+    const relevant = first.find((row) => other(row) && !row.why.unrelated && !top.some((r) => r.id === row.id));
+    if (relevant) swapIn(relevant, 'otherLanguage');
+  }
+
+  const chosen = new Set(top.map((row) => row.id));
+  const at = new Map(order.map((row, i) => [row.id, i]));
+  top.sort((x, y) => at.get(x.id)! - at.get(y.id)!);
+  return [...top, ...order.filter((row) => !chosen.has(row.id))];
 }
 
 /** Every attempt is charged. The title blend never retries a 429 or a transport failure. */

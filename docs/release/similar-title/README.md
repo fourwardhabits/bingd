@@ -74,6 +74,13 @@ lists hold almost nothing in the source's language). That is how a film TMDB nev
 on staging. `BlendProvider.catalogue` is optional: a harness without it gets provider-only
 recall.
 
+Ranking (B403Q, after live S2): a synopsis sharing several distinctive words with the
+source's counts as a shared theme; for a source with fewer than three keywords, a film tied
+to it by genre alone, in another language, is `unrelated`; and when TMDB's first nine are
+mostly in the source's language, six of them stay in the first nine (`BLEND.retain`), with
+one relevant other-language film kept from them when the blend would show none. `why.held`
+marks a film placed by that rule rather than by its score.
+
 A **recall** miss also prints what generic retrieval would have needed: shared keyword ids,
 shared genres, same language, vote count. Ranking and retrieval are generic (`plotTerms`,
 `discoveryPlan` in `similar-title.ts`); no title or pair is named there. The labels are
