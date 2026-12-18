@@ -444,7 +444,9 @@ function holdBaseline<S extends Scored & { lang: string | null }>(
       top = [...top, marked];
       return true;
     }
-    const out = [...top].reverse().find((r) => !inFirst.has(r.id)) ?? (why === 'otherLanguage' ? top[top.length - 1] : undefined);
+    // An other-language hold only ever takes a place below the first six.
+    const open = why === 'otherLanguage' ? top.slice(6) : top;
+    const out = [...open].reverse().find((r) => !inFirst.has(r.id)) ?? (why === 'otherLanguage' ? open[open.length - 1] : undefined);
     if (!out) return false;
     top = [...top.filter((r) => r !== out), marked];
     return true;
@@ -461,10 +463,16 @@ function holdBaseline<S extends Scored & { lang: string | null }>(
     }
   }
 
-  // 2. Another language from TMDB's first nine, when the blend's first nine hold none.
+  // 2. Another language from TMDB's first nine, when the blend's first nine hold none: the
+  // best-scored one that shares something with the source. A sparse source's genre-only
+  // foreign films are `unrelated` for ranking, yet still the best option of their kind there
+  // (live S3: three sparse sources went to nine of nine in their own language); one sharing
+  // nothing at all, not even a genre, is never brought back.
   const other = (row: S) => Boolean(lang) && row.lang !== null && row.lang !== lang;
   if (!top.some(other)) {
-    const relevant = first.find((row) => other(row) && !row.why.unrelated && !top.some((r) => r.id === row.id));
+    const relevant = order.find(
+      (row) => inFirst.has(row.id) && other(row) && (!row.why.unrelated || row.why.genre > 0) && !top.some((r) => r.id === row.id),
+    );
     if (relevant) swapIn(relevant, 'otherLanguage');
   }
 

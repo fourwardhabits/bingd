@@ -169,3 +169,23 @@ Deno.test('a first nine already holding another language is left alone', () => {
   );
   assertEquals(out[0].id, foreign.id);
 });
+
+// --- 5. A sparse source keeps an other-language option too (live S3 on 21cd564) ---
+
+Deno.test('a sparse source keeps its best other-language title from the first nine, in the ninth place', () => {
+  // Live: MAD, Kotha Bangaru Lokam and Kumbalangi Nights went to 9/9 in their own language.
+  const foreign = [
+    film(9_810_000, [COMEDY], 'en', 'A Brooklyn greaser gang drifts through one long summer.'),
+    film(9_810_001, [COMEDY, ROMANCE, DRAMA], 'en', 'A Baltimore actor stumbles through a holiday.'),
+  ];
+  const kin = Array.from({ length: 12 }, (_, i) =>
+    film(9_820_000 + i, [COMEDY, DRAMA], 'te', 'Students of an engineering college torment the hostel warden.'),
+  );
+  const source = { id: 7, genreIds: [COMEDY, ROMANCE, DRAMA], originalLanguage: 'te', overview: MAD_OVERVIEW, keywordCount: 1 };
+  const without = blendSimilar(source, { ...none, keywordLanguage: kin });
+  const out = blendSimilar(source, { ...none, recommendations: foreign, keywordLanguage: kin });
+  assertEquals(top(out, 6), top(without, 6), 'the first six are the blend\'s own');
+  assertEquals(out[8].id, foreign[1].id, 'the more relevant one, ninth');
+  assertEquals(out[8].why.held, 'otherLanguage');
+  assertEquals(top(out).filter((id) => foreign.some((f) => f.id === id)).length, 1);
+});
