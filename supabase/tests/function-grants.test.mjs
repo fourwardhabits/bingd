@@ -723,6 +723,15 @@ const ALLOWED = {
   'title_reviews_v2(uuid,text,integer)': ['authenticated'],
   'title_review_count(uuid)': ['authenticated'],
   'set_review_helpful(uuid,uuid,boolean)': ['authenticated'],
+  // A review for each watch (20261218000100). Three reads behind can_view_profile (and the
+  // feed's can_i_view), public reviews only, the author's included; two guarded writers,
+  // owner-only sharing and the watch-review twin of set_review_helpful. The internal
+  // score, post and number helpers they use are granted to nobody.
+  'title_reviews_v3(uuid,text,integer)': ['authenticated'],
+  'public_reviews_v2(uuid[],uuid[],integer)': ['authenticated'],
+  'watch_reviews_for_posts(uuid[])': ['authenticated'],
+  'set_watch_sharing(uuid,uuid,note_visibility,boolean)': ['authenticated'],
+  'set_watch_review_helpful(uuid,uuid,boolean)': ['authenticated'],
 
   // Added 2026-09-08 (20260912000100), social connection activation.
   //

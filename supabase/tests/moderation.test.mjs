@@ -667,6 +667,13 @@ describe('the guard is wired in, not merely present', () => {
     // may still read what people wrote and may not tell anyone it helped.
     'title_reviews_v2',
     'title_review_count',
+    // 20261218000100. A review for each watch: the same reads one kind wider, behind the
+    // same can_view_profile from the caller's side, so a suspended *author* is absent from
+    // all three. Their writers, set_watch_sharing and set_watch_review_helpful, call the
+    // guard.
+    'title_reviews_v3',
+    'public_reviews_v2',
+    'watch_reviews_for_posts',
     // 20260826000600. The two comment reads, and they are the same shape as
     // `title_reviews` above: stable, definer, taking no viewer, and applying
     // can_view_profile from the caller's own side to the event's actor and to each

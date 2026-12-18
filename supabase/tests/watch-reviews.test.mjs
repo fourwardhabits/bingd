@@ -1,0 +1,509 @@
+import { strict as assert } from 'node:assert';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { after, before, beforeEach, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { createTestDb, one } from './harness.mjs';
+
+/**
+ * B403R — a review for each watch (founder screenshots, 2026-12-18).
+ *
+ * The scenario every block below builds on:
+ *
+ *   A  watch 1: the title's review, public, spoiler, ranked first, with a Helpful and a
+ *      reaction from a friend.
+ *   B  watch 2: logged again, its own note shared, re-ranked to a different score.
+ *   C  watch 3: logged again, its note kept private.
+ *
+ * Expected scores are what the ranking RPCs answered at the time (the score the reader was
+ * shown), never recomputed by the read under test.
+ */
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+let t;
+let user;
+let friend;
+let stranger;
+let seq = 0;
+
+before(async () => {
+  t = await createTestDb();
+});
+
+after(async () => {
+  await t?.close();
+});
+
+beforeEach(async () => {
+  seq += 1;
+  user = await t.createUser({ username: `wr_user_${seq}` });
+  friend = await t.createUser({ username: `wr_friend_${seq}` });
+  stranger = await t.createUser({ username: `wr_stranger_${seq}` });
+  await t.sql(`insert into follows (follower_id, followee_id, state) values ($1, $2, 'approved')`, [
+    friend,
+    user,
+  ]);
+  await t.actAs(user);
+});
+
+const movie = (title) => t.createMovie(title, (seq += 1) + 7_900_000);
+const op = async () => (await t.sql(`select gen_random_uuid() as id`)).rows[0].id;
+const call = async (sql, params) => (await t.sql(`select ${sql} as r`, params)).rows[0].r;
+/** As another account, then back to the author: `asUser` leaves its claims behind. */
+const as = async (who, fn) => {
+  try {
+    return await t.asUser(who, fn);
+  } finally {
+    await t.actAs(user);
+  }
+};
+
+const finish = async (step) => {
+  let current = step;
+  let guard = 0;
+  while (!current.done) {
+    // The subject loses every comparison: the re-rank lands lower than the first ranking.
+    current = await one(t.db, `select rank_answer($1, $2, $3) as r`, [current.session_id, current.pivot, await op()]);
+    if ((guard += 1) > 32) throw new Error('did not converge');
+  }
+  return current;
+};
+
+const anchors = async (n, bucket) => {
+  for (let i = 0; i < n; i += 1) {
+    const film = await movie(`Anchor ${bucket} ${i} ${seq}`);
+    await t.rankToCompletion(film, bucket, async (pivot) => pivot);
+  }
+};
+
+const posts = async (film) =>
+  (
+    await t.sql(
+      `select id, payload from feed_events
+        where actor_id = $1 and media_item_id = $2 and type = 'title_ranked'
+        order by created_at, id`,
+      [user, film],
+    )
+  ).rows;
+
+const watches = async (film) =>
+  (
+    await t.sql(`select id from watch_events where user_id = $1 and media_item_id = $2 order by recorded_at, id`, [
+      user,
+      film,
+    ])
+  ).rows.map((r) => r.id);
+
+const share = async (watchEventId, visibility = 'public', spoilers = false, operation = null) =>
+  call(`set_watch_sharing($1, $2, $3::note_visibility, $4)`, [operation ?? (await op()), watchEventId, visibility, spoilers]);
+
+const reviewsFor = async (who, film, sort = 'top_desc') =>
+  as(who, async () => (await t.sql(`select * from title_reviews_v3($1, $2, 100)`, [film, sort])).rows);
+
+const publicReviewsOf = async (who, author) =>
+  as(who, async () => (await t.sql(`select * from public_reviews_v2($1, null, 100)`, [[author]])).rows);
+
+/**
+ * A, B and C on one title. Returns every id and the score each ranking answered.
+ */
+const marty = async () => {
+  await anchors(3, 'loved');
+  const film = await movie(`Marty Supreme ${seq}`);
+  // Logged with its public spoiler review, then ranked to the top of `loved`: the first opinion.
+  // Dated, so a backdated later watch can sort ahead of it (undated viewings sort first).
+  await call(`log_watched($1, $2, current_date, $3, 'public'::note_visibility, true)`, [await op(), film, 'A: the ending']);
+  const first = await t.rankToCompletion(film, 'loved', async (_pivot, subject) => subject);
+  const reviewA = (await t.sql(`select id from user_media where user_id = $1 and media_item_id = $2`, [user, film])).rows[0]
+    .id;
+  const [postA] = await posts(film);
+  await as(friend, async () => {
+    await call(`set_review_helpful($1, $2, true)`, [await op(), reviewA]);
+    await call(`set_reaction($1, $2, 'love')`, [await op(), postA.id]);
+  });
+
+  const logB = await call(`log_rewatch_with_details($1, $2, current_date, 'today_default', $3, null)`, [
+    await op(),
+    film,
+    'B: kinder second time',
+  ]);
+  const rankedB = await finish(
+    await one(t.db, `select rank_again($1, 'loved', $2, true, $3) as r`, [film, await op(), logB.watch_event_id]),
+    film,
+  );
+  await share(logB.watch_event_id, 'public', false);
+
+  const logC = await call(`log_rewatch_with_details($1, $2, current_date, 'today_default', $3, null)`, [
+    await op(),
+    film,
+    'C: only for me',
+  ]);
+
+  assert.notEqual(Number(rankedB.score), Number(first.score), 'the fixture did not move the score');
+  return {
+    film,
+    reviewA,
+    postA: postA.id,
+    scoreA: Number(first.score),
+    watchB: logB.watch_event_id,
+    scoreB: Number(rankedB.score),
+    watchC: logC.watch_event_id,
+  };
+};
+
+// ---------------------------------------------------------------------------
+// R1, R4: private by default, and private stays private
+// ---------------------------------------------------------------------------
+
+describe('a watch note is private until its own viewing is shared', () => {
+  it('starts private, with no spoiler claim', async () => {
+    const { watchC } = await marty();
+    const row = (await t.sql(`select note_visibility, note_has_spoilers from watch_events where id = $1`, [watchC]))
+      .rows[0];
+    assert.equal(row.note_visibility, 'private');
+    assert.equal(row.note_has_spoilers, false);
+  });
+
+  it('never shows C to a follower, a stranger or through any public read', async () => {
+    const { film } = await marty();
+    for (const who of [friend, stranger]) {
+      const titleRows = await reviewsFor(who, film);
+      assert.ok(!titleRows.some((r) => r.note === 'C: only for me'), 'C leaked into the title list');
+      const profileRows = await publicReviewsOf(who, user);
+      assert.ok(!profileRows.some((r) => r.note === 'C: only for me'), 'C leaked into the profile');
+      const feedRows = await as(who, async () =>
+        (await t.sql(`select * from watch_reviews_for_posts($1)`, [(await posts(film)).map((p) => p.id)])).rows,
+      );
+      assert.ok(!feedRows.some((r) => r.note === 'C: only for me'), 'C leaked into the feed');
+    }
+  });
+
+  it('refuses to share an empty note', async () => {
+    const film = await movie(`Empty ${seq}`);
+    await t.rankToCompletion(film, 'loved', async (pivot) => pivot);
+    const logged = await call(`log_rewatch_with_details($1, $2, current_date, 'today_default', null, null)`, [
+      await op(),
+      film,
+    ]);
+    await assert.rejects(() => share(logged.watch_event_id), /empty|no note/i);
+  });
+
+  it('refuses another account sharing your watch, the same way as a missing one', async () => {
+    const { watchC } = await marty();
+    const theirs = await as(stranger, () => t.errorFrom(`select set_watch_sharing($1, $2, 'public', false)`, [crypto.randomUUID(), watchC]));
+    const missing = await as(stranger, () =>
+      t.errorFrom(`select set_watch_sharing($1, $2, 'public', false)`, [crypto.randomUUID(), crypto.randomUUID()]),
+    );
+    assert.equal(theirs.message, missing.message);
+    const row = (await t.sql(`select note_visibility from watch_events where id = $1`, [watchC])).rows[0];
+    assert.equal(row.note_visibility, 'private');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R2, R3, R5, R6: each review keeps its own text, score, spoiler flag and reactions
+// ---------------------------------------------------------------------------
+
+describe('two public reviews by one author on one title', () => {
+  it('lists A and B separately, each with its own text, score, spoiler flag and id', async () => {
+    const { film, reviewA, watchB, scoreA, scoreB } = await marty();
+    const rows = await reviewsFor(friend, film);
+    const a = rows.find((r) => r.id === reviewA);
+    const b = rows.find((r) => r.id === watchB);
+    assert.ok(a, 'A missing');
+    assert.ok(b, 'B missing');
+    assert.equal(rows.length, 2);
+    assert.equal(a.kind, 'title');
+    assert.equal(b.kind, 'watch');
+    assert.equal(a.note, 'A: the ending');
+    assert.equal(b.note, 'B: kinder second time');
+    assert.equal(a.has_spoilers, true);
+    assert.equal(b.has_spoilers, false);
+    assert.equal(Number(a.score), scoreA, 'A was rewritten to the re-rank');
+    assert.equal(Number(b.score), scoreB);
+    assert.equal(b.watch_number, 2);
+  });
+
+  it('keeps A at its own score in the older read too', async () => {
+    const { film, reviewA, scoreA } = await marty();
+    const rows = await as(friend, async () => (await t.sql(`select * from title_reviews_v2($1, 'top_desc', 100)`, [film])).rows);
+    const a = rows.find((r) => r.id === reviewA);
+    assert.equal(Number(a.score), scoreA);
+    assert.equal(rows.length, 1, 'the older read changed shape or content');
+  });
+
+  it("keeps A's Helpful and reactions on A, and B's on B", async () => {
+    const { film, reviewA, watchB, postA } = await marty();
+    const postB = (await posts(film)).find((p) => p.payload.watch_event_id === watchB);
+    await as(stranger, async () => call(`set_reaction($1, $2, 'funny')`, [await op(), postB.id]));
+    const rows = await reviewsFor(friend, film);
+    const a = rows.find((r) => r.id === reviewA);
+    const b = rows.find((r) => r.id === watchB);
+    assert.equal(a.helpful_count, 1);
+    assert.equal(a.viewer_helpful, true);
+    assert.equal(a.reaction_count, 1);
+    assert.equal(a.feed_event_id, postA);
+    assert.equal(b.helpful_count, 0);
+    assert.equal(b.reaction_count, 1);
+    assert.equal(b.feed_event_id, postB.id);
+  });
+
+  it('keeps A on the profile with its score, beside B', async () => {
+    const { reviewA, watchB, scoreA, scoreB } = await marty();
+    const rows = await publicReviewsOf(friend, user);
+    assert.equal(Number(rows.find((r) => r.id === reviewA).score), scoreA);
+    assert.equal(Number(rows.find((r) => r.id === watchB).score), scoreB);
+    assert.equal(rows.length, 2);
+  });
+
+  it("gives the feed B's text on B's post, and nothing for A's post or C's", async () => {
+    const { film, watchB, postA } = await marty();
+    const all = await posts(film);
+    const rows = await as(friend, async () =>
+      (await t.sql(`select * from watch_reviews_for_posts($1)`, [all.map((p) => p.id)])).rows,
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].watch_event_id, watchB);
+    assert.equal(rows[0].note, 'B: kinder second time');
+    assert.notEqual(rows[0].event_id, postA);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R7: Helpful on a watch review
+// ---------------------------------------------------------------------------
+
+describe('Helpful on a watch review', () => {
+  it('counts on B only', async () => {
+    const { film, reviewA, watchB } = await marty();
+    const result = await as(stranger, async () => call(`set_watch_review_helpful($1, $2, true)`, [await op(), watchB]));
+    assert.equal(result.helpful_count, 1);
+    const rows = await reviewsFor(friend, film);
+    assert.equal(rows.find((r) => r.id === watchB).helpful_count, 1);
+    assert.equal(rows.find((r) => r.id === reviewA).helpful_count, 1, "A's count moved");
+  });
+
+  it('refuses private, missing and blocked identically, and your own separately', async () => {
+    const { watchB, watchC } = await marty();
+    const msg = async (who, id) =>
+      (await as(who, () => t.errorFrom(`select set_watch_review_helpful($1, $2, true)`, [crypto.randomUUID(), id]))).message;
+    const privateOne = await msg(friend, watchC);
+    const missing = await msg(friend, crypto.randomUUID());
+    await t.sql(`insert into blocks (blocker_id, blocked_id) values ($1, $2)`, [user, stranger]);
+    const blocked = await msg(stranger, watchB);
+    assert.equal(privateOne, missing);
+    assert.equal(blocked, missing);
+    const own = await msg(user, watchB);
+    assert.notEqual(own, missing);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R8–R12: retract, backdate, edit, replay, delete
+// ---------------------------------------------------------------------------
+
+describe('changing one review leaves the others alone', () => {
+  it('retracting B hides it everywhere else, keeps its votes, and re-sharing restores them', async () => {
+    const { film, reviewA, watchB } = await marty();
+    await as(stranger, async () => call(`set_watch_review_helpful($1, $2, true)`, [await op(), watchB]));
+    await share(watchB, 'private');
+    let rows = await reviewsFor(friend, film);
+    assert.deepEqual(
+      rows.map((r) => r.id),
+      [reviewA],
+    );
+    assert.equal((await publicReviewsOf(friend, user)).length, 1);
+    await share(watchB, 'public');
+    rows = await reviewsFor(friend, film);
+    assert.equal(rows.find((r) => r.id === watchB).helpful_count, 1);
+  });
+
+  it('backdating B renumbers it, nothing else', async () => {
+    const { film, reviewA, watchB, scoreA, scoreB } = await marty();
+    await call(`edit_watch_event($1, $2, $3::date, 'reader')`, [await op(), watchB, '2001-01-01']);
+    const rows = await reviewsFor(friend, film);
+    const b = rows.find((r) => r.id === watchB);
+    assert.equal(b.watch_number, 1);
+    assert.equal(Number(b.score), scoreB);
+    assert.equal(b.note, 'B: kinder second time');
+    assert.equal(Number(rows.find((r) => r.id === reviewA).score), scoreA);
+  });
+
+  it("an edit through the older details write never publishes: B goes private until shared again", async () => {
+    const { film, watchB } = await marty();
+    await as(stranger, async () => call(`set_watch_review_helpful($1, $2, true)`, [await op(), watchB]));
+    // The installed client's editor knows nothing of sharing: this text was typed as private.
+    await call(`set_watch_details($1, $2, $3, null)`, [await op(), watchB, 'B: edited, meant private']);
+    assert.equal(
+      (await reviewsFor(friend, film)).find((r) => r.id === watchB),
+      undefined,
+      'a private edit was published',
+    );
+    const row = (await t.sql(`select note, note_visibility from watch_events where id = $1`, [watchB])).rows[0];
+    assert.equal(row.note, 'B: edited, meant private', 'the private draft was lost');
+    assert.equal(row.note_visibility, 'private');
+    // Shared again, deliberately: the same review, with its votes.
+    await share(watchB, 'public');
+    const b = (await reviewsFor(friend, film)).find((r) => r.id === watchB);
+    assert.equal(b.note, 'B: edited, meant private');
+    assert.equal(b.helpful_count, 1);
+  });
+
+  it('a details write that does not change the text leaves sharing alone', async () => {
+    const { film, watchB } = await marty();
+    await call(`set_watch_details($1, $2, $3, null)`, [await op(), watchB, 'B: kinder second time']);
+    assert.ok((await reviewsFor(friend, film)).find((r) => r.id === watchB));
+  });
+
+  it('clearing B un-shares it', async () => {
+    const { film, watchB } = await marty();
+    await call(`set_watch_details($1, $2, null, null)`, [await op(), watchB]);
+    assert.equal(
+      (await reviewsFor(friend, film)).find((r) => r.id === watchB),
+      undefined,
+    );
+    const row = (await t.sql(`select note_visibility from watch_events where id = $1`, [watchB])).rows[0];
+    assert.equal(row.note_visibility, 'private');
+  });
+
+  it("refuses a second public review on the watch A already belongs to", async () => {
+    const { film, reviewA } = await marty();
+    const [first] = await watches(film);
+    await call(`set_watch_details($1, $2, $3, null)`, [await op(), first, 'watch 1 diary line']);
+    await assert.rejects(() => share(first), /already has your review/i);
+    const rows = await reviewsFor(friend, film);
+    assert.deepEqual(
+      rows.map((r) => r.id).sort(),
+      [reviewA, (await watches(film))[1]].sort(),
+    );
+  });
+
+  it('a replayed share does not flip a later retraction', async () => {
+    const { film, watchB } = await marty();
+    const operation = await op();
+    await share(watchB, 'public', false, operation);
+    await share(watchB, 'private');
+    await share(watchB, 'public', false, operation);
+    assert.equal(
+      (await reviewsFor(friend, film)).find((r) => r.id === watchB),
+      undefined,
+    );
+  });
+
+  it('deleting watch 2 removes B and its votes; A and C stay', async () => {
+    const { film, reviewA, watchB, watchC } = await marty();
+    await as(stranger, async () => call(`set_watch_review_helpful($1, $2, true)`, [await op(), watchB]));
+    await call(`delete_watch_event($1, $2)`, [await op(), watchB]);
+    const rows = await reviewsFor(friend, film);
+    assert.deepEqual(
+      rows.map((r) => r.id),
+      [reviewA],
+    );
+    assert.equal((await t.sql(`select count(*)::int as n from watch_review_helpful_votes where watch_event_id = $1`, [watchB])).rows[0].n, 0);
+    assert.equal((await watches(film)).includes(watchC), true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R13: the legacy review is anchored only when that is unambiguous
+// ---------------------------------------------------------------------------
+
+describe('which watch the title review belongs to', () => {
+  it('is the only viewing there was when the review was written', async () => {
+    const { film, reviewA } = await marty();
+    const [first] = await watches(film);
+    const row = (await t.sql(`select note_watch_event_id from user_media where id = $1`, [reviewA])).rows[0];
+    assert.equal(row.note_watch_event_id, first);
+  });
+
+  it('is none when the review was rewritten after a second viewing, and then reads the live score', async () => {
+    const { film, reviewA } = await marty();
+    await call(`save_note($1, $2, $3, null, 'public'::note_visibility, true)`, [await op(), film, 'A, rewritten']);
+    const row = (await t.sql(`select note_watch_event_id from user_media where id = $1`, [reviewA])).rows[0];
+    assert.equal(row.note_watch_event_id, null);
+    const live = (
+      await t.sql(
+        `select score_for(r.bucket, (r.position - bb.lo + 1)::integer, bb.size) as s
+           from rankings r join lateral band_bounds(r.user_id, r.category, r.bucket) bb on true
+          where r.user_id = $1 and r.media_item_id = $2`,
+        [user, film],
+      )
+    ).rows[0].s;
+    const a = (await reviewsFor(friend, film)).find((r) => r.id === reviewA);
+    assert.equal(Number(a.score), Number(live));
+  });
+
+  it('shows no score for an unranked title review rather than inventing one', async () => {
+    const film = await movie(`Unranked ${seq}`);
+    await call(`log_watched($1, $2, null, $3, 'public'::note_visibility, false)`, [await op(), film, 'Not ranked yet']);
+    const rows = await reviewsFor(friend, film);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].score, null);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R14, R15: blocks and grants
+// ---------------------------------------------------------------------------
+
+describe('access', () => {
+  it('shows a blocked or blocking account no watch review, either way', async () => {
+    const { film } = await marty();
+    await t.sql(`insert into blocks (blocker_id, blocked_id) values ($1, $2)`, [stranger, user]);
+    assert.equal((await reviewsFor(stranger, film)).length, 0);
+    assert.equal((await publicReviewsOf(stranger, user)).length, 0);
+  });
+
+  it('grants nothing to anon, and the vote table is deny-all', async () => {
+    for (const fn of [
+      'set_watch_sharing(uuid, uuid, note_visibility, boolean)',
+      'set_watch_review_helpful(uuid, uuid, boolean)',
+      'title_reviews_v3(uuid, text, integer)',
+      'public_reviews_v2(uuid[], uuid[], integer)',
+      'watch_reviews_for_posts(uuid[])',
+    ]) {
+      const { rows } = await t.sql(`select has_function_privilege('anon', $1, 'execute') as ok`, [fn]);
+      assert.equal(rows[0].ok, false, `anon can execute ${fn}`);
+    }
+    for (const fn of ['_watch_score(uuid)', '_watch_post(uuid)']) {
+      const { rows } = await t.sql(`select has_function_privilege('authenticated', $1, 'execute') as ok`, [fn]);
+      assert.equal(rows[0].ok, false, `authenticated can execute ${fn}`);
+    }
+    const { watchB } = await marty();
+    await as(stranger, async () => call(`set_watch_review_helpful($1, $2, true)`, [await op(), watchB]));
+    const denied = await as(stranger, () => t.errorFrom(`select * from watch_review_helpful_votes`));
+    assert.match(denied?.message ?? '', /permission denied/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R16: rollback
+// ---------------------------------------------------------------------------
+
+describe('rollback', () => {
+  // Last: it takes the new functions away for the rest of this file's database.
+  it('restores the older readers and keeps every review and vote', async () => {
+    const { film, reviewA, watchB } = await marty();
+    await as(stranger, async () => call(`set_watch_review_helpful($1, $2, true)`, [await op(), watchB]));
+    const sql = await readFile(join(here, '..', '..', 'docs', 'release', 'b403r', 'rollback-20261218000100.sql'), 'utf8');
+    await t.db.exec(sql);
+
+    const rows = await as(friend, async () => (await t.sql(`select * from title_reviews_v2($1, 'top_desc', 100)`, [film])).rows);
+    assert.deepEqual(
+      rows.map((r) => r.id),
+      [reviewA],
+    );
+    // The readers that only the new client calls are gone...
+    const { rows: fns } = await t.sql(
+      `select proname from pg_proc where proname in ('title_reviews_v3', 'public_reviews_v2', 'watch_reviews_for_posts', 'set_watch_sharing', 'set_watch_review_helpful')`,
+    );
+    assert.deepEqual(fns, []);
+    // ...and nothing anyone wrote is.
+    const kept = (await t.sql(`select note, note_visibility from watch_events where id = $1`, [watchB])).rows[0];
+    assert.equal(kept.note, 'B: kinder second time');
+    assert.equal(kept.note_visibility, 'public');
+    assert.equal((await t.sql(`select count(*)::int as n from watch_review_helpful_votes where watch_event_id = $1`, [watchB])).rows[0].n, 1);
+    assert.equal((await t.sql(`select count(*)::int as n from review_helpful_votes where review_id = $1`, [reviewA])).rows[0].n, 1);
+  });
+});
