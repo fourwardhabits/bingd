@@ -99,7 +99,7 @@ export type FeedItem = {
    * maps to no viewing. The card says `2nd watch` from it.
    */
   watchNumber: number | null;
-  /** A rewatch's own post (payload.again): it never carries the title's review. */
+  /** A rewatch's own post (payload.again): it carries its own viewing's review, never the title's. */
   isRewatch?: boolean;
   category: 'movies' | 'tv_seasons' | 'tv_shows' | null;
   /**
@@ -1013,6 +1013,7 @@ async function hydrate(rows: FeedRow[]): Promise<FeedItem[]> {
     attachScores(ranked),
     attachFollowPeople(follows),
     readWatchScores(ranked),
+    attachWatchReviews(watched.filter((item) => item.isRewatch)),
   ]);
   // After the live scores, because a superseded viewing's frozen score replaces them.
   applyWatchScores(ranked, watchScores);
@@ -1069,6 +1070,37 @@ async function attachNotes(items: FeedItem[]) {
   for (const item of items) {
     if (!item.mediaItemId) continue;
     item.note = byPair.get(`${item.actorId}:${item.mediaItemId}`) ?? null;
+  }
+}
+
+/** One row of `watch_reviews_for_posts` (20261218000100). */
+type WatchReviewRow = { event_id: string; note: string; has_spoilers: boolean };
+
+/**
+ * **A rewatch post carries its own viewing's review** (B403R, founder, 2026-12-18).
+ *
+ * The title's review stays on the title-level posts, as `attachNotes` puts it. A rewatch
+ * post shows only what its author shared about that viewing, read by event id, so B's
+ * post never shows A's text and a private C's post shows none. Public only: the server
+ * answers no private viewing, the author's own included.
+ *
+ * In the same `Promise.all` as the other reads, and only when the page has a rewatch post,
+ * so it adds no wait. A failed read, or a server without the function, leaves the post
+ * without text, as before.
+ */
+async function attachWatchReviews(items: FeedItem[]) {
+  const ids = items.map((item) => item.id).slice(0, 50);
+  if (!ids.length) return;
+  try {
+    const { data, error } = await supabase.rpc('watch_reviews_for_posts', { p_event_ids: ids });
+    if (error || !Array.isArray(data)) return;
+    const byEvent = new Map((data as WatchReviewRow[]).map((row) => [row.event_id, row]));
+    for (const item of items) {
+      const row = byEvent.get(item.id);
+      if (row) item.note = { text: row.note, hasSpoilers: row.has_spoilers };
+    }
+  } catch {
+    // An enrichment: a thrown read must not take the page down with it.
   }
 }
 

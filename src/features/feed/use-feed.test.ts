@@ -23,6 +23,8 @@ let mockScoreRows: unknown[] | null = [];
 let mockScoreError: unknown = null;
 /** `feed_watch_scores`' answer (20261014000100); `null` is a failed read. */
 let mockWatchScoreRows: unknown[] | null = [];
+/** `watch_reviews_for_posts`' answer (20261218000100); `null` is a server without it. */
+let mockWatchReviewRows: unknown[] | null = null;
 const rpcCalls: { name: string; args: Record<string, unknown> }[] = [];
 /**
  * Every `.order()` the feed asks for, per table.
@@ -73,6 +75,13 @@ jest.mock('@/lib/supabase', () => ({
           data: mockFollowPeopleError ? null : mockFollowPeopleRows,
           error: mockFollowPeopleError,
         });
+      }
+      if (name === 'watch_reviews_for_posts') {
+        return Promise.resolve(
+          mockWatchReviewRows
+            ? { data: mockWatchReviewRows, error: null }
+            : { data: null, error: { code: 'PGRST202', message: 'no such function' } },
+        );
       }
       if (name === 'feed_watch_scores') {
         return Promise.resolve(
@@ -217,6 +226,7 @@ const only = async () => {
 
 beforeEach(() => {
   mockWatchScoreRows = [];
+  mockWatchReviewRows = null;
   mockFeedRows = [];
   mockNoteRows = [];
   mockWatchTagRows = [];
@@ -1616,6 +1626,41 @@ describe('a rewatch keeps each post at its own viewing', () => {
     });
     expect(byId.get('post-2')).toMatchObject({ watchNumber: 2, score: 8.5, isRewatch: true });
     expect(byId.get('post-2')?.note).toBeNull();
+  });
+
+  it('shows B its own shared review and A the title review (B403R)', async () => {
+    mockFeedRows = [posted('post-2', 9.1, 'loved', 'w2'), posted('post-1', 10, 'loved')];
+    mockNoteRows = [
+      { user_id: 'user-1', media_item_id: 'film-1', note: 'A: the ending', has_spoilers: true },
+    ];
+    mockWatchReviewRows = [
+      { event_id: 'post-2', watch_event_id: 'w2', note: 'B: kinder second time', has_spoilers: false },
+    ];
+
+    const byId = new Map((await load()).map((item) => [item.id, item]));
+    expect(byId.get('post-1')?.note).toEqual({ text: 'A: the ending', hasSpoilers: true });
+    expect(byId.get('post-2')?.note).toEqual({ text: 'B: kinder second time', hasSpoilers: false });
+    const asked = rpcCalls.find((call) => call.name === 'watch_reviews_for_posts');
+    expect(asked?.args).toEqual({ p_event_ids: ['post-2'] });
+  });
+
+  it('shows no text on a rewatch post whose viewing is private (C)', async () => {
+    mockFeedRows = [posted('post-3', 9.1, 'loved', 'w3'), posted('post-1', 10, 'loved')];
+    mockNoteRows = [
+      { user_id: 'user-1', media_item_id: 'film-1', note: 'A: the ending', has_spoilers: true },
+    ];
+    // The server answers public viewings only: C is not in its answer.
+    mockWatchReviewRows = [];
+
+    const byId = new Map((await load()).map((item) => [item.id, item]));
+    expect(byId.get('post-3')?.note).toBeNull();
+    expect(byId.get('post-1')?.note?.text).toBe('A: the ending');
+  });
+
+  it('asks nothing extra when the page has no rewatch post', async () => {
+    mockFeedRows = [posted('post-1', 10, 'loved')];
+    await load();
+    expect(rpcCalls.find((call) => call.name === 'watch_reviews_for_posts')).toBeUndefined();
   });
 
   it('keeps public watch tags on the first post and gives none to the rewatch post', async () => {
