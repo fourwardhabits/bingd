@@ -3752,6 +3752,72 @@ describe('adjusting a ranking versus watching it again', () => {
       expect.objectContaining({ p_bucket: 'fine', p_watch_event_id: 'event-2' }),
     );
   });
+
+  /**
+   * **B403R P: the rewatch's refresh waits for its re-rank** (Astra's speed audit, 2026-12:
+   * 31 invalidations ahead of the first comparison, then the placement's again). The same
+   * hold the first log uses (`open-first.ts`): kept through the session, run once on any
+   * end but a placement, superseded by a placement's own refresh.
+   */
+  describe('the rewatch refresh and its re-rank (B403R P)', () => {
+    const reviewsKey = JSON.stringify(['title-reviews', 'film-1']);
+    const timesRefreshed = (spy: jest.SpyInstance, key = reviewsKey) =>
+      spy.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === key).length;
+
+    it('refreshes nothing before the first comparison, then once when it is closed', async () => {
+      mockRpcResults.log_rewatch_with_details = { status: 'ok', watch_event_id: 'event-2' };
+      mockRpcResults.rank_again = { done: false, session_id: 'again-session', pivot: 'film-2' };
+      const view = await open();
+      await logRewatch(view);
+      await waitFor(() => expect(view.getByText('How was it?')).toBeTruthy());
+      const refreshed = jest.spyOn(view.client, 'invalidateQueries');
+
+      await fireEvent.press(view.getByText('It was fine'));
+      await waitFor(() => expect(againCalls().length).toBe(1));
+      await waitFor(() => expect(view.getAllByLabelText('Close').length).toBeGreaterThan(0));
+      expect(refreshed.mock.calls.length).toBe(0);
+
+      await fireEvent.press(view.getAllByLabelText('Close').at(-1)!);
+      await waitFor(() => expect(timesRefreshed(refreshed)).toBe(1));
+    });
+
+    it('lets a placement stand in for it, so the title is refreshed once, not twice', async () => {
+      mockRpcResults.log_rewatch_with_details = { status: 'ok', watch_event_id: 'event-2' };
+      mockRpcResults.rank_again = {
+        done: true,
+        position: 1,
+        category: 'movies',
+        bucket: 'fine',
+        score: 7,
+        adjustable: false,
+        placement_id: 'placement-2',
+      };
+      const view = await open();
+      await logRewatch(view);
+      await waitFor(() => expect(view.getByText('How was it?')).toBeTruthy());
+      const refreshed = jest.spyOn(view.client, 'invalidateQueries');
+
+      await fireEvent.press(view.getByText('It was fine'));
+      await waitFor(() => expect(againCalls().length).toBe(1));
+      await waitFor(() => expect(timesRefreshed(refreshed)).toBeGreaterThan(0));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(timesRefreshed(refreshed)).toBe(1);
+    });
+
+    it('still refreshes at once when the watch may not have saved, and ranks nothing', async () => {
+      mockRpcErrors.log_rewatch_with_details = { code: '08006', message: 'connection failure' };
+      const view = await open();
+      await logRewatch(view);
+      await waitFor(() => expect(view.getByText('How was it?')).toBeTruthy());
+      const refreshed = jest.spyOn(view.client, 'invalidateQueries');
+
+      await fireEvent.press(view.getByText('It was fine'));
+      await waitFor(() => expect(timesRefreshed(refreshed)).toBe(1));
+      expect(againCalls().length).toBe(0);
+    });
+  });
 });
 
 /**

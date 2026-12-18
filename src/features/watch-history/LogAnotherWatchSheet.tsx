@@ -33,7 +33,12 @@ export type LogAnotherWatchSheetProps = {
    * ordinary comparisons for that band, tied to this viewing.
    */
   onRank: (watchEventId: string, bucket: BucketId) => void;
-  onSaved: () => void;
+  /**
+   * The collection changed (or may have). `ranking` is true when `onRank` follows at once,
+   * so the caller can hold its refresh for that re-rank (B403R P, `open-first.ts`); a
+   * failed, uncertain or unshared save, or a sheet dismissed mid-save, refreshes now.
+   */
+  onSaved: (next?: { ranking: boolean }) => void;
   /**
    * iOS has finished dismissing this sheet, forwarded from `Sheet`. The hand-off to the
    * comparisons is to another modal, which may not be presented until this one has gone
@@ -177,8 +182,9 @@ export function LogAnotherWatchSheet({
 
     // Keep the guard set after success to prevent another submission before dismissal.
     track({ name: 'watch_logged', props: { kind: 'rewatch', basis, surface: 'title' } });
-    // Refresh the saved viewing even when the reader dismissed the sheet during the save.
-    onSaved();
+    // Refresh the saved viewing even when the reader dismissed the sheet during the save:
+    // held for the re-rank that follows, or at once when none will.
+    onSaved({ ranking: live.current });
     if (!live.current) return;
     setSaving(false);
     track({ name: 'rewatch_decision', props: { choice: 'recheck' } });

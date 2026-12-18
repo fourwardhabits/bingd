@@ -46,7 +46,9 @@ import { shouldMask, useWatched } from '@/features/collection/use-watched';
 import {
   invalidateAfterCollectionChange,
   invalidateAfterWatchlistChange,
+  invalidateRankingsBesides,
 } from '@/features/collection/invalidate';
+import { holdUntilRankingOpens } from '@/features/ranking/open-first';
 import {
   mustReconcile,
   newOperationId,
@@ -3425,10 +3427,25 @@ export default function TitleScreen() {
             pendingRecheck.current = null;
             setRewatchPhase('closed');
           }}
-          onSaved={() => {
-            invalidateAfterCollectionChange(queryClient, profile.id, title.id, {
-              category: data.ranked?.category,
-            });
+          onSaved={(next) => {
+            const refresh = () =>
+              invalidateAfterCollectionChange(queryClient, profile.id, title.id, {
+                category: data.ranked?.category,
+              });
+            /**
+             * **The rewatch's refresh waits for its re-rank** (B403R P). Run here, it queued
+             * 31 requests ahead of the first comparison, and the placement refreshed the same
+             * keys again. The first log's hold (`open-first.ts`): kept through the session,
+             * run once on Close, back, a failure or the ceiling, and superseded by a
+             * placement's own refresh, which leaves only the other ranked pools.
+             */
+            if (next?.ranking) {
+              holdUntilRankingOpens(refresh, {
+                mediaItemId: title.id,
+                supersededBy: (category) =>
+                  invalidateRankingsBesides(queryClient, profile.id, category),
+              });
+            } else refresh();
           }}
           onRank={(watchEventId, bucket) => {
             pendingRecheck.current = { watchEventId, bucket };

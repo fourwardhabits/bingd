@@ -288,6 +288,19 @@ describe('the note this viewing keeps', () => {
     await act(async () => release({ outcome: 'ok', watchEventId: 'w-new' }));
     expect(onRank).not.toHaveBeenCalled();
     expect(onSaved).toHaveBeenCalledTimes(1);
+    // No re-rank follows, so the caller refreshes now rather than holding for one (B403R P).
+    expect(onSaved).toHaveBeenCalledWith({ ranking: false });
+  });
+
+  it('tells the caller a re-rank follows, so it can hold its refresh for it (B403R P)', async () => {
+    mockRewatch.mockResolvedValueOnce({ outcome: 'ok', watchEventId: 'w-new' } as never);
+    const onRank = jest.fn();
+    const onSaved = jest.fn();
+    const view = await drawWith({ onRank, onSaved });
+    await fireEvent.press(view.getByLabelText('It was fine'));
+    await waitFor(() => expect(onRank).toHaveBeenCalledWith('w-new', 'fine'));
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onSaved).toHaveBeenCalledWith({ ranking: true });
   });
 
   it('retries an uncertain save under the same operation, with the details frozen', async () => {
@@ -367,6 +380,7 @@ describe('the note this viewing keeps', () => {
     await fireEvent.press(view.getByLabelText('It was fine'));
     await waitFor(() => expect(view.getByTestId('rewatch-retry-hint')).toBeTruthy());
     expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onSaved.mock.calls[0]![0]?.ranking ?? false).toBe(false);
     expect(onRank).not.toHaveBeenCalled();
   });
 

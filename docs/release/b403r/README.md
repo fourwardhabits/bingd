@@ -113,6 +113,15 @@ Recorded before the first product edit, as the challenge asked.
   ceiling if no session takes it.
 - P3 A failed or uncertain log still refreshes (today's guarantee kept).
 
+P result (title page rewatch → re-rank, `TitleScreen.test.tsx`, "B403R P"):
+
+| | before (`edecfd6`) | after |
+|---|---|---|
+| `invalidateQueries` before the first comparison | **31** | 0 |
+| title refreshed when the re-rank places | 2 (log + placement) | 1 (placement; the held one superseded, other ranked pools only) |
+| Close mid-comparison | already refreshed | held refresh runs once |
+| uncertain or failed save | refreshed at once | refreshed at once (unchanged) |
+
 ## Gaps known at the start
 
 - No live staging read of review rows (anon role only); all R checks are local.
