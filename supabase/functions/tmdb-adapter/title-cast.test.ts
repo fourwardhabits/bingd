@@ -1,12 +1,14 @@
 import { assertEquals } from '@std/assert';
 
 import type { CastSearchResult } from './normalize.ts';
+import type { TmdbPersonSearchResult } from './tmdb.ts';
 import {
   castSplits,
   creditedAs,
   hasConvincingTitle,
   namesPerson,
   pageOneCastSearch,
+  peopleFromSearch,
   withKnownLanguages,
   personSearchWord,
   titleCastSearch,
@@ -428,6 +430,73 @@ Deno.test(
     assertEquals(requests, ['search/person:nani', `person/${NANI.id}`]);
   },
 );
+
+/**
+ * **Through the adapter's own mapping of a raw /search/person page** (`peopleFromSearch`), so
+ * the cues come from `known_for` as TMDB sends it, not from a fixture that already carries
+ * them. Shaped after the founder's live H run on 7c95 ("Nani Telugu": four films named Nani,
+ * none Telugu; one person search; no person page read). Ids and titles are synthetic.
+ */
+const rawPerson = (
+  id: number,
+  name: string,
+  popularity: number,
+  known: [string, string][],
+  department = 'Acting',
+): TmdbPersonSearchResult => ({
+  id,
+  name,
+  popularity,
+  profile_path: null,
+  known_for_department: department,
+  known_for: known.map(([title, original_language], i) => ({ id: id * 10 + i, media_type: 'movie', title, original_language })),
+});
+const H_TITLES = [
+  { title: 'Nani', original_language: 'en', release_date: '2012-01-01' },
+  { title: 'Nani', original_language: 'en', release_date: '2025-01-01' },
+  { title: 'Nani', original_language: 'de', release_date: '2019-01-01' },
+  { title: 'Nani', original_language: 'en', release_date: '2022-01-01' },
+];
+
+Deno.test(
+  '"Nani Telugu" among namesakes: the exact name with the most Telugu titles TMDB knows them for, verified by credits',
+  async () => {
+    const page = [
+      rawPerson(NANI.id, 'Nani', 6.2, [['Eega', 'te'], ['Jersey', 'te'], ['Dasara', 'te']]),
+      rawPerson(1_120_002, 'Nani Roma', 3.0, [['Una película', 'es']]),
+      // A namesake credited once in a Telugu film: a language cue, a weaker one.
+      rawPerson(1_120_003, 'Nani', 2.1, [['A Telugu Film', 'te']]),
+      rawPerson(1_120_004, 'Nani', 9.0, [['A Documentary', 'en']], 'Directing'),
+    ];
+    const { provider, requests } = qualifiedStub(peopleFromSearch(page, 20));
+    const out = await pageOneCastSearch('Nani Telugu', H_TITLES, { title: 'Nani', language: 'te' }, provider);
+    assertEquals(out.person?.id, NANI.id);
+    assertEquals(out.ids, ['jersey-2019', 'eega-2012']);
+    assertEquals(requests, ['search/person:nani', `person/${NANI.id}`]);
+  },
+);
+
+Deno.test('two exact namesakes with the same Telugu evidence and close popularity: not guessed', async () => {
+  const page = [
+    rawPerson(NANI.id, 'Nani', 4.0, [['Eega', 'te']]),
+    rawPerson(1_120_005, 'Nani', 3.0, [['Another Telugu Film', 'te']]),
+  ];
+  const { provider, requests } = qualifiedStub(peopleFromSearch(page, 20));
+  const out = await pageOneCastSearch('Nani Telugu', H_TITLES, { title: 'Nani', language: 'te' }, provider);
+  assertEquals(out.ids, []);
+  assertEquals(requests, ['search/person:nani']);
+});
+
+Deno.test('a language cue outranks popularity: a famous namesake known for other languages is not read', async () => {
+  const page = [
+    rawPerson(1_120_006, 'Nani', 40.0, [['A Spanish Film', 'es']]),
+    rawPerson(NANI.id, 'Nani', 6.2, [['Eega', 'te'], ['Jersey', 'te']]),
+  ];
+  const { provider, requests } = qualifiedStub(peopleFromSearch(page, 20));
+  const out = await pageOneCastSearch('Nani Telugu', H_TITLES, { title: 'Nani', language: 'te' }, provider);
+  assertEquals(out.person?.id, NANI.id);
+  assertEquals(requests, ['search/person:nani', `person/${NANI.id}`]);
+});
 
 Deno.test('a namesake with no language cue is not guessed: nothing read', async () => {
   const plain = [person(1_120_000, 'Nani', 8.0), person(1_120_001, 'Nani', 3.0)];

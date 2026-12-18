@@ -69,8 +69,9 @@ const BEST_EFFORT: RequestPatience = { retries: 0, timeoutMs: RECOVERY_TIMEOUT_M
  * to stop asking for it: *Wonder Woman 1984* is a title, and so is anything else ending in a
  * year or a language word.
  *
- * - If page 1 has a title that accounts for every word typed, the query is a title and goes
- *   the ordinary way, recovery included. Nothing below happens.
+ * - If page 1 has the typed words as a title of their own, the query is a title and goes
+ *   the ordinary way, recovery included. Nothing below happens. A longer title that only
+ *   contains them does not count.
  * - Otherwise, on page 1 only, **one** best-effort /search/movie request for the title alone
  *   ("MAD"), a year going to TMDB as its own `primary_release_year` filter. That is the same
  *   request and the same budget as the exact-title recovery it stands in for. The films
@@ -155,13 +156,15 @@ export async function searchTitlePage(
   return { rows, totalPages, recovered, results: answer.results, qualifier };
 }
 
-/** Whether a page has a title whose own words include every word typed. */
+/**
+ * Whether a page has the typed words as a title of their own: *Wonder Woman 1984* for
+ * "Wonder Woman 1984". A longer title that merely contains them is not that title, and does
+ * not cancel the qualifier (live, B403Q: "François Pirette : Mad In Belgium 2023" was the
+ * whole page for "MAD 2023").
+ */
 function accountsFor(rows: readonly { title: string }[], query: string): boolean {
-  const typed = titleKey(query).split(' ');
-  return rows.some((row) => {
-    const own = new Set(titleKey(row.title).split(' '));
-    return typed.every((word) => own.has(word));
-  });
+  const typed = titleKey(query);
+  return rows.some((row) => titleKey(row.title) === typed);
 }
 
 /** A title of the qualifier's name, in its language or from its year. */

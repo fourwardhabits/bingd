@@ -1,4 +1,4 @@
-import { assertEquals } from '@std/assert';
+import { assert, assertEquals } from '@std/assert';
 
 import { parseTitleQualifier, qualifiedTitleOrder } from './normalize.ts';
 import { qualifierCues, searchTitlePage, type SearchProvider } from './search.ts';
@@ -381,6 +381,23 @@ Deno.test(
     assertEquals(calls, ['multi:Wonder Woman 1984:1'], 'no shortened search, no year filter');
     assertEquals(rankOf(out.rows, ww84), 1);
     assertEquals(out.qualifier, null);
+  },
+);
+
+Deno.test(
+  '"MAD 2023": a longer title that merely contains both words does not cancel the year (live H, 7c95)',
+  async () => {
+    // The founder's live page: /search/multi "MAD 2023" had only this row (TMDB 1604296).
+    const special = movie(1_604_296, 'François Pirette : Mad In Belgium 2023', '2023-01-01', 'fr');
+    const { provider, calls } = stub({
+      multi: { 'MAD 2023:1': page([special], 1) },
+      movies: { 'MAD:2023': MAD_MOVIE_2023 },
+    });
+    const out = await searchTitlePage('MAD 2023', 1, 20, provider, NOW);
+    assertEquals(calls, ['multi:MAD 2023:1', 'movie:MAD:2023']);
+    assertEquals(out.qualifier, { title: 'MAD', year: 2023 });
+    assertEquals(rankOf(out.rows, MAD_TELUGU), 1);
+    assert(out.rows.some((row) => row.tmdb_id === special.id), 'the literal page keeps its row');
   },
 );
 

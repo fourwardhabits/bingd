@@ -1,4 +1,4 @@
-import { matchesQualifier, titleKey, type CastSearchResult, type TitleQualifier } from './normalize.ts';
+import { castSearchResults, matchesQualifier, titleKey, type CastSearchResult, type TitleQualifier } from './normalize.ts';
 import type { TmdbPersonSearchResult } from './tmdb.ts';
 
 /**
@@ -223,6 +223,8 @@ export function withinDeadline<T>(work: Promise<T>, ms: number, fallback: T): Pr
 export type CastCandidate = CastSearchResult & {
   /** Original languages of the titles TMDB says they are known for, where it says. */
   known_languages?: string[];
+  /** How many of those titles are in each language: how strong each cue is. */
+  known_language_titles?: Record<string, number>;
 };
 
 /**
@@ -284,21 +286,44 @@ export async function qualifiedCastSearch(
   }
 }
 
-/** The one performer `typed` names, by popularity or by the qualifier's language; or null/'stop'. */
+/**
+ * The one performer `typed` names; null when nobody answers to it, 'stop' when it cannot tell.
+ *
+ * - People named exactly `typed` come before people who only share a first or last name.
+ * - With a language, the people TMDB knows for titles in it decide (B403Q, live H: "Nani
+ *   Telugu" stopped among namesakes). The one with the most such titles, or, level on that,
+ *   the one `DOMINANT` times as popular. A famous namesake known only for other languages is
+ *   never read in their place.
+ * - Otherwise, or when nobody has the cue, one performer `DOMINANT` times as popular as the
+ *   next.
+ *
+ * Nothing here is a credit: the caller reads the chosen person's own acting credits.
+ */
 function performerNamed(
   typed: readonly string[],
   people: readonly CastCandidate[],
   qualifier: TitleQualifier,
 ): CastCandidate | 'stop' | null {
-  const named = people
-    .filter((person) => namesPerson(person.name, typed))
-    .sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
+  const named = people.filter((person) => namesPerson(person.name, typed));
   if (!named.length) return null;
-  const [first, second] = named;
-  if (!second || (first.popularity ?? 0) >= DOMINANT * (second.popularity ?? 0)) return first;
-  if (!qualifier.language) return 'stop';
-  const speakers = named.filter((person) => person.known_languages?.includes(qualifier.language!));
-  return speakers.length === 1 ? speakers[0] : 'stop';
+  const exact = named.filter((person) => words(person.name).join(' ') === typed.join(' '));
+  const pool = (exact.length ? exact : named).sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
+  const leads = (a: CastCandidate, b: CastCandidate | undefined) =>
+    !b || (a.popularity ?? 0) >= DOMINANT * (b.popularity ?? 0);
+
+  if (qualifier.language) {
+    const language = qualifier.language;
+    const titlesIn = (person: CastCandidate) =>
+      person.known_language_titles?.[language] ?? (person.known_languages?.includes(language) ? 1 : 0);
+    const speakers = pool
+      .filter((person) => titlesIn(person) > 0)
+      .sort((a, b) => titlesIn(b) - titlesIn(a) || (b.popularity ?? 0) - (a.popularity ?? 0));
+    if (speakers.length) {
+      const [first, second] = speakers;
+      return !second || titlesIn(first) > titlesIn(second) || leads(first, second) ? first : 'stop';
+    }
+  }
+  return leads(pool[0], pool[1]) ? pool[0] : 'stop';
 }
 
 /** What the qualified search reads of a page row: its title, language and date. */
@@ -322,8 +347,15 @@ export function uniquePeople<P extends CastCandidate>(people: readonly P[]): P[]
       continue;
     }
     const languages = [...new Set([...(prior.known_languages ?? []), ...(person.known_languages ?? [])])];
+    const titles: Record<string, number> = { ...(prior.known_language_titles ?? {}) };
+    for (const [code, n] of Object.entries(person.known_language_titles ?? {})) titles[code] = Math.max(titles[code] ?? 0, n);
     const better = (person.popularity ?? 0) > (prior.popularity ?? 0) ? person : prior;
-    byId.set(person.id, languages.length ? { ...better, known_languages: languages } : better);
+    byId.set(
+      person.id,
+      languages.length
+        ? { ...better, known_languages: languages, ...(Object.keys(titles).length ? { known_language_titles: titles } : {}) }
+        : better,
+    );
   }
   return [...byId.values()];
 }
@@ -346,6 +378,15 @@ export function pageOneCastSearch(
 }
 
 /**
+ * A raw /search/person page as the qualified search reads it: performers only (the same
+ * `castSearchResults` the Cast tab uses), each with the language cues its own `known_for`
+ * carries. The adapter's `searchPeople` source, exported so the tests read TMDB's shape.
+ */
+export function peopleFromSearch(found: readonly TmdbPersonSearchResult[], limit: number): CastCandidate[] {
+  return withKnownLanguages(castSearchResults(found, limit), found);
+}
+
+/**
  * The original languages TMDB's own `known_for` gives each performer, from the same response
  * the performers came from: free, and only a cue for telling namesakes apart.
  */
@@ -355,13 +396,14 @@ export function withKnownLanguages(
 ): CastCandidate[] {
   const byId = new Map(raw.map((result) => [result.id, result]));
   return people.map((person) => {
-    const languages = [
-      ...new Set(
-        (byId.get(person.id)?.known_for ?? [])
-          .map((title) => title.original_language)
-          .filter((code): code is string => typeof code === 'string' && code.length > 0),
-      ),
-    ];
-    return languages.length ? { ...person, known_languages: languages } : { ...person };
+    const counts: Record<string, number> = {};
+    for (const title of byId.get(person.id)?.known_for ?? []) {
+      const code = title.original_language;
+      if (typeof code === 'string' && code.length > 0) counts[code] = (counts[code] ?? 0) + 1;
+    }
+    const languages = Object.keys(counts);
+    return languages.length
+      ? { ...person, known_languages: languages, known_language_titles: counts }
+      : { ...person };
   });
 }

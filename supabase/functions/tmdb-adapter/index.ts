@@ -105,7 +105,7 @@ import {
 import * as tmdb from './tmdb.ts';
 import { MAX_SEARCH_PAGE, normalizeList, qualifierCues, searchTitlePage, type MatchCue } from './search.ts';
 import { fillTitleBlend } from './similar-title.ts';
-import { pageOneCastSearch, withinDeadline, withKnownLanguages, type TitleCastMatch } from './title-cast.ts';
+import { pageOneCastSearch, peopleFromSearch, withinDeadline, withKnownLanguages, type TitleCastMatch } from './title-cast.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -256,7 +256,7 @@ async function handleSearch(
     performers: () => performers,
     searchPeople: async (name: string) => {
       const found = (await tmdb.searchPeople(name, charge, CAST_PATIENCE)).results;
-      return withKnownLanguages(castSearchResults(found, MAX_CAST_CANDIDATES), found);
+      return peopleFromSearch(found, MAX_CAST_CANDIDATES);
     },
     credits: async (personId: number) => {
       await handlePerson(db, personId, userId, CAST_PATIENCE);
