@@ -33,7 +33,14 @@ jest.mock('expo-router', () => ({
 }));
 
 // The rating and comparison sheets are the title page's own; nothing here opens them.
-jest.mock('@/features/collection/LogSheet', () => ({ LogSheet: () => null }));
+/** The LogSheet's props on each draw: what Edit review opens, without drawing the sheet. */
+const mockLogSheet = jest.fn();
+jest.mock('@/features/collection/LogSheet', () => ({
+  LogSheet: (props: unknown) => {
+    mockLogSheet(props);
+    return null;
+  },
+}));
 jest.mock('@/features/ranking/RankingSheet', () => ({ RankingSheet: () => null }));
 jest.mock('@/features/awards/celebration-queue', () => ({
   useCelebrationHandoff: () => jest.fn(),
@@ -456,5 +463,149 @@ describe('Share as this watch’s review, decided in the editor (B403R)', () => 
     const again = await open(view, 'w2');
     expect(field(again).props.value).toBe('');
     expect(shareChip(again).props.accessibilityState).toMatchObject({ checked: false });
+  });
+});
+
+/**
+ * **Every watch shows its own review in Watch History** (B403R R22; the founder's first
+ * issue, "reviews are not showing in the watches tab"). The title's review A belongs to
+ * the watch it was written at, and is drawn there even when that watch has no note of its
+ * own. A shared B and a private C are each their own, labelled. A and a personal note on
+ * the same watch are two things, each labelled; editing one never writes the other.
+ */
+describe('each watch shows its own review (B403R R22)', () => {
+  const A = 'A: the ending';
+  const B = 'B: kinder second time';
+  const C = 'C: only for me';
+
+  const seedMarty = ({ personal = null as string | null, anchor = 'w1' as string | null } = {}) => {
+    const db = pg();
+    db.tables.watch_events = [
+      eventRow('w1', '2026-12-01', { note: personal }),
+      eventRow('w2', '2026-12-08', { note: B, shared: true }),
+      eventRow('w3', '2026-12-15', { note: C }),
+    ];
+    db.tables.ranking_placements = [
+      {
+        id: 'p1',
+        media_item_id: 'film-1',
+        kind: 'first',
+        outcome: 'placed',
+        position: 1,
+        category_size: 4,
+        from_position: null,
+        score: '10.0',
+        bucket: 'loved',
+        watch_event_id: null,
+        created_at: '2026-12-01T20:01:00Z',
+      },
+      {
+        id: 'p2',
+        media_item_id: 'film-1',
+        kind: 'rewatch',
+        outcome: 'placed',
+        position: 2,
+        category_size: 4,
+        from_position: 1,
+        score: '9.1',
+        bucket: 'loved',
+        watch_event_id: 'w2',
+        created_at: '2026-12-08T20:01:00Z',
+      },
+    ];
+    db.tables.feed_events = [];
+    db.tables.user_media = [
+      {
+        user_id: 'user-1',
+        media_item_id: 'film-1',
+        note: A,
+        note_visibility: 'public',
+        note_has_spoilers: true,
+        note_watch_event_id: anchor,
+      },
+    ];
+  };
+
+  const card = (view: View, id: string) => within(view.getByTestId(`watch-row-${id}`));
+
+  it('draws A on its own watch, which has no note of its own, labelled with its sharing', async () => {
+    seedMarty();
+    const view = await loaded();
+    expect(card(view, 'w1').getByText(A)).toBeTruthy();
+    expect(card(view, 'w1').getByTestId('watch-review-label-w1').props.children).toBe(
+      'Your review · Public · Spoilers',
+    );
+    expect(card(view, 'w1').getByTestId('watch-score-w1')).toBeTruthy();
+    // Each other watch is its own, and A is drawn once.
+    expect(card(view, 'w2').getByText(B)).toBeTruthy();
+    expect(card(view, 'w2').getByTestId('watch-note-label-w2').props.children).toBe(
+      'Your review · Public',
+    );
+    expect(card(view, 'w3').getByText(C)).toBeTruthy();
+    expect(card(view, 'w3').getByTestId('watch-note-label-w3').props.children).toBe(
+      'Private note',
+    );
+    expect(view.getAllByText(A)).toHaveLength(1);
+  });
+
+  it('keeps A and a personal note on the same watch apart: both labelled, and editing the note leaves A', async () => {
+    seedMarty({ personal: 'Popcorn and a full house.' });
+    const view = await loaded();
+    expect(card(view, 'w1').getByText(A)).toBeTruthy();
+    expect(card(view, 'w1').getByText('Popcorn and a full house.')).toBeTruthy();
+    expect(card(view, 'w1').getByTestId('watch-note-label-w1').props.children).toBe(
+      'Private note',
+    );
+
+    // The watch editor holds this watch's own note, never A.
+    const editor = await open(view, 'w1');
+    expect(field(editor).props.value).toBe('Popcorn and a full house.');
+    await fireEvent.changeText(field(editor), 'Popcorn, a full house, and a late train.');
+    await save(view, 'w1');
+    await waitFor(() => expect(view.queryByTestId('watch-editor-w1')).toBeNull());
+
+    const names = pg().rpcCalls.map((call) => call.name);
+    expect(names).toContain('set_watch_details');
+    expect(names).not.toContain('save_note');
+    expect(names).not.toContain('set_watch_sharing');
+    expect((pg().tables.user_media as { note: string }[])[0]!.note).toBe(A);
+    await waitFor(() =>
+      expect(card(view, 'w1').getByText('Popcorn, a full house, and a late train.')).toBeTruthy(),
+    );
+    expect(card(view, 'w1').getByText(A)).toBeTruthy();
+  });
+
+  it('opens A in the title’s own review composer from Edit review, never the watch editor', async () => {
+    seedMarty();
+    const view = await loaded();
+    mockLogSheet.mockClear();
+    await fireEvent.press(card(view, 'w1').getByTestId('watch-edit-review-w1'));
+    await waitFor(() =>
+      expect(mockLogSheet).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          title: expect.objectContaining({ id: 'film-1' }),
+          noteIntent: 'review',
+          openWriting: 'public',
+        }),
+      ),
+    );
+    expect(view.queryByTestId('watch-editor-w1')).toBeNull();
+    expect(pg().rpcCalls).toEqual([]);
+  });
+
+  it('draws an unplaced review on no watch, rather than guessing one', async () => {
+    seedMarty({ anchor: null });
+    const view = await loaded();
+    expect(view.queryByText(A)).toBeNull();
+    expect(view.queryByTestId('watch-edit-review-w1')).toBeNull();
+    expect(card(view, 'w2').getByText(B)).toBeTruthy();
+  });
+
+  it('draws the watches as before when the review read fails, as on an older server', async () => {
+    seedMarty();
+    pg().broken.add('user_media');
+    const view = await loaded();
+    expect(view.queryByText(A)).toBeNull();
+    expect(card(view, 'w3').getByText(C)).toBeTruthy();
   });
 });

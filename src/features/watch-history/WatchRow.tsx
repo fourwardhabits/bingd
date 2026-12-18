@@ -71,6 +71,13 @@ export type WatchRowProps = {
   startSharing?: boolean;
   /** The title's review belongs to this watch: it offers no second one (B403R). */
   holdsTitleReview?: boolean;
+  /**
+   * The title's review itself, drawn on this watch because it was written at it (B403R
+   * R22): labelled apart from this watch's own note, and edited with `onEditTitleReview`
+   * in the title's review composer, never in this watch's editor.
+   */
+  titleReview?: { text: string; visibility: 'public' | 'private'; spoilers: boolean } | null;
+  onEditTitleReview?: () => void;
   /** The reader's mutual follows, for the editor's picker. */
   people: Person[];
   peopleLoading?: boolean;
@@ -149,6 +156,8 @@ export function WatchRow({
   sharedSpoilers = false,
   startSharing = false,
   holdsTitleReview = false,
+  titleReview = null,
+  onEditTitleReview,
   people,
   peopleLoading = false,
   onlyWatch,
@@ -162,6 +171,7 @@ export function WatchRow({
   busy = false,
 }: WatchRowProps) {
   const [expanded, setExpanded] = useState(false);
+  const [reviewExpanded, setReviewExpanded] = useState(false);
   // The full month and the year, this year's included, and never *Today* (UI refinement
   // B3, 2026-11-15): `formatWatchHistoryDate`, the Watch History screen's own form. The
   // date's `Text` has no line limit, so a long date in a large text size wraps.
@@ -174,6 +184,24 @@ export function WatchRow({
     ? `With ${companions.map((person) => person.name).join(', ')}`
     : null;
   const longNote = Boolean(note && note.length > NOTE_PREVIEW);
+  const longReview = Boolean(titleReview && titleReview.text.length > NOTE_PREVIEW);
+  /**
+   * **What each piece of writing on the card is** (B403R R22). The title's review and this
+   * watch's own note can both be here, and one is public while the other may not be, so
+   * each says what it is and who sees it.
+   */
+  const reviewLabel = titleReview
+    ? [
+        'Your review',
+        titleReview.visibility === 'public' ? 'Public' : 'Private',
+        titleReview.spoilers ? 'Spoilers' : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : null;
+  const noteLabel = shared
+    ? ['Your review', 'Public', sharedSpoilers ? 'Spoilers' : null].filter(Boolean).join(' · ')
+    : 'Private note';
   // The quiet facts about where the date came from, on one line under the date, so an
   // imported or undated watch costs a card one line, not two.
   const provenance = [label === 'earlier' ? 'Date not recorded' : null, source]
@@ -203,7 +231,7 @@ export function WatchRow({
    * (FU1113-A): the note is prose and keeps the card's whole measure, so it starts below
    * the circle, and the acts follow it. The editor, too, keeps the card's full width.
    */
-  const actionsBesideScore = !note && !editing;
+  const actionsBesideScore = !note && !titleReview && !editing;
   const actions = (
     <View
       style={[styles.actionLine, !actionsBesideScore && styles.actionLineInset]}
@@ -237,6 +265,17 @@ export function WatchRow({
        * a note — so it is always on the full-width line under the note (B4), never beside
        * the score.
        */}
+      {titleReview && onEditTitleReview ? (
+        <CardAction
+          testID={`watch-edit-review-${event.id}`}
+          icon={EDIT_WATCH_ICON}
+          label="Edit review"
+          accessibilityLabel={`Edit your review of this title, ${dateLabel}`}
+          accessibilityHint="Opens your review. This watch’s own note is changed with Edit watch."
+          onPress={onEditTitleReview}
+          disabledReason={busy ? 'Saving' : undefined}
+        />
+      ) : null}
       {note && onShareNote ? (
         <CardAction
           testID={`watch-share-${event.id}`}
@@ -294,10 +333,43 @@ export function WatchRow({
         ) : null}
       </View>
 
+      {/* The title's review, on the watch it was written at (B403R R22), above this
+          watch's own note and labelled apart from it. */}
+      {titleReview ? (
+        <View style={styles.noteBlock} testID={`watch-review-block-${event.id}`}>
+          <Text variant="footnote" tone="secondary" testID={`watch-review-label-${event.id}`}>
+            {reviewLabel}
+          </Text>
+          <Text
+            variant="bodySecondary"
+            tone="secondary"
+            numberOfLines={longReview && !reviewExpanded ? 3 : undefined}
+            testID={`watch-review-${event.id}`}
+          >
+            {titleReview.text}
+          </Text>
+          {longReview ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setReviewExpanded((was) => !was)}
+              hitSlop={theme.space[2]}
+              style={styles.more}
+            >
+              <Text variant="footnote" tone="action">
+                {reviewExpanded ? 'Less' : 'More'}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
       {/* This watch's own note, under the metadata, the full width of the card so a long
           note reads as prose. */}
       {note ? (
         <View style={styles.noteBlock} testID={`watch-note-block-${event.id}`}>
+          <Text variant="footnote" tone="secondary" testID={`watch-note-label-${event.id}`}>
+            {noteLabel}
+          </Text>
           <Text
             variant="bodySecondary"
             tone="secondary"
@@ -651,7 +723,7 @@ function WatchEditor({
           onChangeText: setNoteDraft,
           maxLength: WATCH_NOTE_MAX_LENGTH,
           privateHint: holdsTitleReview
-            ? 'Only you see this note. Your review of this title belongs to this watch; edit it from its own card.'
+            ? 'Only you see this note. Your review of this title belongs to this watch; change it with Edit review on this card.'
             : undefined,
           share: holdsTitleReview ? undefined : {
             visibility: shareAsReview ? 'public' : 'private',

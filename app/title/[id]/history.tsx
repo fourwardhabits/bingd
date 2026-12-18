@@ -187,8 +187,25 @@ export default function WatchHistoryScreen() {
   const leave = () =>
     router.canGoBack() ? router.back() : router.replace(`/title/${mediaItemId}` as never);
 
+  /**
+   * **Edit review**, on the card of the watch the title's review belongs to (B403R R22). The
+   * title's own review composer, the one *Write a review* opens on the title page: the same
+   * sheet as Rerank, opened on the note, saving through `save_note` alone. The watch's own
+   * note is not in it, and nothing else is written.
+   */
+  const [reviewing, setReviewing] = useState(false);
+  const editReview = () => {
+    if (!loggable.data) return;
+    setEditingId(null);
+    setError(null);
+    setPlacement(null);
+    setReviewing(true);
+    setRating(loggable.data);
+  };
+
   const editRanking = () => {
     if (!loggable.data) return;
+    setReviewing(false);
     // The inline editor closes first, so one sheet edits the title at a time. The row has
     // already settled any unsaved date, companions or note — saved, or discarded by the
     // reader's choice (`WatchRow`'s `editRanking`).
@@ -225,6 +242,7 @@ export default function WatchHistoryScreen() {
   };
 
   const endRating = () => {
+    setReviewing(false);
     setRating(null);
     setPlacement(null);
     reconcile();
@@ -554,6 +572,17 @@ export default function WatchHistoryScreen() {
                 }
                 startSharing={shareStart === item.id}
                 holdsTitleReview={history.data?.titleReviewWatchId === item.id}
+                titleReview={
+                  history.data?.titleReview?.watchEventId === item.id
+                    ? history.data.titleReview
+                    : null
+                }
+                // Like Rerank: not while another card's editor is open, or its draft would go.
+                onEditTitleReview={
+                  loggable.data && (editingId === null || editingId === item.id)
+                    ? editReview
+                    : undefined
+                }
                 busy={busy}
               />
             </View>
@@ -564,12 +593,16 @@ export default function WatchHistoryScreen() {
       <LogSheet
         title={rating}
         surface="title"
+        // Edit review opens the composer on the title's review, as on the title page.
+        noteIntent={reviewing ? 'review' : undefined}
+        openWriting={reviewing ? 'public' : null}
         postRank={placement}
         inWatchHistory
         onClose={endRating}
         onDone={endRating}
         onRank={(bucket, mode) => {
           if (!rating) return;
+          setReviewing(false);
           setRanking({
             id: rating.id,
             title: rating.title,

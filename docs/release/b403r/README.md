@@ -91,6 +91,13 @@ Recorded before the first product edit, as the challenge asked.
   text.
 - R21 Profile reviews: A and B both, C absent for others.
 - R22 Owner's watch history shows both public and private notes with their share state.
+  (Dec 18, blocker found in `a4d2fb02`): the title review A is drawn on the watch it is
+  anchored to even when that watch has no note of its own, labelled "Your review · Public ·
+  Spoilers"; B "Your review · Public"; C "Private note". A beside a personal note on the
+  same watch: both labelled, the watch editor holds only the note, saving it writes
+  `set_watch_details` alone. *Edit review* opens the title's own composer (`save_note`).
+  An unanchored A is drawn on no watch; a failed `user_media` read draws the watches as
+  before. Read from the owner's existing `user_media` select, no request per watch.
 - R23 Switches: native, labelled, ≥44 pt touch target, text scales, contrast unchanged
   (reuses `WatchDetailsRows` share controls).
 - R24 (verification repro, Dec 18) Viewings recorded in one transaction tie on
