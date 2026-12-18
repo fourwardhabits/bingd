@@ -11,7 +11,8 @@ The tooling in this directory deploys, invokes and reads nothing:
 
 - `similar-staging-eval.mjs`: generate, verify-restored, score.
 - `similar-staging-eval/eval-action.ts`: the eval module, copied into the copy.
-- `similar-staging-eval.test.mjs`: offline tests.
+- `similar-staging-eval/search-action.ts`: the optional search challenge module.
+- `similar-staging-eval.test.mjs` and `similar-staging-search.test.mjs`: offline tests.
 
 ## What the copy is
 
@@ -243,6 +244,64 @@ Per seed, the response holds:
    - If the deployed source can be exported to a directory, run
      `node scripts/rec-eval/similar-staging-eval.mjs verify-restored --deployed <dir> --candidate <checkout>`.
 3. Record the restored version and that `similar.title_blend` is unchanged.
+
+## Optional: the fixed search challenge (`--search`)
+
+A separate, optional action in the same copy, generated only with `--search`:
+`search-eval-b403r`. It runs the candidate's own pure page-1 search (`searchTitlePage`) and cast
+step (`pageOneCastSearch`) against live TMDB for these eight queries only, in this order
+(`SEARCH_QUERIES`):
+
+| Index | Query | Index | Query |
+|---|---|---|---|
+| 0 | MAD | 4 | Happy Days Tamannaah |
+| 1 | mad telugu | 5 | Don Shah Rukh Khan |
+| 2 | MAD 2023 | 6 | Nani Telugu |
+| 3 | Happy Days Telugu | 7 | Dune Zendaya |
+
+```bash
+node scripts/rec-eval/similar-staging-eval.mjs generate --candidate <candidate checkout> --out <outside dir> --search
+B403R_CANDIDATE=<candidate checkout> node --test scripts/rec-eval/similar-staging-search.test.mjs
+```
+
+- **Guards:** the same as the Similar action:
+  - service role only, exact staging URL;
+  - the challenge is `adapter_tree` plus `queries_sha256` from `MANIFEST.json` (`search`);
+  - each call takes **1 or 2 distinct query indexes**, nothing else: four calls cover the eight.
+- **Requests:** every one is a single attempt with no user charge:
+  - `/search/multi` goes through a marked reader appended to the copy's `tmdb.ts`. It uses the
+    candidate's own `searchMulti` path and params, copied, with a patience. It refuses any query
+    but the frozen eight, and any page but 1.
+  - The exact-title or qualified `/search/movie` goes through `searchKind`.
+  - `/search/person` goes through `searchPeople`, with the adapter's `CAST_PATIENCE` and no
+    retries.
+  - The performer's `/person/{id}` (`combined_credits`) goes through `personDetail`.
+  - The cast step keeps the adapter's own `CAST_DEADLINE_MS`; hitting it is reported as
+    `deadline_hit`.
+- **No database, user, token or cache:**
+  - the popular-performer index (a database read) is not consulted;
+  - credits come from the provider's person page through the same `personCredits` the person
+    page stores, filtered as `readCreditedTitles` filters them (movies, cast, not self), and
+    nothing is stored;
+  - genre names come from the shipped table.
+
+  A performer the real search would find only in the index can therefore need the person search
+  here.
+- **Output, per query:**
+  - the qualifier read;
+  - the results in the order `handleSearch` returns them (confirmed cast titles first), each as
+    `[tmdb_id, title, year, language, kind]`, plus the cue its row carries (`language`,
+    `person`);
+  - the matched performer (id, name) and their confirmed titles;
+  - request counts by call, and HTTP errors by status.
+
+  Nothing else leaves the module: no popularity, character, overview or people list.
+- **Run:** with the same SQL as step 2, changing the body to
+  `jsonb_build_object('action', 'search-eval-b403r', 'queries', jsonb_build_array(0, 1), 'adapter_tree', '<…>', 'queries_sha256', '<MANIFEST search.queries_sha256>')`.
+  The responses are read as they are; this challenge has no pass bar of its own.
+- **Restore:** the same as step 4. The copy's `index.ts` also carries the search case and import,
+  and its `tmdb.ts` the `/search/multi` reader; both are inside the marked lines, and
+  `b403r-search-eval.ts` is a third file to delete.
 
 ## Limitations and assumptions
 

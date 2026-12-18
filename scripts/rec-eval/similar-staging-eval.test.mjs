@@ -242,7 +242,8 @@ describe('the generated copy', () => {
 
   it('checks the caller with the existing service-role pattern before the eval runs', () => {
     const hunk = read(join(copy(), 'index.ts')).split(`// ${MARK} begin`)[1].split(`// ${MARK} end`)[0];
-    assert.ok(hunk.indexOf("if (caller.kind !== 'service') return fail('BG403'") < hunk.indexOf('runStagingSimilarEval('));
+    const check = hunk.indexOf("if (caller.kind !== 'service') return fail('BG403'");
+    assert.ok(check >= 0 && check < hunk.indexOf('runStagingSimilarEval('), 'the service check, before the eval');
     assert.doesNotMatch(hunk, /\.from\(|\.rpc\(|storeInOrder|putFacet|claimFacet|chargeTo|fetch\(/);
     assert.equal((hunk.match(/Deno\.env\.get\(/g) ?? []).length, 1);
     assert.match(hunk, /Deno\.env\.get\('SUPABASE_URL'\)/);

@@ -3,7 +3,7 @@
  * B403R: a TEMPORARY, staging-only instrumented COPY of tmdb-adapter, for one supervised QA run.
  * It replays the exact candidate's title-page Similar blend against live TMDB data.
  *
- *   node scripts/rec-eval/similar-staging-eval.mjs generate --candidate <checkout> --out <dir>
+ *   node scripts/rec-eval/similar-staging-eval.mjs generate --candidate <checkout> --out <dir> [--search]
  *   node scripts/rec-eval/similar-staging-eval.mjs verify-restored --deployed <dir> --candidate <checkout>
  *   node scripts/rec-eval/similar-staging-eval.mjs score --candidate <checkout> <responses.json>
  *
@@ -15,6 +15,8 @@
  * (`media_items`) and nothing else; it gets the adapter's client only through a read-only guard.
  * The copy adds two files: the eval module and its frozen inputs (the candidate's own EVAL_SET,
  * the adapter's git tree and the provider's shape). Nothing under supabase/functions changes.
+ * `--search` adds the optional fixed search challenge (`search-eval-b403r`): the candidate's
+ * own page-1 search and cast step over `SEARCH_QUERIES` alone, provider only.
  * This script deploys nothing, invokes nothing and reads nothing remote. Running the copy, and
  * restoring the uninstrumented adapter, are the operator's steps: see similar-staging-eval.md.
  */
@@ -29,10 +31,17 @@ export const ACTION = 'similar-eval-b403r';
 export const MARK = 'B403R-STAGING-EVAL';
 const GENERATOR = 2;
 const TEMPLATE = new URL('./similar-staging-eval/eval-action.ts', import.meta.url);
+const SEARCH_TEMPLATE = new URL('./similar-staging-eval/search-action.ts', import.meta.url);
+export const SEARCH_ACTION = 'search-eval-b403r';
+/** The fixed search challenge: these queries, in this order, and nothing else. */
+export const SEARCH_QUERIES = ['MAD', 'mad telugu', 'MAD 2023', 'Happy Days Telugu', 'Happy Days Tamannaah', 'Don Shah Rukh Khan', 'Nani Telugu', 'Dune Zendaya'];
+/** The limit the app's search asks for (PROVIDER_RESULTS). */
+const SEARCH_LIMIT = 20;
 const ADAPTER = 'supabase/functions/tmdb-adapter';
 const EVAL = 'scripts/rec-eval/similar-eval.mjs';
 const IMPORT_ANCHOR = "import * as tmdb from './tmdb.ts';\n";
 const IMPORT_LINE = `import { readOnlyCatalog, runStagingSimilarEval } from './b403r-staging-eval.ts'; // ${MARK}\n`;
+const SEARCH_IMPORT_LINE = `import { runStagingSearchEval } from './b403r-search-eval.ts'; // ${MARK}\n`;
 const DEFAULT_ANCHOR = /^( *)default:\n *return fail\('BG400', `Unknown action/gm;
 
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
@@ -48,7 +57,7 @@ export const PUBLIC_CATALOG = ['media_items'];
  * What the instrumented case looks like. The caller check is the adapter's existing pattern.
  * The provider is the candidate's own literal; a catalogue entry sees `db` only as the guard.
  */
-const caseBlock = (pad, provider, topics) =>
+const caseBlock = (pad, provider, topics, search) =>
   [
     `// ${MARK} begin: temporary staging-only eval (scripts/rec-eval/similar-staging-eval.mjs). Restore the uninstrumented adapter after the run.`,
     `case '${ACTION}': {`,
@@ -69,6 +78,27 @@ const caseBlock = (pad, provider, topics) =>
     `  });`,
     `  return json(evaluated.payload, evaluated.status);`,
     `}`,
+    ...(search
+      ? [
+          `case '${SEARCH_ACTION}': {`,
+          `  if (caller.kind !== 'service') return fail('BG403', '${SEARCH_ACTION} requires service role', 403);`,
+          `  const searched = await runStagingSearchEval(body, {`,
+          `    callerKind: caller.kind,`,
+          `    supabaseUrl: Deno.env.get('SUPABASE_URL'),`,
+          `    multi: tmdb.b403rSearchMulti,`,
+          `    searchKind: tmdb.searchKind,`,
+          `    searchPeople: tmdb.searchPeople,`,
+          `    personDetail: tmdb.personDetail,`,
+          `    knownGenres: tmdb.knownGenres,`,
+          `    castCandidates: MAX_CAST_CANDIDATES,`,
+          `    castPatience: CAST_PATIENCE,`,
+          `    castDeadlineMs: CAST_DEADLINE_MS,`,
+          `    errorStatus: (cause) => (cause instanceof tmdb.TmdbError ? cause.status : null),`,
+          `  });`,
+          `  return json(searched.payload, searched.status);`,
+          `}`,
+        ]
+      : []),
     `// ${MARK} end`,
   ]
     .map((line) => `${pad}${line}\n`)
@@ -231,18 +261,34 @@ export function providerLiteral(index, sources) {
 }
 
 /**
- * Appended to the copy's tmdb.ts only when the candidate has a topic vocabulary: the eval
- * script's `/keyword/{id}` check (topicVocabulary), through the adapter's own private
- * `request`, for the frozen ids alone. Nothing calls it but the eval, once, with seed 0.
+ * Appended to the copy's tmdb.ts, through the adapter's own private `request`, only when needed:
+ * - with a topic vocabulary: the eval script's `/keyword/{id}` check (topicVocabulary), for the
+ *   frozen ids alone;
+ * - with `--search`: `/search/multi` exactly as the candidate's `searchMulti` asks it (its own
+ *   params, copied), but with a patience, for the frozen queries' page 1 alone.
+ * Nothing calls them but the eval.
  */
-const topicReader = (ids) =>
+const tmdbReaders = ({ topicIds, multiParams }) =>
   [
-    `// ${MARK} begin: temporary topic-vocabulary reader for the staging-only eval. Restore the uninstrumented adapter after the run.`,
-    `const B403R_TOPIC_IDS: readonly number[] = ${JSON.stringify(ids)};`,
-    `export function b403rTopicKeyword(id: number, patience?: RequestPatience): Promise<{ id?: number; name?: string }> {`,
-    `  if (!B403R_TOPIC_IDS.includes(id)) return Promise.reject(new TmdbError(\`B403R_TOPIC_ONLY: \${id} is not a frozen topic id\`, 400));`,
-    `  return request<{ id?: number; name?: string }>(\`/keyword/\${id}\`, {}, undefined, patience);`,
-    `}`,
+    `// ${MARK} begin: temporary readers for the staging-only eval. Restore the uninstrumented adapter after the run.`,
+    ...(topicIds.length
+      ? [
+          `const B403R_TOPIC_IDS: readonly number[] = ${JSON.stringify(topicIds)};`,
+          `export function b403rTopicKeyword(id: number, patience?: RequestPatience): Promise<{ id?: number; name?: string }> {`,
+          `  if (!B403R_TOPIC_IDS.includes(id)) return Promise.reject(new TmdbError(\`B403R_TOPIC_ONLY: \${id} is not a frozen topic id\`, 400));`,
+          `  return request<{ id?: number; name?: string }>(\`/keyword/\${id}\`, {}, undefined, patience);`,
+          `}`,
+        ]
+      : []),
+    ...(multiParams
+      ? [
+          `const B403R_SEARCH_QUERIES: readonly string[] = ${JSON.stringify(SEARCH_QUERIES)};`,
+          `export function b403rSearchMulti(query: string, page: number, patience: RequestPatience): Promise<TmdbSearchPage<TmdbSearchResult>> {`,
+          `  if (page !== 1 || !B403R_SEARCH_QUERIES.includes(query)) return Promise.reject(new TmdbError('B403R_SEARCH_ONLY: not a frozen query', 400));`,
+          `  return request<TmdbSearchPage<TmdbSearchResult>>('/search/multi', ${multiParams}, undefined, patience);`,
+          `}`,
+        ]
+      : []),
     `// ${MARK} end`,
   ].map((line) => `${line}\n`).join('');
 
@@ -252,7 +298,7 @@ export function uninstrument(source) {
   return source
     .split(/(?<=\n)/)
     .filter((line) => {
-      if (line === IMPORT_LINE) return false;
+      if (line === IMPORT_LINE || line === SEARCH_IMPORT_LINE) return false;
       if (line.includes(`// ${MARK} begin`)) skipping = true;
       const keep = !skipping;
       if (line.includes(`// ${MARK} end`)) skipping = false;
@@ -305,7 +351,27 @@ async function compatible(candidate) {
   return { evalSet: EVAL_SET, provider, searchPages, topics };
 }
 
-export async function generate({ candidate, out }) {
+/** What the search challenge relies on: the candidate's pure search and cast step, and searchMulti's params. */
+function searchCompatible(candidate) {
+  const dir = join(candidate, ADAPTER);
+  const src = (f) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8') : '');
+  const missing = [];
+  const need = (ok, what) => ok || missing.push(what);
+  const wants = {
+    'index.ts': ['const MAX_CAST_CANDIDATES = ', 'const CAST_PATIENCE: tmdb.RequestPatience = ', 'const CAST_DEADLINE_MS = '],
+    'search.ts': ['export async function searchTitlePage(', 'export type TitleSearch = '],
+    'title-cast.ts': ['export function pageOneCastSearch(', 'export function withKnownLanguages(', 'export function withinDeadline<', 'export type TitleCastProvider = ', 'export type CreditedTitle = '],
+    'normalize.ts': ['export function castSearchResults(', 'export function personCredits('],
+    'tmdb.ts': ['export function searchKind(', 'export function searchPeople(', 'export function personDetail(', 'export type TmdbSearchPage', 'export type TmdbSearchResult', 'export type TmdbPersonDetail', 'export type TmdbPersonSearchResult'],
+  };
+  for (const [f, list] of Object.entries(wants)) for (const w of list) need(src(f).includes(w), `${f} ${w}`);
+  const multi = /export function searchMulti\(\s*query: string,\s*charge\?: Charge,\s*page = 1,\s*\): Promise<TmdbSearchPage<TmdbSearchResult>> \{\s*return request\(\s*'\/search\/multi',\s*(\{[^{}]*\}),\s*charge,?\s*\);\s*\}/.exec(src('tmdb.ts'));
+  need(multi, "tmdb.ts searchMulti as request('/search/multi', {…}, charge)");
+  if (missing.length) throw new Error(`incompatible candidate for --search: missing ${missing.join('; ')}`);
+  return { multiParams: multi[1] };
+}
+
+export async function generate({ candidate, out, search = false }) {
   candidate = resolve(candidate);
   out = resolve(out);
   const inside = relative(join(candidate, 'supabase'), out);
@@ -318,6 +384,7 @@ export async function generate({ candidate, out }) {
   if (existsSync(out) && readdirSync(out).length) throw new Error(`refusing to overwrite a non-empty ${out}`);
 
   const { evalSet, provider, searchPages, topics } = await compatible(candidate);
+  const multiParams = search ? searchCompatible(candidate).multiParams : null;
   const src = join(candidate, ADAPTER);
   const files = shipped(src);
   if (files.some((f) => !statSync(join(src, f)).isFile())) throw new Error('incompatible candidate: missing a flat adapter directory');
@@ -330,6 +397,7 @@ export async function generate({ candidate, out }) {
     search_pages: searchPages,
     provider: { keys: provider.keys, catalog_tables: provider.catalog_tables },
     topics,
+    search: search ? { queries: SEARCH_QUERIES, queries_sha256: sha256(JSON.stringify(SEARCH_QUERIES)), limit: SEARCH_LIMIT } : null,
     eval_set: evalSet,
   };
 
@@ -341,13 +409,14 @@ export async function generate({ candidate, out }) {
     let status = 'unchanged';
     if (f === 'index.ts') {
       const text = bytes.toString('utf8');
-      const withImport = text.replace(IMPORT_ANCHOR, IMPORT_ANCHOR + IMPORT_LINE);
-      bytes = Buffer.from(withImport.replace(DEFAULT_ANCHOR, (m, pad) => caseBlock(pad, provider, topics) + m), 'utf8');
+      const withImport = text.replace(IMPORT_ANCHOR, IMPORT_ANCHOR + IMPORT_LINE + (search ? SEARCH_IMPORT_LINE : ''));
+      bytes = Buffer.from(withImport.replace(DEFAULT_ANCHOR, (m, pad) => caseBlock(pad, provider, topics, search) + m), 'utf8');
       if (uninstrument(bytes.toString('utf8')) !== text) throw new Error('internal: the instrumented index.ts does not reduce to the candidate');
       status = 'instrumented';
-    } else if (f === 'tmdb.ts' && topics.length) {
+    } else if (f === 'tmdb.ts' && (topics.length || multiParams)) {
       const text = bytes.toString('utf8');
-      bytes = Buffer.from(text + topicReader(topics.map((t) => t.id)), 'utf8');
+      if (!text.endsWith('}\n')) throw new Error('incompatible candidate: tmdb.ts must end with a closing line');
+      bytes = Buffer.from(text + tmdbReaders({ topicIds: topics.map((t) => t.id), multiParams }), 'utf8');
       if (uninstrument(bytes.toString('utf8')) !== text) throw new Error('internal: the instrumented tmdb.ts does not reduce to the candidate');
       status = 'instrumented';
     }
@@ -358,6 +427,7 @@ export async function generate({ candidate, out }) {
     'b403r-staging-eval.ts': readFileSync(TEMPLATE, 'utf8'),
     'b403r-eval-frozen.ts': `// ${MARK}: generated by scripts/rec-eval/similar-staging-eval.mjs. Temporary; never under supabase/functions.\nexport const FROZEN = ${JSON.stringify(frozen, null, 1)};\n`,
   };
+  if (search) added['b403r-search-eval.ts'] = readFileSync(SEARCH_TEMPLATE, 'utf8');
   for (const [f, text] of Object.entries(added)) {
     writeFileSync(join(dest, f), text);
     manifest.files[f] = { sha256: sha256(text), status: 'added' };
@@ -480,7 +550,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const [cmd, ...args] = process.argv.slice(2);
   const opt = (name) => args[args.indexOf(`--${name}`) + 1];
   if (cmd === 'generate') {
-    const m = await generate({ candidate: opt('candidate') ?? '.', out: opt('out') });
+    const m = await generate({ candidate: opt('candidate') ?? '.', out: opt('out'), search: args.includes('--search') });
     console.log(JSON.stringify({ ...m, files: Object.fromEntries(Object.entries(m.files).map(([f, v]) => [f, `${v.status} ${v.sha256.slice(0, 12)}`])) }, null, 2));
   } else if (cmd === 'verify-restored') {
     verifyRestored({ deployed: opt('deployed'), candidate: opt('candidate') ?? '.' });
@@ -493,7 +563,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     console.log(s.markdown);
     if (!s.pass) process.exitCode = 1;
   } else {
-    console.error('usage: similar-staging-eval.mjs generate --candidate <checkout> --out <dir> | verify-restored --deployed <dir> --candidate <checkout> | score --candidate <checkout> <responses.json>');
+    console.error('usage: similar-staging-eval.mjs generate --candidate <checkout> --out <dir> [--search] | verify-restored --deployed <dir> --candidate <checkout> | score --candidate <checkout> <responses.json>');
     process.exitCode = 2;
   }
 }
