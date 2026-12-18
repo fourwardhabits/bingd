@@ -1,7 +1,7 @@
 import { assertEquals } from '@std/assert';
 
 import { parseTitleQualifier, qualifiedTitleOrder } from './normalize.ts';
-import { searchTitlePage, type SearchProvider } from './search.ts';
+import { qualifierCues, searchTitlePage, type SearchProvider } from './search.ts';
 import type { TmdbSearchPage, TmdbSearchResult } from './tmdb.ts';
 
 /**
@@ -456,4 +456,14 @@ Deno.test('"Amelie French": the accent need not be typed, and the French film le
   assertEquals(calls, ['multi:Amelie French:1', 'movie:Amelie']);
   assertEquals(rankOf(out.rows, amelie), 1);
   assertEquals(out.qualifier, { title: 'Amelie', language: 'fr' });
+});
+
+Deno.test('a matched language is a visible cue on exactly the rows it explains', async () => {
+  const { provider } = stub({ multi: { 'MAD Telugu:1': NOTHING }, movies: { MAD: MAD_MOVIE } });
+  const out = await searchTitlePage('MAD Telugu', 1, 20, provider, NOW);
+  const cues = qualifierCues(out.rows, out.qualifier);
+  assertEquals([...cues.entries()], [[`movie:${MAD_TELUGU.id}`, { language: 'te' }]]);
+  // A year is on every row already; an unqualified search has no cue at all.
+  assertEquals(qualifierCues(out.rows, { title: 'MAD', year: 2023 }).size, 0);
+  assertEquals(qualifierCues(out.rows, null).size, 0);
 });

@@ -199,3 +199,23 @@ export function normalizeList(
   }
   return rows;
 }
+
+/** Why a result is on the page when its title alone does not say: shown on the row. */
+export type MatchCue = { language?: string; person?: string };
+
+/**
+ * The visible cue a qualified search owes its reader (B403Q): the rows named the title *in
+ * the language typed* say that language, keyed `kind:tmdb_id`. A year is on every row
+ * already, and an ordinary search explains itself, so neither has a cue.
+ */
+export function qualifierCues(
+  rows: readonly TitleRow[],
+  qualifier: TitleQualifier | null,
+): Map<string, MatchCue> {
+  const cues = new Map<string, MatchCue>();
+  if (!qualifier?.language) return cues;
+  for (const row of rows) {
+    if (isQualifiedMatch(row, qualifier)) cues.set(`${row.kind}:${row.tmdb_id}`, { language: qualifier.language });
+  }
+  return cues;
+}

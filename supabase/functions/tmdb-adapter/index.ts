@@ -103,7 +103,7 @@ import {
   type WatchAvailability,
 } from './normalize.ts';
 import * as tmdb from './tmdb.ts';
-import { MAX_SEARCH_PAGE, normalizeList, searchTitlePage } from './search.ts';
+import { MAX_SEARCH_PAGE, normalizeList, qualifierCues, searchTitlePage, type MatchCue } from './search.ts';
 import { fillTitleBlend } from './similar-title.ts';
 import { pageOneCastSearch, withinDeadline, withKnownLanguages, type TitleCastMatch } from './title-cast.ts';
 
@@ -274,10 +274,32 @@ async function handleSearch(
 
   // Verified titles lead, as ordinary catalogue rows; the page follows, less any repeat.
   const verified = new Set(cast.ids);
-  const ids = [...cast.ids, ...(await storeInOrder(db, rows)).filter((id) => !verified.has(id))];
+  const stored = await storeKeyed(db, rows);
+  const ids = [...cast.ids, ...stored.map((row) => row.id).filter((id) => !verified.has(id))];
+
+  /**
+   * **What matched, said on the row** (B403Q): the language a qualified search matched, and
+   * the performer whose confirmed credits put a title here. Additive: a client that predates
+   * it reads the result as before.
+   */
+  const cues = new Map<string, MatchCue>();
+  const byLanguage = qualifierCues(rows, qualifier);
+  for (const row of stored) {
+    const cue = byLanguage.get(row.key);
+    if (cue) cues.set(row.id, cue);
+  }
+  for (const id of cast.ids) {
+    cues.set(id, {
+      ...(cast.person ? { person: cast.person.name } : {}),
+      ...(qualifier?.language ? { language: qualifier.language } : {}),
+    });
+  }
 
   return json({
-    results: await searchResultsFor(db, ids),
+    results: (await searchResultsFor(db, ids)).map((result) => {
+      const cue = cues.get(result.id);
+      return cue ? { ...result, match: cue } : result;
+    }),
     page,
     total_pages: totalPages,
     /** How many exact titles the recovery request added. Zero when it was not made. */
@@ -435,11 +457,18 @@ async function refreshPopularPerformers(db: Db): Promise<number> {
  * of the answer we were already handed.
  */
 async function storeInOrder(db: Db, rows: TitleRow[]): Promise<string[]> {
+  return (await storeKeyed(db, rows)).map((row) => row.id);
+}
+
+/** `storeInOrder`, keeping each id's `kind:tmdb_id`, so a search can say why a row matched. */
+async function storeKeyed(db: Db, rows: TitleRow[]): Promise<{ id: string; key: string }[]> {
   const stored = await upsertTitles(db, rows);
   const byKey = new Map(stored.map((row) => [`${row.kind}:${row.tmdbId}`, row.id]));
-  return rows
-    .map((row) => byKey.get(`${row.kind}:${row.tmdb_id}`))
-    .filter((id): id is string => Boolean(id));
+  return rows.flatMap((row) => {
+    const key = `${row.kind}:${row.tmdb_id}`;
+    const id = byKey.get(key);
+    return id ? [{ id, key }] : [];
+  });
 }
 
 // ---------------------------------------------------------------------------
