@@ -126,3 +126,24 @@ P result (title page rewatch → re-rank, `TitleScreen.test.tsx`, "B403R P"):
 
 - No live staging read of review rows (anon role only); all R checks are local.
 - Activity: will check which surface renders review text before claiming it.
+
+## Where it stands (Dec 18)
+
+Covered, each red first: schema and RPCs (`watch-reviews.test.mjs`, 36), watch history
+editor and card share, Log another watch share, title preview and See all (v3 with v2
+fallback), feed, activity detail and an actor's activity (one `hydrate`, so one change),
+profile Reviews (v2 with `public_notes` fallback), reporting a watch review, the
+recorded_at tie (R24), and P.
+
+Still open:
+
+- Not run: the full jest and DB gates (targeted suites only, as asked); Deno adapter
+  tests; any device or staging run. The migration has not been applied anywhere.
+- `RankingBatchSheet` still reads `public_notes`: a sitting ranks first placements, so
+  its rows are title reviews, never a watch review.
+- A watch review's comments are its post's comments (`feed_event_id` from `_watch_post`).
+  A shared watch with no post of its own (an imported viewing) has none to comment on.
+- `feed_watch_scores` (20261014000100) is unchanged; R24's tie rule lives in the new
+  helpers only.
+- Reports filed on a watch review name a `watch_events` id under subject `review`;
+  whoever reviews reports in the dashboard should look it up in both tables.
