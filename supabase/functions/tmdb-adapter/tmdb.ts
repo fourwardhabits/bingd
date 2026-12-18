@@ -698,7 +698,12 @@ export type TmdbPersonSearchResult = {
   profile_path?: string | null;
   known_for_department?: string | null;
   popularity?: number;
-  known_for?: { media_type?: string; title?: string | null; name?: string | null }[];
+  known_for?: {
+    media_type?: string;
+    title?: string | null;
+    name?: string | null;
+    original_language?: string | null;
+  }[];
 };
 
 export function searchPeople(

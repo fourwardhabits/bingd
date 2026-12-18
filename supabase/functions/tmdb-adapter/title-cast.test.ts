@@ -6,6 +6,8 @@ import {
   creditedAs,
   hasConvincingTitle,
   namesPerson,
+  pageOneCastSearch,
+  withKnownLanguages,
   personSearchWord,
   titleCastSearch,
   withinDeadline,
@@ -374,4 +376,140 @@ Deno.test('a fallback that answers in time is not cut short', async () => {
     title: null,
   });
   assertEquals(out.ids, ['dune-2021']);
+});
+
+// ---------------------------------------------------------------------------
+// A performer and an original language or a year: "Nani Telugu" (B403Q, 2026-12-18)
+// ---------------------------------------------------------------------------
+
+const lang = (id: string, t: string, original_language: string, release_date: string) =>
+  acted(id, t, { original_language, release_date });
+
+/** Two people answer to "Nani"; only one is known for Telugu films. Neither is 5x the other. */
+const NANI = { ...person(1_120_000, 'Nani', 8.0), known_languages: ['te'] };
+const NANI_NAMESAKE = { ...person(1_120_001, 'Nani', 3.0), known_languages: ['it'] };
+const NANI_CREDITS: CreditedTitle[] = [
+  lang('jersey-2019', 'Jersey', 'te', '2019-04-19'),
+  lang('dasara-ta', 'Dasara (Tamil dub)', 'ta', '2023-03-30'),
+  lang('eega-2012', 'Eega', 'te', '2012-07-06'),
+  acted('produced-te', 'Awe', { original_language: 'te', release_date: '2018-02-16', as: 'crew' }),
+  acted('talk-show', 'A Telugu Talk Show', { original_language: 'te', release_date: '2020-01-01', self: true }),
+  lang('hindi-cameo', 'A Hindi Film', 'hi', '2019-01-01'),
+];
+
+function qualifiedStub(searchable: CastSearchResult[], cached = false) {
+  const requests: string[] = [];
+  const reads: string[] = [];
+  const provider: TitleCastProvider = {
+    performers: () => {
+      reads.push('index');
+      return Promise.resolve(INDEX);
+    },
+    searchPeople: (name) => {
+      requests.push(`search/person:${name}`);
+      return Promise.resolve(searchable);
+    },
+    credits: (id) => {
+      if (!cached) requests.push(`person/${id}`);
+      reads.push(`person_cache:${id}`);
+      return Promise.resolve(id === NANI.id ? NANI_CREDITS : (CREDITS[id] ?? []));
+    },
+  };
+  return { provider, requests, reads };
+}
+
+Deno.test(
+  '"Nani Telugu": his credited Telugu acting roles, in credit order, from one person search',
+  async () => {
+    const { provider, requests } = qualifiedStub([NANI, NANI_NAMESAKE]);
+    const out = await pageOneCastSearch('Nani Telugu', [], { title: 'Nani', language: 'te' }, provider);
+    assertEquals(out.ids, ['jersey-2019', 'eega-2012']);
+    assertEquals(out.person?.id, NANI.id);
+    assertEquals(requests, ['search/person:nani', `person/${NANI.id}`]);
+  },
+);
+
+Deno.test('a namesake with no language cue is not guessed: nothing read', async () => {
+  const plain = [person(1_120_000, 'Nani', 8.0), person(1_120_001, 'Nani', 3.0)];
+  const { provider, requests } = qualifiedStub(plain);
+  const out = await pageOneCastSearch('Nani Telugu', [], { title: 'Nani', language: 'te' }, provider);
+  assertEquals(out.ids, []);
+  assertEquals(requests, ['search/person:nani']);
+});
+
+Deno.test(
+  '"MAD Telugu" and "Happy Days Telugu" name titles: no person is looked for at all',
+  async () => {
+    for (const [query, name] of [['MAD Telugu', 'MAD'], ['Happy Days Telugu', 'Happy Days']]) {
+      const { provider, requests, reads } = qualifiedStub([NANI]);
+      const out = await pageOneCastSearch(
+        query,
+        [title(name), title(`${name} 2`)],
+        { title: name, language: 'te' },
+        provider,
+      );
+      assertEquals(out.ids, []);
+      assertEquals(requests, []);
+      assertEquals(reads, []);
+    }
+  },
+);
+
+Deno.test('a year works the same way, from the free index: "DiCaprio 2010"', async () => {
+  const dated: Record<number, CreditedTitle[]> = {
+    [DICAPRIO.id]: [
+      acted('inception', 'Inception', { release_date: '2010-07-15', original_language: 'en' }),
+      acted('shutter-island', 'Shutter Island', { release_date: '2010-02-14', original_language: 'en' }),
+      acted('titanic-1997', 'Titanic', { release_date: '1997-11-18', original_language: 'en' }),
+    ],
+  };
+  const requests: string[] = [];
+  const provider: TitleCastProvider = {
+    performers: () => Promise.resolve(INDEX),
+    searchPeople: (name) => {
+      requests.push(`search/person:${name}`);
+      return Promise.resolve([]);
+    },
+    credits: (id) => Promise.resolve(dated[id] ?? []),
+  };
+  const out = await pageOneCastSearch('DiCaprio 2010', [], { title: 'DiCaprio', year: 2010 }, provider);
+  assertEquals(out.ids, ['inception', 'shutter-island']);
+  assertEquals(requests, []);
+});
+
+Deno.test(
+  '"Don Shah Rukh Khan": the whole three-word name decides, and only Don (2006) is his "Don"',
+  async () => {
+    const SRK = person(35_742, 'Shah Rukh Khan', 9.5);
+    const provider: TitleCastProvider = {
+      performers: () => Promise.resolve([...INDEX, SRK, person(2, 'Khan', 0.5)]),
+      searchPeople: () => Promise.reject(new Error('must not search: the index named him')),
+      credits: (id) =>
+        Promise.resolve(
+          id === SRK.id
+            ? [acted('don-2-2011', 'Don 2'), acted('don-2006', 'Don', { original_title: 'Don' }), acted('dilwale', 'Dilwale')]
+            : [],
+        ),
+    };
+    const out = await pageOneCastSearch('Don Shah Rukh Khan', [], null, provider);
+    assertEquals(out.ids, ['don-2006']);
+    assertEquals(out.title, 'don');
+  },
+);
+
+Deno.test('without a qualifier the title + cast search is the one that runs', async () => {
+  const { provider, requests } = stub({ cached: false });
+  const out = await pageOneCastSearch('Happy Days Tamannaah', [], null, provider);
+  assertEquals(out.ids, ['happy-days-2007']);
+  assertEquals(requests, ['search/person:tamannaah', `person/${TAMANNAAH.id}`]);
+});
+
+Deno.test('language cues come from the same response the performers did, and nothing else', () => {
+  const people = [person(1, 'Nani', 8), person(2, 'Nani', 3), person(3, 'Nobody', 1)];
+  const out = withKnownLanguages(people, [
+    { id: 1, known_for: [{ original_language: 'te' }, { original_language: 'te' }, { original_language: 'ta' }] },
+    { id: 2, known_for: [{ original_language: null }] },
+  ]);
+  assertEquals(out.map((p) => p.known_languages ?? null), [['te', 'ta'], null, null]);
+  assertEquals(out[0].name, 'Nani');
 });

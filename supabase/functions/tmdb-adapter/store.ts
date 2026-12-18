@@ -167,14 +167,32 @@ export async function readCreditedTitles(db: Db, personId: number): Promise<Cred
 
   const { data: items, error: itemsError } = await db
     .from('media_items')
-    .select('id, title, original_title')
+    .select('id, title, original_title, original_language, release_date')
     .in('id', acted.map((credit) => credit.id as string));
   if (itemsError) throw new Error(`media_items: ${itemsError.message}`);
-  const byId = new Map(((items ?? []) as { id: string; title: string; original_title: string | null }[]).map((row) => [row.id, row]));
+  type Item = {
+    id: string;
+    title: string;
+    original_title: string | null;
+    original_language: string | null;
+    release_date: string | null;
+  };
+  const byId = new Map(((items ?? []) as Item[]).map((row) => [row.id, row]));
   return acted.flatMap((credit) => {
     const item = byId.get(credit.id as string);
     return item
-      ? [{ id: item.id, kind: 'movie' as const, title: item.title, original_title: item.original_title, as: 'cast' as const, self: false }]
+      ? [
+          {
+            id: item.id,
+            kind: 'movie' as const,
+            title: item.title,
+            original_title: item.original_title,
+            as: 'cast' as const,
+            self: false,
+            original_language: item.original_language,
+            release_date: item.release_date,
+          },
+        ]
       : [];
   });
 }

@@ -103,7 +103,7 @@ import {
 import * as tmdb from './tmdb.ts';
 import { MAX_SEARCH_PAGE, normalizeList, searchTitlePage } from './search.ts';
 import { fillTitleBlend } from './similar-title.ts';
-import { titleCastSearch, withinDeadline, type TitleCastMatch } from './title-cast.ts';
+import { pageOneCastSearch, withinDeadline, withKnownLanguages, type TitleCastMatch } from './title-cast.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -228,15 +228,13 @@ async function handleSearch(
   const performers = page === 1 ? popularPerformers(db) : Promise.resolve([]);
   // The provider half, including the one bounded extra request on page 1 (the exact-title
   // recovery, or a qualified search's retrieval): see `searchTitlePage` in search.ts.
-  const { rows, totalPages, recovered, results } = await searchTitlePage(trimmed, page, limit, {
+  const { rows, totalPages, recovered, results, qualifier } = await searchTitlePage(trimmed, page, limit, {
     multi: (text, n) => tmdb.searchMulti(text, charge, n),
     movies: (text, patience, filters) => tmdb.searchKind('movie', text, charge, 1, patience, filters),
     genres: (list) => tmdb.genreNames(charge, tmdb.genreIdsOf(list)),
   });
-  const pagePeople = castSearchResults(
-    results.filter((result) => result.media_type === 'person') as tmdb.TmdbPersonSearchResult[],
-    MAX_CAST_CANDIDATES,
-  );
+  const rawPeople = results.filter((result) => result.media_type === 'person') as tmdb.TmdbPersonSearchResult[];
+  const pagePeople = castSearchResults(rawPeople, MAX_CAST_CANDIDATES);
 
   /**
    * **A title and a cast member** ("Dune Zendaya", "Happy Days Tamannaah", #396), page 1
@@ -246,11 +244,18 @@ async function handleSearch(
    * person page's own cache (`handlePerson`): free when cached, one charged request
    * otherwise. A title is returned only when those credits name it. The whole of it is
    * bounded by `CAST_DEADLINE_MS`, so a slow provider never holds page 1 longer than that.
+   *
+   * A query read as a title plus a language or a year whose title is nowhere on the page
+   * ("Nani Telugu") reads the words as a performer instead: their acting credits in that
+   * original language or year (`qualifiedCastSearch`, B403Q). Never both searches, so the
+   * qualifier word is never spent on a person search of its own.
    */
   const castSources = {
     performers: () => performers,
-    searchPeople: async (name: string) =>
-      castSearchResults((await tmdb.searchPeople(name, charge, CAST_PATIENCE)).results, MAX_CAST_CANDIDATES),
+    searchPeople: async (name: string) => {
+      const found = (await tmdb.searchPeople(name, charge, CAST_PATIENCE)).results;
+      return withKnownLanguages(castSearchResults(found, MAX_CAST_CANDIDATES), found);
+    },
     credits: async (personId: number) => {
       await handlePerson(db, personId, userId, CAST_PATIENCE);
       return readCreditedTitles(db, personId);
@@ -258,7 +263,11 @@ async function handleSearch(
   };
   const cast: TitleCastMatch =
     page === 1
-      ? await withinDeadline(titleCastSearch(trimmed, rows, castSources, pagePeople), CAST_DEADLINE_MS, NO_CAST)
+      ? await withinDeadline(
+          pageOneCastSearch(trimmed, rows, qualifier, castSources, withKnownLanguages(pagePeople, rawPeople)),
+          CAST_DEADLINE_MS,
+          NO_CAST,
+        )
       : NO_CAST;
 
   // Verified titles lead, as ordinary catalogue rows; the page follows, less any repeat.

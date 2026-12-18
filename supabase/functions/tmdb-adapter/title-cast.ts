@@ -1,4 +1,5 @@
-import { titleKey, type CastSearchResult } from './normalize.ts';
+import { titleKey, type CastSearchResult, type TitleQualifier } from './normalize.ts';
+import type { TmdbPersonSearchResult } from './tmdb.ts';
 
 /**
  * A title and a cast member in one query: "Dune Zendaya", "Titanic Leonardo DiCaprio",
@@ -29,13 +30,16 @@ export type CreditedTitle = {
   as: 'cast' | 'crew';
   /** Appearing as oneself (a talk show, a ceremony) is not acting in the film. */
   self: boolean;
+  /** The catalogue row's original language and date: what a qualifier ("Telugu", "2019") checks. */
+  original_language?: string | null;
+  release_date?: string | null;
 };
 
 export type TitleCastProvider = {
   /** The popular-performer index. Free: a database read the search already makes. */
-  performers(): Promise<CastSearchResult[]>;
+  performers(): Promise<CastCandidate[]>;
   /** /search/person: one charged request. */
-  searchPeople(name: string): Promise<CastSearchResult[]>;
+  searchPeople(name: string): Promise<CastCandidate[]>;
   /** One performer's credited titles: free from `person_cache`, else one charged request. */
   credits(personId: number): Promise<CreditedTitle[]>;
 };
@@ -213,4 +217,119 @@ export function withinDeadline<T>(work: Promise<T>, ms: number, fallback: T): Pr
     timer = setTimeout(() => resolve(fallback), ms);
   });
   return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+}
+
+/** A performer as the index, /search/person or the page carries them, with any language cue. */
+export type CastCandidate = CastSearchResult & {
+  /** Original languages of the titles TMDB says they are known for, where it says. */
+  known_languages?: string[];
+};
+
+/**
+ * **A performer and an original language or a year: "Nani Telugu", "DiCaprio 2010"** (B403Q,
+ * 2026-12-18).
+ *
+ * The qualified search (`parseTitleQualifier`) reads "Nani Telugu" as a title, *Nani*, in
+ * Telugu. When nothing on page 1 is titled that, after the title retrieval had its chance,
+ * the words before the qualifier are read as a performer instead, and the answer is their
+ * acting credits in that language or year: confirmed by the person page's own
+ * `combined_credits`, and by each catalogue row's `original_language` or release date. Nothing
+ * here knows a person or a film.
+ *
+ * - A title of that name on the page means the qualifier qualified a title ("MAD Telugu",
+ *   "Happy Days Telugu"), and no person is looked for: no read, no request.
+ * - The performer is found the way `titleCastSearch` finds one: the free index and the
+ *   page's own people first, then one /search/person request.
+ * - Namesakes: the most popular, when it is `DOMINANT` times the next; otherwise the one
+ *   namesake TMDB knows for titles in the qualifier's language, when exactly one is. Anything
+ *   else is not guessed.
+ *
+ * Costs at most the person search and the credits request (free when cached).
+ */
+export async function qualifiedCastSearch(
+  qualifier: TitleQualifier,
+  rows: readonly { title: string }[],
+  provider: TitleCastProvider,
+  pagePeople: readonly CastCandidate[] = [],
+): Promise<TitleCastMatch> {
+  const name = words(qualifier.title);
+  if (!name.length || name.length > 3 || !name.every((word) => /^\p{L}+$/u.test(word))) return NONE;
+  if (rows.some((row) => titleKey(row.title) === name.join(' '))) return NONE;
+  try {
+    let found = performerNamed(name, [...(await provider.performers()), ...pagePeople], qualifier);
+    if (found === null && name.join('').length >= 3) {
+      found = performerNamed(name, await provider.searchPeople(name.join(' ')), qualifier);
+    }
+    if (!found || found === 'stop') return NONE;
+    const ids = (await provider.credits(found.id))
+      .filter((credit) => credit.kind === 'movie' && credit.as === 'cast' && !credit.self)
+      .filter((credit) =>
+        qualifier.language
+          ? credit.original_language === qualifier.language
+          : String(credit.release_date ?? '').slice(0, 4) === String(qualifier.year),
+      )
+      .map((credit) => credit.id);
+    return ids.length
+      ? { ids: [...new Set(ids)], person: { id: found.id, name: found.name }, title: null }
+      : NONE;
+  } catch (cause) {
+    console.warn('tmdb-adapter qualified performer search skipped', (cause as Error).message);
+    return NONE;
+  }
+}
+
+/** The one performer `typed` names, by popularity or by the qualifier's language; or null/'stop'. */
+function performerNamed(
+  typed: readonly string[],
+  people: readonly CastCandidate[],
+  qualifier: TitleQualifier,
+): CastCandidate | 'stop' | null {
+  const seen = new Set<number>();
+  const named = people
+    .filter((person) => !seen.has(person.id) && seen.add(person.id) && namesPerson(person.name, typed))
+    .sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
+  if (!named.length) return null;
+  const [first, second] = named;
+  if (!second || (first.popularity ?? 0) >= DOMINANT * (second.popularity ?? 0)) return first;
+  if (!qualifier.language) return 'stop';
+  const speakers = named.filter((person) => person.known_languages?.includes(qualifier.language!));
+  return speakers.length === 1 ? speakers[0] : 'stop';
+}
+
+/**
+ * Page 1's cast step: the qualified performer search when the query was read as a title plus
+ * a language or a year, the title + cast search otherwise. Never both, so a qualifier word
+ * ("Telugu") is never spent on a person search of its own.
+ */
+export function pageOneCastSearch(
+  query: string,
+  rows: readonly { title: string }[],
+  qualifier: TitleQualifier | null,
+  provider: TitleCastProvider,
+  pagePeople: readonly CastCandidate[] = [],
+): Promise<TitleCastMatch> {
+  return qualifier
+    ? qualifiedCastSearch(qualifier, rows, provider, pagePeople)
+    : titleCastSearch(query, rows, provider, pagePeople);
+}
+
+/**
+ * The original languages TMDB's own `known_for` gives each performer, from the same response
+ * the performers came from: free, and only a cue for telling namesakes apart.
+ */
+export function withKnownLanguages(
+  people: readonly CastSearchResult[],
+  raw: readonly Pick<TmdbPersonSearchResult, 'id' | 'known_for'>[],
+): CastCandidate[] {
+  const byId = new Map(raw.map((result) => [result.id, result]));
+  return people.map((person) => {
+    const languages = [
+      ...new Set(
+        (byId.get(person.id)?.known_for ?? [])
+          .map((title) => title.original_language)
+          .filter((code): code is string => typeof code === 'string' && code.length > 0),
+      ),
+    ];
+    return languages.length ? { ...person, known_languages: languages } : { ...person };
+  });
 }

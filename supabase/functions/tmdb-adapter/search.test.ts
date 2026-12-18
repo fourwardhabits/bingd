@@ -445,3 +445,15 @@ Deno.test('a failed extra request leaves page 1 exactly as answered', async () =
   assertEquals(out.rows.length, 20);
   assertEquals(titles(out.rows, 1), ['MAD 2010 en']);
 });
+
+Deno.test('"Amelie French": the accent need not be typed, and the French film leads', async () => {
+  const amelie = movie(194, 'Amélie', '2001-04-25', 'fr');
+  const { provider, calls } = stub({
+    multi: { 'Amelie French:1': NOTHING },
+    movies: { Amelie: page([movie(990_900, 'Amelie', '2019-01-01', 'en'), amelie], 1) },
+  });
+  const out = await searchTitlePage('Amelie French', 1, 20, provider, NOW);
+  assertEquals(calls, ['multi:Amelie French:1', 'movie:Amelie']);
+  assertEquals(rankOf(out.rows, amelie), 1);
+  assertEquals(out.qualifier, { title: 'Amelie', language: 'fr' });
+});
