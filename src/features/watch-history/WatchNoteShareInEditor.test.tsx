@@ -1,5 +1,5 @@
 import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
-import { Alert, type AlertButton } from 'react-native';
+import { Alert } from 'react-native';
 
 import type { Postgrest } from '@/test-utils/postgrest';
 import { renderWithProviders } from '@/test-utils/render';
@@ -168,9 +168,11 @@ const REVIEW = {
 const eventRow = (
   id: string,
   watchedOn: string,
-  extra: { note?: string | null; companions?: unknown[] } = {},
+  extra: { note?: string | null; companions?: unknown[]; shared?: boolean; spoilers?: boolean } = {},
 ) => ({
   id,
+  note_visibility: extra.shared ? 'public' : 'private',
+  note_has_spoilers: extra.spoilers ?? false,
   media_item_id: 'film-1',
   watched_on: watchedOn,
   basis: 'reader',
@@ -260,10 +262,6 @@ const loaded = async () => {
 };
 
 let alert: jest.SpyInstance;
-const answer = (label: string) => {
-  const buttons = alert.mock.calls.at(-1)?.[2] as AlertButton[];
-  return buttons.find((button) => button.text === label)?.onPress?.();
-};
 
 beforeEach(() => {
   const db = pg();
@@ -290,7 +288,7 @@ const failureText = (view: View, id: string) =>
     /saved on this watch|Write a note/,
   );
 
-describe('Share as a review, decided in the editor', () => {
+describe('Share as this watch’s review, decided in the editor (B403R)', () => {
   it('shows both claims before the note has ever been saved, both off', async () => {
     const view = await loaded();
     const editor = await open(view, 'w2'); // a watch with no note
@@ -302,136 +300,88 @@ describe('Share as a review, decided in the editor', () => {
     );
   });
 
-  it('a private save writes this watch only: no review is created or changed', async () => {
+  it('a private save writes this watch only: nothing is shared, no title review is touched', async () => {
     const view = await loaded();
     const editor = await open(view, 'w2');
     await fireEvent.changeText(field(editor), 'Just for me.');
-    await fireEvent.press(spoilerChip(editor)); // a spoiler flag alone publishes nothing
     await save(view, 'w2');
     await waitFor(() => expect(view.queryByTestId('watch-editor-w2')).toBeNull());
-
-    expect(notes().w2).toBe('Just for me.');
-    expect(calls('set_watch_details')).toHaveLength(1);
-    expect(calls('save_note')).toHaveLength(0);
-    expect(alert).not.toHaveBeenCalled();
+    expect(pg().rpcCalls.map((call) => call.name)).toEqual(['set_watch_details']);
   });
 
-  it('Share + Save writes the watch note, then publishes the same text as the review, with the spoiler flag', async () => {
+  it('Share + Save writes the note, then shares this watch with its spoiler flag; never save_note', async () => {
     const view = await loaded();
     const editor = await open(view, 'w2');
     await fireEvent.changeText(field(editor), 'Better on the second watch.');
     await fireEvent.press(shareChip(editor));
     await fireEvent.press(spoilerChip(editor));
     expect(editor.getByTestId('note-claims-caption').props.children).toMatch(
-      /also shares it as your review, hidden .* This watch’s note stays private/,
+      /review of this watch, hidden from people who haven’t seen it/,
     );
     await save(view, 'w2');
     await waitFor(() => expect(view.queryByTestId('watch-editor-w2')).toBeNull());
 
-    expect(pg().rpcCalls.map((call) => call.name)).toEqual(['set_watch_details', 'save_note']);
+    expect(pg().rpcCalls.map((call) => call.name)).toEqual(['set_watch_details', 'set_watch_sharing']);
     expect(notes().w2).toBe('Better on the second watch.');
-    expect(calls('save_note')[0]?.args).toMatchObject({
-      p_media_item_id: 'film-1',
-      p_note: 'Better on the second watch.',
-      p_note_visibility: 'public',
-      p_note_spoilers: true,
-      p_base_updated_at: '2026-11-01T00:00:00Z',
+    expect(calls('set_watch_sharing')[0]?.args).toMatchObject({
+      p_watch_event_id: 'w2',
+      p_visibility: 'public',
+      p_spoilers: true,
     });
   });
 
-  it('sharing an unchanged saved note publishes it without rewriting the watch', async () => {
-    const view = await loaded();
-    const editor = await open(view, 'w3');
-    await fireEvent.press(shareChip(editor));
-    await save(view, 'w3');
-    await waitFor(() => expect(view.queryByTestId('watch-editor-w3')).toBeNull());
-    expect(pg().rpcCalls.map((call) => call.name)).toEqual(['save_note']);
-    expect(calls('save_note')[0]?.args.p_note_spoilers).toBe(false);
-  });
-
-  it('asks before replacing a different review; Cancel writes nothing and keeps the draft', async () => {
-    mockTitleNote.note = 'My earlier review.';
+  it('never asks to replace the title’s review: another watch’s review is a different review', async () => {
+    mockTitleNote.note = 'My review from the first time.';
     mockTitleNote.visibility = 'public';
     const view = await loaded();
     const editor = await open(view, 'w2');
-    await fireEvent.changeText(field(editor), 'A newer thought.');
+    await fireEvent.changeText(field(editor), 'Second time.');
     await fireEvent.press(shareChip(editor));
     await save(view, 'w2');
-
-    await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
-    expect(alert.mock.calls[0][0]).toBe('Replace your review?');
-    await answer('Cancel');
-
-    await waitFor(() => expect(view.getByTestId('watch-editor-w2')).toBeTruthy());
-    expect(pg().rpcCalls).toEqual([]);
-    expect(notes().w2).toBeNull();
-    expect(field(within(view.getByTestId('watch-editor-w2'))).props.value).toBe(
-      'A newer thought.',
-    );
-  });
-
-  it('Replace writes the watch, then the review', async () => {
-    mockTitleNote.note = 'My earlier review.';
-    mockTitleNote.visibility = 'public';
-    const view = await loaded();
-    const editor = await open(view, 'w2');
-    await fireEvent.changeText(field(editor), 'A newer thought.');
-    await fireEvent.press(shareChip(editor));
-    await save(view, 'w2');
-    await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
-    await answer('Replace');
-
     await waitFor(() => expect(view.queryByTestId('watch-editor-w2')).toBeNull());
-    expect(pg().rpcCalls.map((call) => call.name)).toEqual(['set_watch_details', 'save_note']);
+    expect(alert).not.toHaveBeenCalled();
+    expect(calls('save_note')).toHaveLength(0);
   });
 
-  it('editing a note later without Share never touches the review', async () => {
-    mockTitleNote.note = THIRD_NOTE;
-    mockTitleNote.visibility = 'public';
+  it('sharing an unchanged saved note shares it without rewriting the watch', async () => {
     const view = await loaded();
     const editor = await open(view, 'w3');
-    // The editor opens private, whatever was shared before.
-    expect(shareChip(editor).props.accessibilityState).toMatchObject({ checked: false });
-    await fireEvent.changeText(field(editor), `${THIRD_NOTE} Edited.`);
+    await fireEvent.press(shareChip(editor));
     await save(view, 'w3');
     await waitFor(() => expect(view.queryByTestId('watch-editor-w3')).toBeNull());
-    expect(calls('save_note')).toHaveLength(0);
+    expect(pg().rpcCalls.map((call) => call.name)).toEqual(['set_watch_sharing']);
+    expect(calls('set_watch_sharing')[0]?.args).toMatchObject({ p_visibility: 'public', p_spoilers: false });
   });
 
-  it('refuses to share before the title’s own note has loaded: nothing written, draft kept', async () => {
-    mockLogLoaded = false; // still loading, or failed: no stored note and no version to check
+  it('opens a shared watch as shared, and an edit to its text shares it again', async () => {
+    pg().tables.watch_events = [
+      eventRow('w1', '2022-06-01', { note: 'Shared one.', shared: true, spoilers: true }),
+    ];
     const view = await loaded();
-    const editor = await open(view, 'w2');
-    await fireEvent.changeText(field(editor), 'Not yet.');
-    await fireEvent.press(shareChip(editor));
-    await save(view, 'w2');
-
-    await waitFor(() =>
-      expect(
-        within(view.getByTestId('watch-editor-w2')).getByText(/couldn’t load your review/),
-      ).toBeTruthy(),
-    );
-    expect(pg().rpcCalls).toHaveLength(0);
-    expect(alert).not.toHaveBeenCalled();
-    expect(field(within(view.getByTestId('watch-editor-w2'))).props.value).toBe('Not yet.');
+    const editor = await open(view, 'w1');
+    expect(shareChip(editor).props.accessibilityState).toMatchObject({ checked: true });
+    expect(spoilerChip(editor).props.accessibilityState).toMatchObject({ checked: true });
+    await fireEvent.changeText(field(editor), 'Shared one, edited.');
+    await save(view, 'w1');
+    await waitFor(() => expect(view.queryByTestId('watch-editor-w1')).toBeNull());
+    // The server takes any text change private; the editor shares it again, deliberately.
+    expect(pg().rpcCalls.map((call) => call.name)).toEqual(['set_watch_details', 'set_watch_sharing']);
+    expect(calls('set_watch_sharing')[0]?.args).toMatchObject({ p_visibility: 'public', p_spoilers: true });
   });
 
-  it('a failed watch write publishes nothing, and says so beside the draft', async () => {
-    pg().broken.add('set_watch_details');
+  it('turning Share off takes this watch’s review back, and only that', async () => {
+    pg().tables.watch_events = [eventRow('w1', '2022-06-01', { note: 'Shared one.', shared: true })];
     const view = await loaded();
-    const editor = await open(view, 'w2');
-    await fireEvent.changeText(field(editor), 'Keep this.');
+    const editor = await open(view, 'w1');
     await fireEvent.press(shareChip(editor));
-    await save(view, 'w2');
-
-    await waitFor(() => expect(calls('set_watch_details')).toHaveLength(1));
-    expect(calls('save_note')).toHaveLength(0);
-    expect(view.getByTestId('watch-editor-w2')).toBeTruthy();
-    expect(field(within(view.getByTestId('watch-editor-w2'))).props.value).toBe('Keep this.');
+    await save(view, 'w1');
+    await waitFor(() => expect(view.queryByTestId('watch-editor-w1')).toBeNull());
+    expect(pg().rpcCalls.map((call) => call.name)).toEqual(['set_watch_sharing']);
+    expect(calls('set_watch_sharing')[0]?.args).toMatchObject({ p_visibility: 'private' });
   });
 
-  it('a failed publish keeps the saved watch note, says it was not shared, and Save shares it once', async () => {
-    pg().broken.add('save_note');
+  it('a failed share keeps the saved note, says it was not shared, and Save shares it once', async () => {
+    pg().broken.add('set_watch_sharing');
     const view = await loaded();
     const editor = await open(view, 'w2');
     await fireEvent.changeText(field(editor), 'Second chance.');
@@ -441,47 +391,16 @@ describe('Share as a review, decided in the editor', () => {
     await waitFor(() => expect(failureText(view, 'w2')).toBeTruthy());
     expect(failureText(view, 'w2')?.props.children).toMatch(/saved on this watch/);
     expect(notes().w2).toBe('Second chance.');
-    expect(field(within(view.getByTestId('watch-editor-w2'))).props.value).toBe(
-      'Second chance.',
-    );
 
-    pg().broken.delete('save_note');
+    pg().broken.delete('set_watch_sharing');
     pg().rpcCalls.length = 0;
-    // SaveButton ignores a second press within 600 ms of the first (its double-tap guard);
-    // a reader retrying after reading the message is well past it.
     await act(() => new Promise((resolve) => setTimeout(resolve, 650)));
     await save(view, 'w2');
     await waitFor(() => expect(view.queryByTestId('watch-editor-w2')).toBeNull());
-    // The watch was already saved: the retry writes only the review, once.
-    expect(pg().rpcCalls.map((call) => call.name)).toEqual(['save_note']);
+    expect(pg().rpcCalls.map((call) => call.name)).toEqual(['set_watch_sharing']);
   });
 
-  it('a review changed elsewhere refuses the share, re-reads it, and the retry asks before replacing', async () => {
-    // A review written on another device, which the refused publish is answered with.
-    (globalThis as { __conflictOnce?: (() => void) | null }).__conflictOnce = () => {
-      mockTitleNote.note = 'Written on the tablet.';
-      mockTitleNote.visibility = 'public';
-    };
-    const view = await loaded();
-    const editor = await open(view, 'w3'); // its saved note, unchanged: only the review is sent
-    await fireEvent.press(shareChip(editor));
-    mockInvalidate.mockClear();
-    await save(view, 'w3');
-
-    await waitFor(() =>
-      expect(
-        within(view.getByTestId('watch-editor-w3')).getByText(/changed somewhere else/),
-      ).toBeTruthy(),
-    );
-    expect(mockInvalidate).toHaveBeenCalled(); // the title note is read again
-
-    await act(() => new Promise((resolve) => setTimeout(resolve, 650)));
-    await save(view, 'w3');
-    await waitFor(() => expect(alert).toHaveBeenCalled());
-    expect(alert.mock.calls[0]?.[0]).toBe('Replace your review?');
-  });
-
-  it('Share with no text asks for a note instead of publishing an empty review', async () => {
+  it('Share with no text asks for a note instead of sharing an empty review', async () => {
     const view = await loaded();
     const editor = await open(view, 'w2');
     await fireEvent.press(shareChip(editor));
@@ -490,7 +409,7 @@ describe('Share as a review, decided in the editor', () => {
     expect(pg().rpcCalls).toEqual([]);
   });
 
-  it('Cancel drops the draft and the choices: nothing written, and the next open is private', async () => {
+  it('Cancel drops the draft and the choices: nothing written, and the next open is as saved', async () => {
     const view = await loaded();
     const editor = await open(view, 'w2');
     await fireEvent.changeText(field(editor), 'Never mind.');

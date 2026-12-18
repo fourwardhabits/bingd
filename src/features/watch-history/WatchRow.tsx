@@ -38,12 +38,12 @@ export type WatchEdit = {
    */
   details?: { note: string | null; companionIds?: string[] };
   /**
-   * Present only when the reader chose **Share as a review** in this editor (founder QA,
-   * 2026-11-16): publish `note` as the title's review (`user_media.note`, `save_note`)
-   * with this spoiler flag, after this watch's own note is written. The watch's note stays
-   * private either way; nothing here ties the two together afterwards.
+   * Present only when this watch's own review changes (B403R): shared with this spoiler
+   * flag, or taken back. Written after `details`, through `set_watch_sharing`, on THIS
+   * watch only — never the title's review, never another watch's. An edited shared note is
+   * shared again here, because the server takes any text change private.
    */
-  review?: { note: string; spoilers: boolean };
+  sharing?: { visibility: 'public' | 'private'; spoilers: boolean };
 };
 
 /**
@@ -64,6 +64,11 @@ export type WatchRowProps = {
   /** THIS watch's own note (`watch_events.note`): the card draws it and the editor edits it. */
   note?: string | null;
   companions?: Person[];
+  /** THIS watch's saved sharing (B403R): its note is its own public review. */
+  shared?: boolean;
+  sharedSpoilers?: boolean;
+  /** The editor opens with Share on: the card's own *Share as a review* (B5). */
+  startSharing?: boolean;
   /** The reader's mutual follows, for the editor's picker. */
   people: Person[];
   peopleLoading?: boolean;
@@ -138,6 +143,9 @@ export function WatchRow({
   score = null,
   note,
   companions = [],
+  shared = false,
+  sharedSpoilers = false,
+  startSharing = false,
   people,
   peopleLoading = false,
   onlyWatch,
@@ -315,6 +323,9 @@ export function WatchRow({
           event={event}
           note={note ?? null}
           companions={companions}
+          shared={shared}
+          sharedSpoilers={sharedSpoilers}
+          startSharing={startSharing}
           people={people}
           peopleLoading={peopleLoading}
           onlyWatch={onlyWatch}
@@ -384,6 +395,9 @@ function WatchEditor({
   event,
   note,
   companions,
+  shared,
+  sharedSpoilers,
+  startSharing,
   people,
   peopleLoading,
   onlyWatch,
@@ -397,6 +411,10 @@ function WatchEditor({
   /** THIS watch's saved note, the same value the card above draws. */
   note: string | null;
   companions: Person[];
+  /** THIS watch's saved sharing: the editor opens as it is, not as it was once. */
+  shared: boolean;
+  sharedSpoilers: boolean;
+  startSharing: boolean;
   people: Person[];
   peopleLoading: boolean;
   onlyWatch: boolean;
@@ -418,12 +436,11 @@ function WatchEditor({
   const [noteDraft, setNoteDraft] = useState(() => note ?? '');
   const [selected, setSelected] = useState(() => companions.map((person) => person.id));
   /**
-   * **Share as a review, chosen in the editor** (founder QA, 2026-11-16). Private until the
-   * reader turns it on, every time the editor opens: editing a watch's note never publishes
-   * or republishes anything by itself.
+   * **This watch's own review** (B403R). Opens as saved: a shared watch shows Share on, an
+   * unshared one off. Only Save changes it, and only on this watch.
    */
-  const [shareAsReview, setShareAsReview] = useState(false);
-  const [spoilers, setSpoilers] = useState(false);
+  const [shareAsReview, setShareAsReview] = useState(shared || startSharing);
+  const [spoilers, setSpoilers] = useState(sharedSpoilers);
   /** Why the last save failed, said inside the editor that still holds the draft. */
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -444,13 +461,20 @@ function WatchEditor({
         ...(companionsChanged ? { companionIds: selected } : {}),
       };
     }
-    // Shared only when chosen, and only text there is: an empty note is not a review.
-    if (shareAsReview && nextNote) edit.review = { note: nextNote, spoilers };
+    // Shared only when chosen, and only text there is: an empty note is not a review. A text
+    // change is taken private by the server, so a shared note that changed is shared again.
+    if (shareAsReview && nextNote) {
+      if (noteChanged || !shared || spoilers !== sharedSpoilers) {
+        edit.sharing = { visibility: 'public', spoilers };
+      }
+    } else if (shared && !noteChanged) {
+      edit.sharing = { visibility: 'private', spoilers: false };
+    }
     return edit;
   };
 
   const nothingToWrite = (edit: WatchEdit) =>
-    edit.watchedOn === undefined && !edit.details && !edit.review;
+    edit.watchedOn === undefined && !edit.details && !edit.sharing;
 
   /**
    * Whether this editor is still the one open. A save that lands after the reader has
@@ -614,6 +638,7 @@ function WatchEditor({
             current.includes(id) ? current.filter((c) => c !== id) : [...current, id],
           )
         }
+        initialOpen={startSharing ? 'note' : undefined}
         note={{
           kind: 'watch',
           value: noteDraft,

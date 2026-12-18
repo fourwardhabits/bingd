@@ -184,6 +184,28 @@ export async function setWatchDetails(input: {
   return error ? interpret(error) : statusOf(data);
 }
 
+/**
+ * **This watch's own review, shared or taken back** (B403R). Never writes the text, so it
+ * can never publish an edit; the server takes any text change private, so an edited shared
+ * note is shared again by calling this after `setWatchDetails`. Refused for an empty note,
+ * and for the watch the title's public review already belongs to.
+ */
+export async function setWatchSharing(input: {
+  operationId: string;
+  watchEventId: string;
+  visibility: 'public' | 'private';
+  spoilers: boolean;
+}): Promise<WriteResult> {
+  const { data, error } = await supabase.rpc('set_watch_sharing', {
+    p_operation_id: input.operationId,
+    p_watch_event_id: input.watchEventId,
+    p_visibility: input.visibility,
+    p_spoilers: input.spoilers,
+  });
+
+  return error ? interpret(error) : statusOf(data);
+}
+
 /** One row's date, changed or cleared. It never creates a viewing (§D.5). */
 export async function editWatchEvent(input: {
   operationId: string;

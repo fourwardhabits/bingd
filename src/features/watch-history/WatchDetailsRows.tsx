@@ -54,8 +54,8 @@ export type WatchDetailsNote =
 export function watchShareCaption(visibility: NoteVisibility, spoilers: boolean): string {
   if (visibility === 'private') return 'Only you see this note.';
   return spoilers
-    ? 'Save also shares it as your review, hidden from people who haven’t seen it until they tap. This watch’s note stays private.'
-    : 'Save also shares it as your review of this title. This watch’s note stays private.';
+    ? 'Save shares it as your review of this watch, hidden from people who haven’t seen it until they tap.'
+    : 'Save shares it as your review of this watch. Your other reviews stay as they are.';
 }
 
 export type WatchDetailsRowsProps = {
@@ -86,6 +86,8 @@ export type WatchDetailsRowsProps = {
    * without a word; shutting the controls means nothing can be.
    */
   disabled?: boolean;
+  /** The row open when the editor opens: the Note, for a card's *Share as a review*. */
+  initialOpen?: 'who' | 'note' | 'date';
 };
 
 type Open = 'who' | 'note' | 'date' | null;
@@ -122,8 +124,9 @@ export function WatchDetailsRows({
   note,
   ruled = true,
   disabled = false,
+  initialOpen,
 }: WatchDetailsRowsProps) {
-  const [open, setOpen] = useState<Open>(null);
+  const [open, setOpen] = useState<Open>(initialOpen ?? null);
   const toggle = (row: Exclude<Open, null>) => setOpen((was) => (was === row ? null : row));
 
   const selected = taggableWith(people, []).filter((person) => companionIds.includes(person.id));

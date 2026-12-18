@@ -30,7 +30,13 @@ export type Placement = {
 };
 
 /** A viewing's own details (20261014000100): private to the owner, like its date. */
-export type WatchDetails = { note: string | null; companions: Person[] };
+export type WatchDetails = {
+  note: string | null;
+  companions: Person[];
+  /** This watch's note is shared as its own review (B403R). Absent on an older backend. */
+  shared?: boolean;
+  spoilers?: boolean;
+};
 
 export type WatchHistory = {
   events: WatchEvent[];
@@ -54,6 +60,8 @@ type EventRow = {
   import_ref: string | null;
   recorded_at: string;
   note?: string | null;
+  note_visibility?: 'public' | 'private' | null;
+  note_has_spoilers?: boolean | null;
   companions?: { companion: ProfileShape | ProfileShape[] | null }[] | null;
 };
 
@@ -65,9 +73,11 @@ type ProfileShape = {
 };
 
 const BASE_COLUMNS = 'id, watched_on, basis, import_ref, recorded_at';
-const DETAIL_COLUMNS =
-  `${BASE_COLUMNS}, note, ` +
+const COMPANION_COLUMNS =
   'companions:watch_event_companions(companion:companion_id(id, username, display_name, avatar_path))';
+const DETAIL_COLUMNS = `${BASE_COLUMNS}, note, ${COMPANION_COLUMNS}`;
+/** Plus each watch's own sharing (20261218000100); falls back a step on an older backend. */
+const SHARE_COLUMNS = `${BASE_COLUMNS}, note, note_visibility, note_has_spoilers, ${COMPANION_COLUMNS}`;
 
 /**
  * A backend without 20261014000100 answers the detailed select with an unknown column
@@ -113,7 +123,7 @@ export function useWatchHistory(userId: string, mediaItemId: string) {
     enabled: Boolean(userId && mediaItemId),
     queryFn: async (): Promise<WatchHistory> => {
       const [detailed, placements, posts] = await Promise.all([
-        readEvents(mediaItemId, DETAIL_COLUMNS),
+        readEvents(mediaItemId, SHARE_COLUMNS),
         supabase
           .from('ranking_placements')
           .select(
@@ -131,9 +141,12 @@ export function useWatchHistory(userId: string, mediaItemId: string) {
           .order('created_at', { ascending: true }),
       ]);
 
-      const events = missingDetails(detailed.error)
-        ? await readEvents(mediaItemId, BASE_COLUMNS)
+      const withDetails = missingDetails(detailed.error)
+        ? await readEvents(mediaItemId, DETAIL_COLUMNS)
         : detailed;
+      const events = missingDetails(withDetails.error)
+        ? await readEvents(mediaItemId, BASE_COLUMNS)
+        : withDetails;
       if (events.error) throw events.error;
       if (placements.error) throw placements.error;
 
@@ -150,7 +163,12 @@ export function useWatchHistory(userId: string, mediaItemId: string) {
             avatarUri: avatarUri(p.avatar_path),
           }));
         if (row.note || companions.length) {
-          details.set(row.id, { note: row.note ?? null, companions });
+          details.set(row.id, {
+            note: row.note ?? null,
+            companions,
+            shared: row.note_visibility === 'public',
+            spoilers: row.note_has_spoilers === true,
+          });
         }
       }
 

@@ -1,5 +1,5 @@
-import { act, fireEvent, waitFor } from '@testing-library/react-native';
-import { Alert, type AlertButton } from 'react-native';
+import { fireEvent, waitFor } from '@testing-library/react-native';
+import { Alert } from 'react-native';
 
 import type { Postgrest } from '@/test-utils/postgrest';
 import { renderWithProviders } from '@/test-utils/render';
@@ -107,24 +107,9 @@ const eventRow = (id: string, watchedOn: string, note: string | null) => ({
   companions: [],
 });
 
-const watchNotes = () =>
-  (pg().tables.watch_events as { id: string; note: string | null }[]).map((row) => [
-    row.id,
-    row.note,
-  ]);
 
 let alert: jest.SpyInstance;
 /** The buttons of the last alert, by label. */
-const lastAlert = () => {
-  const call = alert.mock.calls.at(-1) as [string, string | undefined, AlertButton[]];
-  return {
-    title: call[0],
-    body: call[1],
-    press: (label: string) =>
-      act(() => call[2].find((button) => button.text === label)?.onPress?.()),
-    labels: call[2].map((button) => button.text),
-  };
-};
 
 beforeEach(() => {
   const db = pg();
@@ -151,8 +136,8 @@ const loaded = async () => {
   return view;
 };
 
-describe('Share as a review, from a watch’s note (B5)', () => {
-  it('is offered on a card with a saved note, beside its other acts, and only there', async () => {
+describe('Share as a review, from a watch’s note (B5, per watch since B403R)', () => {
+  it('is offered on a card with a saved, unshared note, beside its other acts, and only there', async () => {
     const view = await loaded();
     expect(view.getByTestId('watch-share-w2')).toBeTruthy();
     expect(view.getByTestId('watch-share-w2').props.accessibilityLabel).toMatch(
@@ -167,98 +152,48 @@ describe('Share as a review, from a watch’s note (B5)', () => {
     expect(view.queryByTestId('watch-share-w2')).toBeNull();
   });
 
-  it('opens the title’s composer on the watch note, with no question and no write, when there is no review', async () => {
+  it('is not offered on a watch that is already shared', async () => {
+    const rows = pg().tables.watch_events as Record<string, unknown>[];
+    rows[1] = { ...rows[1], note_visibility: 'public' };
     const view = await loaded();
-    await fireEvent.press(view.getByTestId('watch-share-w2'));
-
-    await waitFor(() => expect(mockLogSheet.props?.title).toEqual(FILM));
-    expect(mockLogSheet.props?.seedNote).toBe(WATCH_NOTE);
-    expect(mockLogSheet.props?.inWatchHistory).toBe(true);
-    expect(mockLogSheet.props?.postRank).toBeNull();
-    expect(alert).not.toHaveBeenCalled();
-    // The share action itself publishes nothing: no write of either note.
-    expect(pg().rpcCalls).toEqual([]);
+    expect(view.queryByTestId('watch-share-w2')).toBeNull();
   });
 
-  it('asks before replacing an existing review; Cancel opens nothing and changes nothing', async () => {
-    mockTitleNote.note = 'The title review.';
+  it('opens this watch’s own editor with Share on: no question, no write, never the title’s composer', async () => {
+    mockTitleNote.note = 'A different review, from the first time.';
     mockTitleNote.noteVisibility = 'public';
     const view = await loaded();
     await fireEvent.press(view.getByTestId('watch-share-w2'));
 
-    expect(alert).toHaveBeenCalledTimes(1);
-    const question = lastAlert();
-    expect(question.title).toBe('Replace your review?');
-    expect(question.body).toMatch(/replace it\. Nothing changes until you share\./);
-    expect(question.labels).toEqual(['Cancel', 'Replace']);
-
-    await question.press('Cancel');
-    expect(mockLogSheet.props?.title ?? null).toBeNull();
+    await waitFor(() => expect(view.getByTestId('watch-editor-w2')).toBeTruthy());
+    expect(
+      view.getByLabelText('Share this note as a public review').props.accessibilityState,
+    ).toMatchObject({ checked: true });
+    expect(alert).not.toHaveBeenCalled();
     expect(mockLogSheet.props?.seedNote ?? null).toBeNull();
     expect(pg().rpcCalls).toEqual([]);
-    expect(watchNotes()).toEqual([
-      ['w1', null],
-      ['w2', WATCH_NOTE],
-    ]);
   });
 
-  it('Replace opens the composer on the watch note, and still writes nothing', async () => {
-    mockTitleNote.note = 'A private thought.';
+  it('Save from there shares this watch only', async () => {
     const view = await loaded();
     await fireEvent.press(view.getByTestId('watch-share-w2'));
+    await waitFor(() => expect(view.getByTestId('watch-editor-w2')).toBeTruthy());
+    await fireEvent.press(view.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(view.queryByTestId('watch-editor-w2')).toBeNull());
+    expect(pg().rpcCalls.map((call) => call.name)).toEqual(['set_watch_sharing']);
+    expect(pg().rpcCalls[0]?.args).toMatchObject({ p_watch_event_id: 'w2', p_visibility: 'public' });
+  });
 
-    // A private title note is named as what it is.
-    expect(lastAlert().title).toBe('Replace your note?');
-    await lastAlert().press('Replace');
-
-    await waitFor(() => expect(mockLogSheet.props?.title).toEqual(FILM));
-    expect(mockLogSheet.props?.seedNote).toBe(WATCH_NOTE);
+  it('Cancel shares nothing, and the next open is as saved', async () => {
+    const view = await loaded();
+    await fireEvent.press(view.getByTestId('watch-share-w2'));
+    await waitFor(() => expect(view.getByTestId('watch-editor-w2')).toBeTruthy());
+    await fireEvent.press(view.getByRole('button', { name: 'Cancel' }));
     expect(pg().rpcCalls).toEqual([]);
-  });
-
-  it('does not ask when the stored note already reads the same', async () => {
-    mockTitleNote.note = `  ${WATCH_NOTE}  `;
-    mockTitleNote.noteVisibility = 'public';
-    const view = await loaded();
-    await fireEvent.press(view.getByTestId('watch-share-w2'));
-
-    expect(alert).not.toHaveBeenCalled();
-    await waitFor(() => expect(mockLogSheet.props?.seedNote).toBe(WATCH_NOTE));
-  });
-
-  it('closing the composer drops the draft, leaves the watch note, and Rerank opens unseeded', async () => {
-    const view = await loaded();
-    await fireEvent.press(view.getByTestId('watch-share-w2'));
-    await waitFor(() => expect(mockLogSheet.props?.seedNote).toBe(WATCH_NOTE));
-
-    await act(() => (mockLogSheet.props!.onClose as () => void)());
-    expect(mockLogSheet.props?.title).toBeNull();
-    expect(mockLogSheet.props?.seedNote).toBeNull();
-
-    // The card still shows its private note, from the stored row.
-    expect(view.getByTestId('watch-note-w2').props.children).toBe(WATCH_NOTE);
-    expect(watchNotes()).toEqual([
-      ['w1', null],
-      ['w2', WATCH_NOTE],
-    ]);
-    expect(pg().rpcCalls.map((call) => call.name)).not.toContain('set_watch_details');
-    expect(pg().rpcCalls.map((call) => call.name)).not.toContain('save_note');
-
-    // The next sheet this screen opens is Rerank's, and it carries no draft.
-    await fireEvent.press(view.getByTestId('watch-rerank-w2'));
-    await waitFor(() => expect(mockLogSheet.props?.title).toEqual(FILM));
-    expect(mockLogSheet.props?.seedNote).toBeNull();
-  });
-
-  it('a hand-off to the ranking drops the draft, so the sheet it returns to is unseeded', async () => {
-    const view = await loaded();
-    await fireEvent.press(view.getByTestId('watch-share-w2'));
-    await waitFor(() => expect(mockLogSheet.props?.seedNote).toBe(WATCH_NOTE));
-
-    await act(() =>
-      (mockLogSheet.props!.onRank as (b: string, m: string) => void)('loved', 'rerank'),
-    );
-    expect(mockLogSheet.props?.title).toBeNull();
-    expect(mockLogSheet.props?.seedNote).toBeNull();
+    await fireEvent.press(view.getByTestId('watch-edit-w2'));
+    await fireEvent.press(view.getByLabelText(/^Note/));
+    expect(
+      view.getByLabelText('Share this note as a public review').props.accessibilityState,
+    ).toMatchObject({ checked: false });
   });
 });
