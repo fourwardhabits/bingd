@@ -274,16 +274,25 @@ Deno.test(
 // ---------------------------------------------------------------------------
 
 Deno.test(
-  '"MAD" alone is the search it always was: one request, every exact title first',
+  '"MAD" alone finds the buried Telugu film: one films request, every exact title above every prefix',
   async () => {
     const { provider, calls } = stub({
       multi: { 'MAD:1': MAD_MULTI_BURIED },
       movies: { MAD: MAD_MOVIE },
     });
     const out = await searchTitlePage('MAD', 1, 20, provider, NOW);
-    // An exact title is on page 1, so the recovery is not made: unchanged from before.
-    assertEquals(calls, ['multi:MAD:1']);
-    assertEquals(titles(out.rows, 3), ['MAD 2010 en', 'Mad 2016 en', 'Mad 2007 fr']);
+    // The founder's Movies screenshot: page 1 has three other titles called MAD and a crowd
+    // of Mad Max / Mad Dog / Mad Love, and the Telugu film only on a later page, so it was
+    // drawn under the prefixes. A one-word title in a crowd spends the one films request.
+    assertEquals(calls, ['multi:MAD:1', 'movie:MAD']);
+    const exact = out.rows.filter((row) => row.title.toLowerCase() === 'mad');
+    assertEquals(exact.length, 4);
+    assertEquals(
+      out.rows.slice(0, 4).map((row) => row.title.toLowerCase()),
+      ['mad', 'mad', 'mad', 'mad'],
+    );
+    assertEquals(rankOf(out.rows, MAD_TELUGU) <= 4, true);
+    assertEquals(out.recovered, 1);
     assertEquals(out.qualifier, null);
   },
 );
@@ -291,9 +300,15 @@ Deno.test(
 Deno.test(
   '"MAD" alone with the Telugu film on page 1 keeps every exact match, in TMDB order',
   async () => {
-    const { provider, calls } = stub({ multi: { 'MAD:1': MAD_MULTI_ON_PAGE } });
+    const { provider, calls } = stub({
+      multi: { 'MAD:1': MAD_MULTI_ON_PAGE },
+      movies: { MAD: MAD_MOVIE },
+    });
     const out = await searchTitlePage('MAD', 1, 20, provider, NOW);
-    assertEquals(calls, ['multi:MAD:1']);
+    // Still the one bounded request (nothing on page 1 can say no film is missing), and it
+    // adds nothing new, so the order is exactly TMDB's.
+    assertEquals(calls, ['multi:MAD:1', 'movie:MAD']);
+    assertEquals(out.recovered, 0);
     assertEquals(titles(out.rows, 4), [
       'MAD 2010 en',
       'Mad 2016 en',
@@ -302,6 +317,40 @@ Deno.test(
     ]);
   },
 );
+
+Deno.test(
+  'a longer title with its exact match on page 1 spends nothing: "Happy Days"',
+  async () => {
+    const { provider, calls } = stub({
+      multi: {
+        'Happy Days:1': page(
+          [
+            series(1_314, 'Happy Days', '1974-01-15'),
+            movie(980_500, 'Happy Days Are Here Again', '1930-01-01'),
+            ...filler(980_510, 6, 'Happy Death Day'),
+          ],
+          4,
+        ),
+      },
+      movies: { 'Happy Days': HAPPY_DAYS_MOVIE },
+    });
+    await searchTitlePage('Happy Days', 1, 20, provider, NOW);
+    assertEquals(calls, ['multi:Happy Days:1']);
+  },
+);
+
+Deno.test('a one-word title with no crowd around it spends nothing: "Parasite"', async () => {
+  const { provider, calls } = stub({
+    multi: {
+      'Parasite:1': page(
+        [movie(496_243, 'Parasite', '2019-05-30', 'ko'), movie(1, 'Parasite', '1982-03-12')],
+        2,
+      ),
+    },
+  });
+  await searchTitlePage('Parasite', 1, 20, provider, NOW);
+  assertEquals(calls, ['multi:Parasite:1']);
+});
 
 Deno.test('"Hindi Medium" is searched as typed, in one request', async () => {
   const film = movie(990_201, 'Hindi Medium', '2017-05-19', 'hi');

@@ -1364,8 +1364,13 @@ export function exactTitleFirst<T extends { title: string }>(rows: readonly T[],
  *
  * Narrow on purpose, because every other search costs one request. Three conditions:
  *
- * 1. **Page 1 has no exact match.** A popular exact title is already there ("Her", "Up",
- *    "Signs" all lead page 1).
+ * 1. **Page 1 has no exact match**, or the query is **one word buried in a crowd**: page 1
+ *    has exact titles, but more titles that merely contain the word than titles that are it.
+ *    The founder's "MAD" (Movies, 2026-12-18): page 1 held the MAD series and two other films
+ *    called Mad under Mad Max, Mad Men, Mad Dog and Mad Love, and *MAD* (2023, Telugu) came
+ *    only on a later page, drawn below the prefixes. Nothing on page 1 can say that no other
+ *    film carries the name, and one word is the name most often shared. A one-word title with
+ *    no crowd ("Parasite") or any longer title with its exact match present spends nothing.
  * 2. **TMDB has more pages.** A one-page answer is the whole answer.
  * 3. **A page-1 title contains every word of the query as a whole word.** That is the
  *    failure's shape: the query is a real word that longer, more popular titles are built
@@ -1394,11 +1399,15 @@ export function wantsExactRecovery(
   if (!key || totalPages <= 1) return false;
   const words = key.split(' ');
   if (words.every((word) => FILLER_WORDS.has(word))) return false;
-  if (rows.some((row) => titleKey(row.title) === key)) return false;
-  return rows.some((row) => {
-    const titleWords = new Set(titleKey(row.title).split(' '));
+  const exact = rows.filter((row) => titleKey(row.title) === key).length;
+  const crowd = rows.filter((row) => {
+    const own = titleKey(row.title);
+    if (own === key) return false;
+    const titleWords = new Set(own.split(' '));
     return words.every((word) => titleWords.has(word));
-  });
+  }).length;
+  if (exact === 0) return crowd > 0;
+  return words.length === 1 && crowd > exact;
 }
 
 // ---------------------------------------------------------------------------
