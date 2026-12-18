@@ -34,40 +34,58 @@
  */
 import { writeFileSync } from 'node:fs';
 
-import { adultIds, BLEND, blendSimilar, storableIn, thematicKeywords } from '../../supabase/functions/tmdb-adapter/similar-title.ts';
+import {
+  adultIds,
+  BLEND,
+  blendSimilar,
+  discoveryPlan,
+  storableIn,
+  thematicKeywords,
+} from '../../supabase/functions/tmdb-adapter/similar-title.ts';
 
 /**
  * 25 films: Telugu and other Indian cinema, other non-English, mainstream English, and one
- * name collision ("Mad Max"). `expect` lists titles a reasonable viewer would call clearly
- * related. These are regression labels for the report, not inputs to the blend.
+ * name collision ("Mad Max"). **Every film carries at least one label** (B403Q; #398 had
+ * nine). `expect` lists titles a reasonable viewer would call clearly related; `within`
+ * tightens the bar from the top nine to the first N after identity and resolution; `avoid`
+ * lists a title that must not appear (the name collision). These are regression labels for
+ * the report and its gates, never inputs to the blend: `similar-title.ts` names no film.
+ *
+ * A label that does not resolve on TMDB by exact title, year and original language makes the
+ * run INCOMPLETE. Fix the label; never loosen the resolver.
  */
+const MAD = { title: 'MAD', year: 2023, lang: 'te' };
+const HAPPY_DAYS = { title: 'Happy Days', year: 2007, lang: 'te' };
 export const EVAL_SET = [
-  { title: 'MAD', year: 2023, lang: 'te', expect: [{ title: 'Happy Days', year: 2007, lang: 'te' }] },
-  { title: 'Happy Days', year: 2007, lang: 'te', expect: [{ title: 'MAD', year: 2023, lang: 'te' }] },
-  { title: 'Kotha Bangaru Lokam', year: 2008, lang: 'te' },
-  { title: 'Jathi Ratnalu', year: 2021, lang: 'te' },
-  { title: 'RRR', year: 2022, lang: 'te' },
+  { ...MAD, expect: [{ ...HAPPY_DAYS, within: 6 }], avoid: [{ title: 'Mad Max: Fury Road', year: 2015, lang: 'en' }] },
+  { ...HAPPY_DAYS, expect: [{ ...MAD, within: 6 }] },
+  { title: 'Kotha Bangaru Lokam', year: 2008, lang: 'te', expect: [HAPPY_DAYS] },
+  { title: 'Jathi Ratnalu', year: 2021, lang: 'te', expect: [MAD] },
+  { title: 'RRR', year: 2022, lang: 'te', expect: [{ title: 'Baahubali: The Beginning', year: 2015, lang: 'te' }] },
   { title: 'Baahubali: The Beginning', year: 2015, lang: 'te', expect: [{ title: 'Baahubali 2: The Conclusion', year: 2017, lang: 'te' }] },
   { title: '3 Idiots', year: 2009, lang: 'hi', expect: [{ title: 'Chhichhore', year: 2019, lang: 'hi' }] },
   { title: 'Chhichhore', year: 2019, lang: 'hi', expect: [{ title: '3 Idiots', year: 2009, lang: 'hi' }] },
   { title: 'Dil Chahta Hai', year: 2001, lang: 'hi', expect: [{ title: 'Zindagi Na Milegi Dobara', year: 2011, lang: 'hi' }] },
-  { title: 'Premam', year: 2015, lang: 'ml' },
-  { title: 'Kumbalangi Nights', year: 2019, lang: 'ml' },
+  { title: 'Premam', year: 2015, lang: 'ml', expect: [{ title: 'Bangalore Days', year: 2014, lang: 'ml' }] },
+  { title: 'Kumbalangi Nights', year: 2019, lang: 'ml', expect: [{ title: 'Maheshinte Prathikaaram', year: 2016, lang: 'ml' }] },
   { title: 'Vikram', year: 2022, lang: 'ta', expect: [{ title: 'Kaithi', year: 2019, lang: 'ta' }] },
-  { title: 'Parasite', year: 2019, lang: 'ko' },
-  { title: 'Train to Busan', year: 2016, lang: 'ko' },
+  { title: 'Parasite', year: 2019, lang: 'ko', expect: [{ title: 'Shoplifters', year: 2018, lang: 'ja' }] },
+  { title: 'Train to Busan', year: 2016, lang: 'ko', expect: [{ title: 'Peninsula', year: 2020, lang: 'ko' }] },
   { title: 'Spirited Away', year: 2001, lang: 'ja', expect: [{ title: "Howl's Moving Castle", year: 2004, lang: 'ja' }] },
-  { title: 'Amélie', year: 2001, lang: 'fr' },
-  { title: 'Roma', year: 2018, lang: 'es' },
-  { title: 'City of God', year: 2002, lang: 'pt' },
-  { title: 'Dead Poets Society', year: 1989, lang: 'en' },
-  { title: 'The Breakfast Club', year: 1985, lang: 'en' },
-  { title: 'Superbad', year: 2007, lang: 'en' },
-  { title: 'Inception', year: 2010, lang: 'en' },
+  { title: 'Amélie', year: 2001, lang: 'fr', expect: [{ title: 'A Very Long Engagement', year: 2004, lang: 'fr' }] },
+  { title: 'Roma', year: 2018, lang: 'es', expect: [{ title: 'Y Tu Mamá También', year: 2001, lang: 'es' }] },
+  { title: 'City of God', year: 2002, lang: 'pt', expect: [{ title: 'Elite Squad', year: 2007, lang: 'pt' }] },
+  { title: 'Dead Poets Society', year: 1989, lang: 'en', expect: [{ title: 'Good Will Hunting', year: 1997, lang: 'en' }] },
+  { title: 'The Breakfast Club', year: 1985, lang: 'en', expect: [{ title: "Ferris Bueller's Day Off", year: 1986, lang: 'en' }] },
+  { title: 'Superbad', year: 2007, lang: 'en', expect: [{ title: 'Booksmart', year: 2019, lang: 'en' }] },
+  { title: 'Inception', year: 2010, lang: 'en', expect: [{ title: 'Interstellar', year: 2014, lang: 'en' }] },
   { title: 'The Dark Knight', year: 2008, lang: 'en', expect: [{ title: 'Batman Begins', year: 2005, lang: 'en' }] },
-  { title: 'Mad Max: Fury Road', year: 2015, lang: 'en' },
-  { title: 'Heat', year: 1995, lang: 'en' },
+  { title: 'Mad Max: Fury Road', year: 2015, lang: 'en', expect: [{ title: 'Furiosa: A Mad Max Saga', year: 2024, lang: 'en' }], avoid: [MAD] },
+  { title: 'Heat', year: 1995, lang: 'en', expect: [{ title: 'The Town', year: 2010, lang: 'en' }] },
 ];
+
+/** The pass bars, in one place: the report prints each and `gates` checks each. */
+export const BARS = { englishStability: 6, coldRequests: 3, crossLanguage: 1 };
 
 const BASE = 'https://api.themoviedb.org/3';
 
@@ -119,19 +137,14 @@ export async function blendFor(tmdb, id) {
     keywordLanguage: [],
     genreLanguage: [],
   };
-  const discover = async (filters) => ({
-    results: storableIn('movie', (await tmdb.get('/discover/movie', { include_adult: 'false', sort_by: 'vote_count.desc', page: 1, ...filters })).results),
-  });
-  if (keywords.length) {
-    const kw = keywords.join('|');
-    legs.keywordGlobal = (await discover({ with_keywords: kw })).results ?? [];
-    if (language) {
-      legs.keywordLanguage = (await discover({ with_keywords: kw, with_original_language: language })).results ?? [];
-    }
-  } else if (language && genreIds.length) {
-    legs.genreLanguage = (await discover({ with_genres: genreIds.join('|'), with_original_language: language })).results ?? [];
-  }
-  const order = blendSimilar({ id, genreIds, originalLanguage: language }, legs);
+  const discover = async (filters) =>
+    storableIn('movie', (await tmdb.get('/discover/movie', { include_adult: 'false', sort_by: 'vote_count.desc', page: 1, ...filters })).results);
+  // Exactly the adapter's requests: the same plan, from the same module.
+  for (const leg of discoveryPlan(keywords, language, genreIds)) legs[leg.leg] = await discover(leg.filters);
+  const order = blendSimilar(
+    { id, genreIds, originalLanguage: language, overview: signals.overview ?? null, keywordCount: keywords.length },
+    legs,
+  );
   const byId = new Map();
   for (const list of Object.values(legs)) for (const r of list) if (!byId.has(r.id)) byId.set(r.id, r);
   return { signals, keywords, legs, order, byId };
@@ -236,7 +249,26 @@ export async function runEval({ tmdb, set = EVAL_SET, log = () => {} } = {}) {
       const inBefore = has(before);
       const inAfter = has(after);
       const diagnosis = inAfter ? 'hit' : has(pool) ? 'ranking' : 'recall';
-      expected.push({ want, id, inBefore, inAfter, diagnosis, page2: has(deeper) });
+      // Position in the first nine after identity and resolution, 1-based; null when absent.
+      const at = after.findIndex((r) => r.id === id && matches(r, want));
+      const entry = { want, id, inBefore, inAfter, rank: at >= 0 ? at + 1 : null, diagnosis, page2: has(deeper) };
+      if (diagnosis === 'recall') {
+        // Outside the pool: what generic retrieval would have needed to reach it (eval-only read).
+        const d = await tmdb.get(`/movie/${id}`, { append_to_response: 'keywords' });
+        const theirs = new Set(thematicKeywords(d.keywords?.keywords ?? [], Infinity));
+        entry.retrieval = {
+          sharedKeywords: [...sourceKw].filter((k) => theirs.has(k)),
+          sharedGenres: (d.genres ?? []).map((g) => g.id).filter((g) => sourceGenres.has(g)),
+          sameLanguage: d.original_language === b.signals.original_language,
+          voteCount: d.vote_count ?? null,
+        };
+      }
+      expected.push(entry);
+    }
+
+    const avoided = [];
+    for (const bad of film.avoid ?? []) {
+      if (after.some((r) => matches(r, bad))) avoided.push(bad);
     }
 
     rows.push({
@@ -249,13 +281,63 @@ export async function runEval({ tmdb, set = EVAL_SET, log = () => {} } = {}) {
       before: { titles: before.map(titleOf), ...(await score(before)) },
       after: { titles: after.map(titleOf), ...(await score(after)), why: b.order.slice(0, 9).map((s) => s.why) },
       stability: before.filter((r) => after.some((a) => a.id === r.id)).length,
+      crossLanguage: after.filter((r) => r.original_language !== b.signals.original_language).length,
       expected,
+      avoided,
     });
   }
   return { rows, stats: tmdb.stats(), weights: BLEND, complete: rows.length === set.length && rows.every((r) => !r.error && r.expected.every((e) => !e.error)) };
 }
 
 const pct = (x) => `${Math.round(x * 100)}%`;
+
+/**
+ * The pass/fail bars (B403Q). Every one must hold for the run to count as proof:
+ *
+ * - **complete**: every film and label resolved.
+ * - **within**: a label with `within` sits in that many first places.
+ * - **noNamedRegression**: no label found before is lost after, and no `avoid` title appears.
+ * - **expectedHits**: the blend finds at least as many labels as `/recommendations` did.
+ * - **englishStability**: English titles keep `BARS.englishStability` of their nine, on average.
+ * - **crossLanguage**: non-English titles average at least `BARS.crossLanguage` title in
+ *   another language in their nine: the blend is not a same-language wall.
+ * - **coldRequests**: no cold title costs more than `BARS.coldRequests` adapter requests.
+ */
+export function gates({ rows, complete }) {
+  const ok = rows.filter((r) => !r.error);
+  const exp = ok.flatMap((r) => r.expected);
+  const avg = (list, f) => list.reduce((a, r) => a + f(r), 0) / (list.length || 1);
+  const en = ok.filter((r) => r.film.lang === 'en');
+  const other = ok.filter((r) => r.film.lang !== 'en');
+  const checks = {
+    complete: { pass: complete === true, value: `${ok.length}/${rows.length} films` },
+    within: {
+      pass: exp.filter((e) => e.want.within).every((e) => e.rank !== null && e.rank <= e.want.within),
+      value: exp.filter((e) => e.want.within).map((e) => `${e.want.title}: ${e.rank ?? '—'}/${e.want.within}`).join(', ') || '—',
+    },
+    noNamedRegression: {
+      pass: exp.every((e) => !e.inBefore || e.inAfter) && ok.every((r) => !(r.avoided ?? []).length),
+      value: `${exp.filter((e) => e.inBefore && !e.inAfter).length} lost, ${ok.reduce((a, r) => a + (r.avoided ?? []).length, 0)} avoided titles shown`,
+    },
+    expectedHits: {
+      pass: exp.filter((e) => e.inAfter).length >= exp.filter((e) => e.inBefore).length,
+      value: `${exp.filter((e) => e.inBefore).length} → ${exp.filter((e) => e.inAfter).length} of ${exp.length}`,
+    },
+    englishStability: {
+      pass: avg(en, (r) => r.stability) >= BARS.englishStability,
+      value: `${avg(en, (r) => r.stability).toFixed(1)}/9 (bar ≥${BARS.englishStability}, n=${en.length})`,
+    },
+    crossLanguage: {
+      pass: avg(other, (r) => r.crossLanguage ?? 0) >= BARS.crossLanguage,
+      value: `${avg(other, (r) => r.crossLanguage ?? 0).toFixed(1)}/9 (bar ≥${BARS.crossLanguage}, n=${other.length})`,
+    },
+    coldRequests: {
+      pass: ok.every((r) => r.adapterCalls <= BARS.coldRequests),
+      value: `${Math.max(0, ...ok.map((r) => r.adapterCalls))} max (bar ≤${BARS.coldRequests})`,
+    },
+  };
+  return { pass: Object.values(checks).every((c) => c.pass), checks };
+}
 
 export function report({ rows, stats, weights, complete }) {
   const ok = rows.filter((r) => !r.error);
@@ -265,6 +347,10 @@ export function report({ rows, stats, weights, complete }) {
   lines.push('# Similar #398: before/after', '');
   lines.push(`Films: ${ok.length}/${rows.length} resolved. TMDB requests (incl. eval-only keyword reads): ${stats.requests}.`, '');
   if (complete !== true) lines.push('**INCOMPLETE RUN: not evidence for the pass bar.** Fix the unresolved labels below; never loosen the resolver.', '');
+  const verdict = gates({ rows, complete });
+  lines.push(`**Gates: ${verdict.pass ? 'PASS' : 'FAIL'}**`, '', '| gate | result | measured |', '|---|---|---|');
+  for (const [name, check] of Object.entries(verdict.checks)) lines.push(`| ${name} | ${check.pass ? 'PASS' : 'FAIL'} | ${check.value} |`);
+  lines.push('');
   lines.push('| | before (recommendations) | after (blend) |', '|---|---|---|');
   lines.push(`| expected hits in top 9 | ${exp.filter((e) => e.inBefore).length}/${exp.length} | ${exp.filter((e) => e.inAfter).length}/${exp.length} |`);
   lines.push(`| keyword-overlap share | ${pct(avg((r) => r.before.keyword))} | ${pct(avg((r) => r.after.keyword))} |`);
@@ -283,7 +369,10 @@ export function report({ rows, stats, weights, complete }) {
     lines.push(`### ${r.identity.title} — TMDB ${r.identity.id}`);
     lines.push(`keywords used: ${r.keywords}; pool: ${r.pool}; kept: ${r.stability}/9; kw-share ${pct(r.before.keyword)} → ${pct(r.after.keyword)}; same-lang ${pct(r.before.sameLang)} → ${pct(r.after.sameLang)}`);
     for (const e of r.expected) {
-      lines.push(`- expected ${e.want.title} (${e.want.year}): before ${e.inBefore ? 'yes' : 'no'}, after ${e.inAfter ? 'yes' : 'no'}${e.inAfter ? '' : ` — **${e.diagnosis}** miss${e.page2 ? ' (page 2 only: outside the production pool)' : ''}`}`);
+      lines.push(`- expected ${e.want.title} (${e.want.year}): before ${e.inBefore ? 'yes' : 'no'}, after ${e.inAfter ? `#${e.rank}` : 'no'}${e.want.within ? ` (bar: first ${e.want.within})` : ''}${e.inAfter ? '' : ` — **${e.diagnosis}** miss${e.page2 ? ' (page 2 only: outside the production pool)' : ''}`}${e.retrieval ? ` — shares keywords [${e.retrieval.sharedKeywords.join(', ')}], genres [${e.retrieval.sharedGenres.join(', ')}], same language ${e.retrieval.sameLanguage ? 'yes' : 'no'}, votes ${e.retrieval.voteCount ?? '?'}` : ''}`);
+    }
+    for (const bad of r.avoided ?? []) {
+      lines.push(`- **avoid** ${bad.title} (${bad.year}, ${bad.lang}) is in the nine`);
     }
     lines.push('', '| # | before | after |', '|---|---|---|');
     for (let i = 0; i < 9; i += 1) lines.push(`| ${i + 1} | ${r.before.titles[i] ?? ''} | ${r.after.titles[i] ?? ''} |`);
@@ -345,5 +434,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (outAt >= 0) writeFileSync(args[outAt + 1], md);
   else console.log(md);
   if (jsonAt >= 0) writeFileSync(args[jsonAt + 1], JSON.stringify(result, null, 2));
-  if (!result.complete) process.exitCode = 1;
+  if (!result.complete || !gates(result).pass) process.exitCode = 1;
 }

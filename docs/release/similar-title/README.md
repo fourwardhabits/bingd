@@ -51,14 +51,24 @@ The report covers the 25 films:
 - for every expected title that is missing, whether it is a **recall** miss or a
   **ranking** miss.
 
-Pass bar to turn it on:
+Pass bar to turn it on (B403Q, 2026-12-18): the report's **Gates** table, all PASS, and
+the script exits non-zero otherwise. Every one of the 25 films carries a label now (#398
+had nine), and the gates are:
 
-- MAD → Happy Days and Happy Days → MAD are in the nine; if not, the report says recall
-  or ranking, and that becomes the documented blocker;
-- no named regression elsewhere;
-- mainstream English films keep at least 6 of 9 on average;
-- same-language share does not jump to 9/9 for non-English films that had
-  cross-language kin before.
+- **complete**: every film and label resolved by exact title, year and language;
+- **within**: MAD → Happy Days and Happy Days → MAD in the first **six** after identity and
+  resolution;
+- **noNamedRegression**: no label `/recommendations` found is lost, and the name collision
+  (MAD ↔ Mad Max: Fury Road) never appears;
+- **expectedHits**: the blend finds at least as many labels as before;
+- **englishStability**: English films keep at least 6 of 9 on average;
+- **crossLanguage**: non-English films average at least one other-language title in nine;
+- **coldRequests**: at most 3 adapter requests per cold title (warm reads make none).
+
+A **recall** miss also prints what generic retrieval would have needed: shared keyword ids,
+shared genres, same language, vote count. Ranking and retrieval are generic (`plotTerms`,
+`discoveryPlan` in `similar-title.ts`); no title or pair is named there. The labels are
+regression labels only.
 
 ## Turn on / off (a config change, no deploy)
 

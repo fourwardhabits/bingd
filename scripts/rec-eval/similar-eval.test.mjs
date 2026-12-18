@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { report, runEval, tmdbClient } from './similar-eval.mjs';
+import { EVAL_SET, gates, report, runEval, tmdbClient } from './similar-eval.mjs';
 
 const film = (id, title, year, lang, genre_ids) => ({
   id,
@@ -39,6 +39,8 @@ function fakeFetch(url) {
       };
     if (p === '/movie/2')
       return { id: 2, original_language: 'te', genres: [{ id: 18 }], keywords: { keywords: [] }, recommendations: { results: NOISE }, similar: { results: [] } };
+    // The recall diagnosis reads a missed label's own keywords (eval-only).
+    if (p === '/movie/3') return { id: 3, original_language: 'te', vote_count: 4, genres: [{ id: 18 }], keywords: { keywords: [] } };
     if (p === '/discover/movie') {
       if (u.searchParams.get('with_original_language') === 'te' && u.searchParams.get('with_keywords')) return { results: [KIN] };
       if (u.searchParams.get('with_genres')) return { results: [] };
@@ -202,4 +204,75 @@ test('B401: a nameless same-kind adult flag removes that id from ranking and dia
   const [e] = result.rows[0].expected;
   assert.equal(e.inAfter, false);
   assert.notEqual(e.diagnosis, 'ranking');
+});
+
+// ===== B403Q: a stricter 25-film evaluator (offline, synthetic) =====
+
+test('B403Q: every one of the 25 films carries a label, and the campus pair is held to six', () => {
+  assert.equal(EVAL_SET.length, 25);
+  for (const film of EVAL_SET) assert.ok(film.expect?.length >= 1, `${film.title} has no label`);
+  const mad = EVAL_SET.find((f) => f.title === 'MAD' && f.year === 2023);
+  const days = EVAL_SET.find((f) => f.title === 'Happy Days' && f.year === 2007);
+  assert.deepEqual(mad.expect.map((e) => [e.title, e.within]), [['Happy Days', 6]]);
+  assert.deepEqual(days.expect.map((e) => [e.title, e.within]), [['MAD', 6]]);
+  const fury = EVAL_SET.find((f) => f.title === 'Mad Max: Fury Road');
+  assert.ok(fury.avoid.some((a) => a.title === 'MAD' && a.lang === 'te'), 'the name collision is guarded');
+  assert.ok(EVAL_SET.some((f) => f.expect.some((e) => e.lang !== f.lang)), 'at least one cross-language label');
+});
+
+const row = (lang, over = {}) => ({
+  film: { title: 'X', year: 2000, lang },
+  adapterCalls: 3,
+  stability: 9,
+  crossLanguage: 2,
+  expected: [{ want: { title: 'Y' }, inBefore: false, inAfter: true, rank: 3 }],
+  avoided: [],
+  ...over,
+});
+const passing = () => ({ complete: true, rows: [row('en'), row('te')] });
+
+test('B403Q: gates pass only when every bar is met', () => {
+  assert.equal(gates(passing()).pass, true);
+  const fails = (result) => Object.entries(gates(result).checks).filter(([, c]) => !c.pass).map(([k]) => k);
+  assert.deepEqual(fails({ ...passing(), complete: false }), ['complete']);
+  assert.deepEqual(
+    fails({ complete: true, rows: [row('en'), row('te', { expected: [{ want: { title: 'Y', within: 6 }, inBefore: false, inAfter: true, rank: 7 }] })] }),
+    ['within'],
+  );
+  assert.deepEqual(
+    fails({ complete: true, rows: [row('en'), row('te', { expected: [{ want: { title: 'Y' }, inBefore: true, inAfter: false, rank: null }] })] }),
+    // One label lost in Telugu, one found in English: hits tie, so only the regression gate fails.
+    ['noNamedRegression'],
+  );
+  assert.deepEqual(fails({ complete: true, rows: [row('en'), row('te', { avoided: [{ title: 'MAD' }] })] }), ['noNamedRegression']);
+  assert.deepEqual(fails({ complete: true, rows: [row('en', { stability: 5 }), row('te')] }), ['englishStability']);
+  assert.deepEqual(fails({ complete: true, rows: [row('en'), row('te', { adapterCalls: 4 })] }), ['coldRequests']);
+  assert.deepEqual(fails({ complete: true, rows: [row('en'), row('te', { crossLanguage: 0 })] }), ['crossLanguage']);
+});
+
+test('B403Q: the eval asks TMDB exactly what the adapter plans, and gives each hit its rank', async () => {
+  const seen = [];
+  const fetchImpl = (url) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/discover/movie')) seen.push(Object.fromEntries(u.searchParams));
+    return fakeFetch(url);
+  };
+  const result = await runEval({
+    tmdb: tmdbClient({ token: 'x', fetchImpl }),
+    set: [{ ...CAMPUS, expect: [{ title: 'Old Campus', year: 2007, lang: 'te', within: 6 }] }],
+  });
+  // One thematic keyword: both discovers inside Telugu (the adapter's `discoveryPlan`).
+  assert.equal(seen.length, 2);
+  assert.ok(seen.every((p) => p.with_original_language === 'te'));
+  assert.equal(result.rows[0].expected[0].rank, 1);
+  assert.match(report(result), /\| within \| PASS/);
+});
+
+test('B403Q: a recall miss says what generic retrieval would have needed', async () => {
+  const { rows } = await run([{ ...CAMPUS, expect: [{ title: 'Nowhere', year: 2001, lang: 'te' }] }], {
+    '/movie/3': { id: 3, original_language: 'te', vote_count: 12, genres: [{ id: 18 }], keywords: { keywords: [{ id: 7, name: 'college' }] } },
+  });
+  const miss = rows[0].expected[0];
+  assert.equal(miss.diagnosis, 'recall');
+  assert.deepEqual(miss.retrieval, { sharedKeywords: [7], sharedGenres: [18], sameLanguage: true, voteCount: 12 });
 });
