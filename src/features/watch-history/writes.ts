@@ -195,15 +195,41 @@ export async function setWatchSharing(input: {
   watchEventId: string;
   visibility: 'public' | 'private';
   spoilers: boolean;
-}): Promise<WriteResult> {
+  /**
+   * The text this publishes, as the caller last saved or read it. The server compares it
+   * with the stored note under its lock, so a device holding an older version can never
+   * publish text written since, privately, elsewhere (55000, `conflict`).
+   */
+  expectedNote: string | null;
+}): Promise<WriteResult & { conflict?: boolean }> {
   const { data, error } = await supabase.rpc('set_watch_sharing', {
     p_operation_id: input.operationId,
     p_watch_event_id: input.watchEventId,
     p_visibility: input.visibility,
     p_spoilers: input.spoilers,
+    p_expected_note: input.expectedNote,
   });
 
-  return error ? interpret(error) : statusOf(data);
+  if (error) {
+    if (error.code === '55000') {
+      return {
+        outcome: 'failed',
+        conflict: true,
+        message: 'This note changed on another device, so it wasn’t shared. Check it and save again.',
+      };
+    }
+    if (error.code === '23505') {
+      return {
+        outcome: 'failed',
+        message: 'Your review of this title belongs to this watch. Edit it from its own card.',
+      };
+    }
+    if (error.code === 'P0002') {
+      return { outcome: 'failed', message: 'This watch is no longer in your history.' };
+    }
+    return interpret(error);
+  }
+  return statusOf(data);
 }
 
 /** One row's date, changed or cleared. It never creates a viewing (§D.5). */

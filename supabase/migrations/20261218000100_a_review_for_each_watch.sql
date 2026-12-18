@@ -152,8 +152,20 @@ as $$
 begin
   if new.note is null then
     new.note_watch_event_id := null;
-  elsif tg_op = 'INSERT' or new.note is distinct from old.note then
+  elsif tg_op = 'INSERT' or old.note is null then
+    -- A new review: the watch it is about, when that is unambiguous.
     new.note_watch_event_id := _sole_unshared_watch(new.user_id, new.media_item_id);
+  end if;
+  -- An edit keeps what is known: its watch, or (a review the backfill could not place) none.
+
+  -- Never two public reviews on one watch: A cannot go public onto a watch already shared.
+  if new.note is not null and new.note_visibility = 'public'
+     and new.note_watch_event_id is not null
+     and exists (select 1 from watch_events w
+                  where w.id = new.note_watch_event_id
+                    and w.note is not null and w.note_visibility = 'public') then
+    raise exception 'this watch already has your review; edit it from its own card'
+      using errcode = '23505';
   end if;
   return new;
 end;
@@ -163,7 +175,7 @@ revoke execute on function _anchor_title_review() from public, anon, authenticat
 
 drop trigger if exists user_media_anchor_review on user_media;
 create trigger user_media_anchor_review
-  before insert or update of note on user_media
+  before insert or update of note, note_visibility on user_media
   for each row execute function _anchor_title_review();
 
 /** A review written before (or with) the first viewing belongs to it. */
@@ -379,7 +391,14 @@ create or replace function set_watch_sharing(
   p_operation_id   uuid,
   p_watch_event_id uuid,
   p_visibility     note_visibility,
-  p_spoilers       boolean default false
+  p_spoilers       boolean default false,
+  /**
+   * The text the caller means to publish, as it last read or wrote it. Required to share:
+   * compared with the stored note under the row lock, so a device holding an older version
+   * can never publish text written since, privately, somewhere else. Not needed to take a
+   * review back.
+   */
+  p_expected_note  text default null
 )
 returns jsonb
 language plpgsql
@@ -411,6 +430,10 @@ begin
       if v_watch.note is null then
         raise exception 'an empty note cannot be shared as a review' using errcode = '22023';
       end if;
+      if v_watch.note is distinct from nullif(btrim(coalesce(p_expected_note, '')), '') then
+        raise exception 'this note changed since it was last read; nothing was shared'
+          using errcode = '55000';
+      end if;
       if exists (
         select 1 from user_media um
          where um.user_id = v_caller and um.media_item_id = v_watch.media_item_id
@@ -437,11 +460,11 @@ begin
 end;
 $$;
 
-comment on function set_watch_sharing(uuid, uuid, note_visibility, boolean) is
-  'Shares one viewing''s own note as a review, or takes it back (20261218000100). Owner only; another account''s watch reads as a missing one. Refuses an empty note, and a watch the title''s public review already belongs to. Never writes the text, so it can never publish an edit. Replays of the operation id do not re-apply. Returns the watch''s sharing state.';
+comment on function set_watch_sharing(uuid, uuid, note_visibility, boolean, text) is
+  'Shares one viewing''s own note as a review, or takes it back (20261218000100). Owner only; another account''s watch reads as a missing one. Sharing states the text it means to publish (p_expected_note), checked under the row lock: a stale device gets 55000 and the watch stays as it is. Refuses an empty note, and a watch the title''s public review already belongs to. Never writes the text, so it can never publish an edit. Replays of the operation id do not re-apply. Returns the watch''s sharing state.';
 
-revoke execute on function set_watch_sharing(uuid, uuid, note_visibility, boolean) from public, anon;
-grant  execute on function set_watch_sharing(uuid, uuid, note_visibility, boolean) to authenticated;
+revoke execute on function set_watch_sharing(uuid, uuid, note_visibility, boolean, text) from public, anon;
+grant  execute on function set_watch_sharing(uuid, uuid, note_visibility, boolean, text) to authenticated;
 
 create or replace function _watch_helpful_target(p_watch_event_id uuid)
 returns uuid

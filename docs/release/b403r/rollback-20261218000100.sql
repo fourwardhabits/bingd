@@ -14,7 +14,7 @@ begin;
 drop function if exists title_reviews_v3(uuid, text, integer);
 drop function if exists public_reviews_v2(uuid[], uuid[], integer);
 drop function if exists watch_reviews_for_posts(uuid[]);
-drop function if exists set_watch_sharing(uuid, uuid, note_visibility, boolean);
+drop function if exists set_watch_sharing(uuid, uuid, note_visibility, boolean, text);
 drop function if exists set_watch_review_helpful(uuid, uuid, boolean);
 
 -- title_reviews_v2 as 20260911000200 left it (live score, latest post).

@@ -51,6 +51,11 @@ export type WatchHistory = {
   placements: Placement[];
   /** `events.length`, named because §J.2's entry line and header both read it. */
   count: number;
+  /**
+   * The viewing the title's review belongs to (`user_media.note_watch_event_id`, B403R), so
+   * that watch offers no second review. Null when none is known or on an older backend.
+   */
+  titleReviewWatchId: string | null;
 };
 
 type EventRow = {
@@ -122,7 +127,7 @@ export function useWatchHistory(userId: string, mediaItemId: string) {
     queryKey: queryKeys.watchHistory(userId, mediaItemId),
     enabled: Boolean(userId && mediaItemId),
     queryFn: async (): Promise<WatchHistory> => {
-      const [detailed, placements, posts] = await Promise.all([
+      const [detailed, placements, posts, anchor] = await Promise.all([
         readEvents(mediaItemId, SHARE_COLUMNS),
         supabase
           .from('ranking_placements')
@@ -139,6 +144,13 @@ export function useWatchHistory(userId: string, mediaItemId: string) {
           .eq('media_item_id', mediaItemId)
           .eq('type', 'title_ranked')
           .order('created_at', { ascending: true }),
+        // The reader's own collection row: which watch their title review belongs to.
+        supabase
+          .from('user_media')
+          .select('note_watch_event_id')
+          .eq('user_id', userId)
+          .eq('media_item_id', mediaItemId)
+          .limit(1),
       ]);
 
       const withDetails = missingDetails(detailed.error)
@@ -212,6 +224,12 @@ export function useWatchHistory(userId: string, mediaItemId: string) {
               };
             }),
         count: mapped.length,
+        // A missing column (an older backend) or no row is simply "none known".
+        titleReviewWatchId:
+          (anchor.error
+            ? null
+            : (anchor.data as { note_watch_event_id?: string | null }[] | null)?.[0]?.note_watch_event_id) ??
+          null,
       };
     },
   });

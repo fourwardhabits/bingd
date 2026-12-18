@@ -43,7 +43,7 @@ export type WatchEdit = {
    * watch only — never the title's review, never another watch's. An edited shared note is
    * shared again here, because the server takes any text change private.
    */
-  sharing?: { visibility: 'public' | 'private'; spoilers: boolean };
+  sharing?: { visibility: 'public' | 'private'; spoilers: boolean; note: string | null };
 };
 
 /**
@@ -69,6 +69,8 @@ export type WatchRowProps = {
   sharedSpoilers?: boolean;
   /** The editor opens with Share on: the card's own *Share as a review* (B5). */
   startSharing?: boolean;
+  /** The title's review belongs to this watch: it offers no second one (B403R). */
+  holdsTitleReview?: boolean;
   /** The reader's mutual follows, for the editor's picker. */
   people: Person[];
   peopleLoading?: boolean;
@@ -146,6 +148,7 @@ export function WatchRow({
   shared = false,
   sharedSpoilers = false,
   startSharing = false,
+  holdsTitleReview = false,
   people,
   peopleLoading = false,
   onlyWatch,
@@ -326,6 +329,7 @@ export function WatchRow({
           shared={shared}
           sharedSpoilers={sharedSpoilers}
           startSharing={startSharing}
+          holdsTitleReview={holdsTitleReview}
           people={people}
           peopleLoading={peopleLoading}
           onlyWatch={onlyWatch}
@@ -398,6 +402,7 @@ function WatchEditor({
   shared,
   sharedSpoilers,
   startSharing,
+  holdsTitleReview,
   people,
   peopleLoading,
   onlyWatch,
@@ -415,6 +420,7 @@ function WatchEditor({
   shared: boolean;
   sharedSpoilers: boolean;
   startSharing: boolean;
+  holdsTitleReview: boolean;
   people: Person[];
   peopleLoading: boolean;
   onlyWatch: boolean;
@@ -465,10 +471,10 @@ function WatchEditor({
     // change is taken private by the server, so a shared note that changed is shared again.
     if (shareAsReview && nextNote) {
       if (noteChanged || !shared || spoilers !== sharedSpoilers) {
-        edit.sharing = { visibility: 'public', spoilers };
+        edit.sharing = { visibility: 'public', spoilers, note: nextNote };
       }
     } else if (shared && !noteChanged) {
-      edit.sharing = { visibility: 'private', spoilers: false };
+      edit.sharing = { visibility: 'private', spoilers: false, note: null };
     }
     return edit;
   };
@@ -644,7 +650,10 @@ function WatchEditor({
           value: noteDraft,
           onChangeText: setNoteDraft,
           maxLength: WATCH_NOTE_MAX_LENGTH,
-          share: {
+          privateHint: holdsTitleReview
+            ? 'Only you see this note. Your review of this title belongs to this watch; edit it from its own card.'
+            : undefined,
+          share: holdsTitleReview ? undefined : {
             visibility: shareAsReview ? 'public' : 'private',
             spoilers,
             onVisibility: (next) => {

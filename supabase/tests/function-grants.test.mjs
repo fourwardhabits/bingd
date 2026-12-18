@@ -730,7 +730,7 @@ const ALLOWED = {
   'title_reviews_v3(uuid,text,integer)': ['authenticated'],
   'public_reviews_v2(uuid[],uuid[],integer)': ['authenticated'],
   'watch_reviews_for_posts(uuid[])': ['authenticated'],
-  'set_watch_sharing(uuid,uuid,note_visibility,boolean)': ['authenticated'],
+  'set_watch_sharing(uuid,uuid,note_visibility,boolean,text)': ['authenticated'],
   'set_watch_review_helpful(uuid,uuid,boolean)': ['authenticated'],
 
   // Added 2026-09-08 (20260912000100), social connection activation.

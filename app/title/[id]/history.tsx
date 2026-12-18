@@ -253,6 +253,8 @@ export default function WatchHistoryScreen() {
     let shareFailure: string | null = null;
     /** The sharing write failed in a way that may still have committed (a dropped reply). */
     let shareUnknown = false;
+    /** The note changed elsewhere since this screen read it (55000): re-read before a retry. */
+    let shareStale = false;
     try {
       if (edit.watchedOn !== undefined) {
         results.push(
@@ -289,10 +291,13 @@ export default function WatchHistoryScreen() {
           watchEventId: eventId,
           visibility: edit.sharing.visibility,
           spoilers: edit.sharing.spoilers,
+          expectedNote: edit.sharing.note,
         });
         if (shared.outcome === 'failed') {
           shareFailure = shared.message;
           shareUnknown = shared.changed === true;
+          // Changed on another device: re-read it so the editor's next Save is current.
+          shareStale = shared.conflict === true;
         } else {
           results.push(shared);
         }
@@ -303,7 +308,7 @@ export default function WatchHistoryScreen() {
       setBusy(false);
     }
     // `mustReconcile`'s rule, inline: a write that landed, or may have, refreshes the caches.
-    if (shareUnknown || results.some((result) => result.outcome !== 'failed' || result.changed === true)) {
+    if (shareUnknown || shareStale || results.some((result) => result.outcome !== 'failed' || result.changed === true)) {
       reconcile();
     }
     const failed = results.find((result) => result.outcome === 'failed');
@@ -314,7 +319,9 @@ export default function WatchHistoryScreen() {
         ok: false,
         message: shareUnknown
           ? `Your note is saved on this watch. We couldn’t confirm it was ${verb}; save again to make sure.`
-          : `Your note is saved on this watch, but it wasn’t ${verb}. ${shareFailure}`,
+          : shareStale
+            ? shareFailure
+            : `Your note is saved on this watch, but it wasn’t ${verb}. ${shareFailure}`,
       };
     }
     return { ok: true };
@@ -538,11 +545,15 @@ export default function WatchHistoryScreen() {
                 // Like Rerank, not while another card's editor is open: opening the sheet
                 // over it would close that editor and drop its draft without asking.
                 onShareNote={
-                  editingId === null && details?.note && !details.shared
+                  editingId === null &&
+                  details?.note &&
+                  !details.shared &&
+                  history.data?.titleReviewWatchId !== item.id
                     ? () => shareNote(item.id)
                     : undefined
                 }
                 startSharing={shareStart === item.id}
+                holdsTitleReview={history.data?.titleReviewWatchId === item.id}
                 busy={busy}
               />
             </View>

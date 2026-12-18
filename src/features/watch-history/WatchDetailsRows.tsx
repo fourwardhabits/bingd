@@ -42,6 +42,8 @@ export type WatchDetailsNote =
        * this watch, owner-only — they ask Save to publish a copy of it as the title's
        * review, with this spoiler flag. Off whenever the editor opens.
        */
+      /** Said in place of the claims when this watch cannot be shared (B403R). */
+      privateHint?: string;
       share?: {
         visibility: NoteVisibility;
         spoilers: boolean;
@@ -225,7 +227,7 @@ export function WatchDetailsRows({
             <Text variant="footnote" tone="tertiary" testID="watch-note-private-hint">
               {watchNoteLength(note.value) >= note.maxLength - NEAR_LIMIT
                 ? `Only you see this note · ${watchNoteLength(note.value)}/${note.maxLength}`
-                : 'Only you see this note'}
+                : (note.privateHint ?? 'Only you see this note')}
             </Text>
           ) : null}
         </View>

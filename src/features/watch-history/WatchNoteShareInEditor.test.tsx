@@ -122,7 +122,7 @@ jest.mock('@/lib/supabase', () => {
     }
     // A test can have the next `save_note` refused as a version conflict (its 55000).
     const g = globalThis as { __conflictOnce?: (() => void) | null };
-    if (name === 'save_note' && g.__conflictOnce) {
+    if ((name === 'save_note' || name === 'set_watch_sharing') && g.__conflictOnce) {
       g.__conflictOnce(); // what the server now holds, for the re-read to find
       g.__conflictOnce = null;
       client.rpcCalls.push({ name, args });
@@ -327,6 +327,8 @@ describe('Share as this watch’s review, decided in the editor (B403R)', () => 
       p_watch_event_id: 'w2',
       p_visibility: 'public',
       p_spoilers: true,
+      // The text it means to publish: the note just saved.
+      p_expected_note: 'Better on the second watch.',
     });
   });
 
@@ -350,7 +352,11 @@ describe('Share as this watch’s review, decided in the editor (B403R)', () => 
     await save(view, 'w3');
     await waitFor(() => expect(view.queryByTestId('watch-editor-w3')).toBeNull());
     expect(pg().rpcCalls.map((call) => call.name)).toEqual(['set_watch_sharing']);
-    expect(calls('set_watch_sharing')[0]?.args).toMatchObject({ p_visibility: 'public', p_spoilers: false });
+    expect(calls('set_watch_sharing')[0]?.args).toMatchObject({
+      p_visibility: 'public',
+      p_spoilers: false,
+      p_expected_note: THIRD_NOTE,
+    });
   });
 
   it('opens a shared watch as shared, and an edit to its text shares it again', async () => {
@@ -398,6 +404,35 @@ describe('Share as this watch’s review, decided in the editor (B403R)', () => 
     await save(view, 'w2');
     await waitFor(() => expect(view.queryByTestId('watch-editor-w2')).toBeNull());
     expect(pg().rpcCalls.map((call) => call.name)).toEqual(['set_watch_sharing']);
+  });
+
+  it('a note changed on another device is not shared: it says so, keeps the draft and re-reads', async () => {
+    (globalThis as { __conflictOnce?: (() => void) | null }).__conflictOnce = () => {};
+    const view = await loaded();
+    const editor = await open(view, 'w3');
+    await fireEvent.press(shareChip(editor));
+    mockInvalidate.mockClear();
+    await save(view, 'w3');
+    await waitFor(() =>
+      expect(within(view.getByTestId('watch-editor-w3')).getByText(/changed on another device/)).toBeTruthy(),
+    );
+    expect(field(within(view.getByTestId('watch-editor-w3'))).props.value).toBe(THIRD_NOTE);
+    expect(mockInvalidate).toHaveBeenCalled();
+  });
+
+  it('offers no second review on the watch the title’s review belongs to', async () => {
+    pg().tables.user_media = [{ user_id: 'user-1', media_item_id: 'film-1', note_watch_event_id: 'w1' }];
+    const view = await loaded();
+    expect(view.queryByTestId('watch-share-w1')).toBeNull();
+    const editor = await open(view, 'w1');
+    expect(editor.queryByLabelText('Share this note as a public review')).toBeNull();
+    expect(editor.getByText(/your review of this title belongs to this watch/i)).toBeTruthy();
+    // Another watch still can.
+    await fireEvent.press(
+      within(view.getByTestId('watch-editor-w1')).getByRole('button', { name: 'Cancel' }),
+    );
+    const other = await open(view, 'w3');
+    expect(shareChip(other)).toBeTruthy();
   });
 
   it('Share with no text asks for a note instead of sharing an empty review', async () => {
