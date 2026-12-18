@@ -1,3 +1,4 @@
+import { watchLabel } from '@/features/feed/activity';
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -125,6 +126,8 @@ export type TitleReviewsProps = {
    * draws no tabs of its own (founder QA, 2026-11-16). The title page's section is unchanged.
    */
   sortInHeader?: boolean;
+  /** Your own watch review's Edit: opens that watch (B403R). Absent, it offers none. */
+  onEditWatch?: (review: TitleReview) => void;
 };
 
 /**
@@ -169,6 +172,7 @@ export function TitleReviews({
   viewer,
   helpfulPendingId = null,
   sortInHeader = false,
+  onEditWatch,
 }: TitleReviewsProps) {
   // Which review's reason sheet is open, by `user_media.id`.
   const [reporting, setReporting] = useState<string | null>(null);
@@ -176,10 +180,12 @@ export function TitleReviews({
   // In the editorial tab your own review is drawn above, so it is not listed again. On the
   // original page it is listed, and first: the reader's own review leads, then everyone
   // else's in the order chosen (founder, 2026-11-22).
-  const others = reviews.filter((review) => review.userId !== viewerId);
+  // Only your title review is drawn above; your watch reviews are reviews like any other
+  // (B403R), so they stay in the list, yours first.
+  const others = reviews.filter((review) => !isPinnedOwn(review, viewerId));
   const listed = editorial
     ? others
-    : [...reviews.filter((review) => review.userId === viewerId), ...others];
+    : [...reviews.filter((review) => isPinnedOwn(review, viewerId)), ...others];
   // The editorial sheet's four orders; the original page keeps its three, unchanged.
   const options = editorial
     ? EDITORIAL_SORT_OPTIONS.filter((option) => option.id !== 'rating' || ratingAvailable)
@@ -285,7 +291,7 @@ export function TitleReviews({
             const own = review.userId === viewerId;
             return (
               <ReviewCard
-                key={`${review.userId}-${review.updatedAt}`}
+                key={review.id}
                 review={toCard(review, viewerId)}
                 avatar={{ uri: review.avatarUri, name: review.name }}
                 handle={review.username}
@@ -296,7 +302,7 @@ export function TitleReviews({
                 noun={noun}
                 collapsedLines={6}
                 onPressAuthor={() => onPressAuthor(review.username)}
-                onEdit={own ? onWrite : undefined}
+                onEdit={own ? editOf(review, onWrite, onEditWatch) : undefined}
                 onToggleHelpful={own ? undefined : () => onToggleHelpful(review)}
                 helpfulPending={helpfulPendingId === review.id}
                 onReport={own ? undefined : () => setReporting(review.id)}
@@ -382,8 +388,9 @@ export function ReviewsPreview({
 }: ReviewsPreviewProps) {
   // Your published review shows whether or not you ranked it (QA1114-REVIEWS §2).
   const showOwn = Boolean(ownReview);
+  // Your watch reviews are listed like anyone's (B403R); only the title review is pinned.
   const others = reviews
-    .filter((review) => review.userId !== viewerId)
+    .filter((review) => !isPinnedOwn(review, viewerId))
     .slice(0, REVIEWS_PREVIEW_COUNT - (showOwn ? 1 : 0));
 
   if (loading && !showOwn) {
@@ -519,11 +526,22 @@ function ReviewsFailed({ onRetry }: { onRetry?: () => void }) {
   );
 }
 
-/** A `title_reviews_v2` row as the card reads it. */
+/** Your title review is the one drawn above the list; a watch review never is. */
+const isPinnedOwn = (review: TitleReview, viewerId: string) =>
+  review.userId === viewerId && (review.kind ?? 'title') === 'title';
+
+/** Your own review's Edit: the title's composer, or that watch's editor (B403R). */
+const editOf = (
+  review: TitleReview,
+  onWrite: () => void,
+  onEditWatch: ((review: TitleReview) => void) | undefined,
+) => (review.kind === 'watch' ? (onEditWatch ? () => onEditWatch(review) : undefined) : onWrite);
+
+/** A review row as the card reads it; a later watch's review says which watch. */
 const toCard = (review: TitleReview, viewerId: string): ReviewCardReview => ({
   id: review.id,
   username: review.name,
-  date: formatReviewDate(review.updatedAt),
+  date: [watchLabel(review.watchNumber), formatReviewDate(review.updatedAt)].filter(Boolean).join(' · '),
   text: review.text,
   spoilers: review.hasSpoilers,
   helpfulCount: review.helpfulCount,

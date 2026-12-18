@@ -1508,7 +1508,7 @@ describe('reviews', () => {
   };
 
   it('shows a Bingd reader’s note, under their name and beside their score', async () => {
-    mockRpcResults.title_reviews_v2 = [review];
+    mockRpcResults.title_reviews_v3 = [review];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
 
@@ -1520,7 +1520,7 @@ describe('reviews', () => {
   });
 
   it('names nothing of TMDB’s, because none of it is here any more', async () => {
-    mockRpcResults.title_reviews_v2 = [review];
+    mockRpcResults.title_reviews_v3 = [review];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
 
@@ -1539,7 +1539,7 @@ describe('reviews', () => {
    * report a reader filed about that title would have been silently swallowed.
    */
   it('reports a review by its own id, not by the title or the author', async () => {
-    mockRpcResults.title_reviews_v2 = [review];
+    mockRpcResults.title_reviews_v3 = [review];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
     await waitFor(() => expect(view.getByText('Ada')).toBeTruthy());
@@ -1565,7 +1565,7 @@ describe('reviews', () => {
    * from the row.
    */
   it('offers no Report on the viewer’s own review', async () => {
-    mockRpcResults.title_reviews_v2 = [
+    mockRpcResults.title_reviews_v3 = [
       { ...review, id: 'um-mine', user_id: 'user-1', username: 'sai', display_name: 'Sai' },
     ];
     const view = await open();
@@ -1576,7 +1576,7 @@ describe('reviews', () => {
   });
 
   it('says a review has gone rather than failing, when its author deleted it', async () => {
-    mockRpcResults.title_reviews_v2 = [review];
+    mockRpcResults.title_reviews_v3 = [review];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
     await waitFor(() => expect(view.getByText('Ada')).toBeTruthy());
@@ -1596,7 +1596,7 @@ describe('reviews', () => {
   });
 
   it('opens the reviewer’s profile', async () => {
-    mockRpcResults.title_reviews_v2 = [review];
+    mockRpcResults.title_reviews_v3 = [review];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
 
@@ -1606,7 +1606,7 @@ describe('reviews', () => {
   });
 
   it('masks a spoiler from somebody who has not watched this exact title', async () => {
-    mockRpcResults.title_reviews_v2 = [{ ...review, has_spoilers: true }];
+    mockRpcResults.title_reviews_v3 = [{ ...review, has_spoilers: true }];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
 
@@ -1617,7 +1617,7 @@ describe('reviews', () => {
   it('shows it once they have watched it, rather than making them reveal it', async () => {
     // The founder's correction: somebody who has seen the film should not have to tap
     // through every spoiler on the page.
-    mockRpcResults.title_reviews_v2 = [{ ...review, has_spoilers: true }];
+    mockRpcResults.title_reviews_v3 = [{ ...review, has_spoilers: true }];
     tableRows.user_media = [{ user_id: 'user-1', media_item_id: 'film-1' }];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
@@ -1628,7 +1628,7 @@ describe('reviews', () => {
   });
 
   it('offers the sort only when there is something to sort', async () => {
-    mockRpcResults.title_reviews_v2 = [review];
+    mockRpcResults.title_reviews_v3 = [review];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
 
@@ -1637,7 +1637,7 @@ describe('reviews', () => {
   });
 
   it('sorts by Top first, which is what a first-time reader wants', async () => {
-    mockRpcResults.title_reviews_v2 = [
+    mockRpcResults.title_reviews_v3 = [
       review,
       { ...review, user_id: 'user-3', username: 'bo', display_name: 'Bo' },
     ];
@@ -1654,7 +1654,7 @@ describe('reviews', () => {
   });
 
   it('invites the first one rather than showing an empty box', async () => {
-    mockRpcResults.title_reviews_v2 = [];
+    mockRpcResults.title_reviews_v3 = [];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
 
@@ -1664,7 +1664,7 @@ describe('reviews', () => {
 
   it('offers an unranked reader Write a review too, which opens the first ranking', async () => {
     // Founder, 2026-11-22: the invitation is the same for everybody; the route differs.
-    mockRpcResults.title_reviews_v2 = [];
+    mockRpcResults.title_reviews_v3 = [];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
 
@@ -1680,7 +1680,7 @@ describe('reviews', () => {
   it('offers a ranked reader the one composer there has ever been', async () => {
     // The log sheet, where the spoiler flag and the visibility are chosen beside the
     // text. A second composer here would be a second content model wearing a button.
-    mockRpcResults.title_reviews_v2 = [];
+    mockRpcResults.title_reviews_v3 = [];
     tableRows.rankings = [
       {
         user_id: 'user-1',
@@ -3983,23 +3983,23 @@ describe('pull to refresh and the reviews', () => {
 
     it('on a movie page, refetches the reviews and the count, and shows a new review', async () => {
       let published = false;
-      mockRpcResults.title_reviews_v2 = () => (published ? [otherReview] : []);
+      mockRpcResults.title_reviews_v3 = () => (published ? [otherReview] : []);
       mockRpcResults.title_review_count = () => (published ? 1 : 0);
       const view = await renderWithProviders(<TitleScreen />);
-      await waitFor(() => expect(callsOf('title_reviews_v2')).toBeGreaterThan(0));
+      await waitFor(() => expect(callsOf('title_reviews_v3')).toBeGreaterThan(0));
       await waitFor(() => expect(callsOf('title_review_count')).toBeGreaterThan(0));
       if (layout === 'original') {
         await fireEvent.press(await waitFor(() => view.getByRole('tab', { name: /^Reviews/ })));
       }
       expect(view.queryByText('Published from the other phone.')).toBeNull();
-      const reviewsBefore = callsOf('title_reviews_v2');
+      const reviewsBefore = callsOf('title_reviews_v3');
       const countBefore = callsOf('title_review_count');
 
       // The other account publishes; this reader pulls.
       published = true;
       await pull(view);
 
-      expect(callsOf('title_reviews_v2')).toBeGreaterThan(reviewsBefore);
+      expect(callsOf('title_reviews_v3')).toBeGreaterThan(reviewsBefore);
       expect(callsOf('title_review_count')).toBeGreaterThan(countBefore);
       await waitFor(() => expect(view.getByText('Published from the other phone.')).toBeTruthy());
       expect(view.getAllByText('Second Account').length).toBeGreaterThan(0);
@@ -4040,22 +4040,22 @@ describe('pull to refresh and the reviews', () => {
 
     it('refetches the show’s reviews and count, and shows a new review', async () => {
       let published = false;
-      mockRpcResults.title_reviews_v2 = () => (published ? [otherReview] : []);
+      mockRpcResults.title_reviews_v3 = () => (published ? [otherReview] : []);
       mockRpcResults.title_review_count = () => (published ? 1 : 0);
       const view = await renderWithProviders(<TitleScreen />);
-      await waitFor(() => expect(callsOf('title_reviews_v2')).toBeGreaterThan(0));
+      await waitFor(() => expect(callsOf('title_reviews_v3')).toBeGreaterThan(0));
       await waitFor(() => expect(callsOf('title_review_count')).toBeGreaterThan(0));
       if (layout === 'original') {
         await fireEvent.press(await waitFor(() => view.getByRole('tab', { name: /^Reviews/ })));
       }
       expect(view.queryByText('Published from the other phone.')).toBeNull();
-      const reviewsBefore = callsOf('title_reviews_v2');
+      const reviewsBefore = callsOf('title_reviews_v3');
       const countBefore = callsOf('title_review_count');
 
       published = true;
       await pull(view);
 
-      expect(callsOf('title_reviews_v2')).toBeGreaterThan(reviewsBefore);
+      expect(callsOf('title_reviews_v3')).toBeGreaterThan(reviewsBefore);
       expect(callsOf('title_review_count')).toBeGreaterThan(countBefore);
       await waitFor(() => expect(view.getByText('Published from the other phone.')).toBeTruthy());
       if (layout === 'original') {
@@ -4063,7 +4063,7 @@ describe('pull to refresh and the reviews', () => {
       }
       // The series row, and only the series row: never a season's reviews.
       const asked = mockRpc.mock.calls
-        .filter(([fn]) => fn === 'title_reviews_v2' || fn === 'title_review_count')
+        .filter(([fn]) => fn === 'title_reviews_v3' || fn === 'title_review_count')
         .map(([, args]) => (args as { p_media_item_id?: string }).p_media_item_id);
       expect(new Set(asked)).toEqual(new Set(['series-1']));
     });
@@ -5553,12 +5553,12 @@ describe('the immersive title page (experiment)', () => {
       const reviewsCalledWith = (sort: string) =>
         mockRpc.mock.calls.some(
           ([name, args]) =>
-            name === 'title_reviews_v2' && (args as { p_sort?: string }).p_sort === sort,
+            name === 'title_reviews_v3' && (args as { p_sort?: string }).p_sort === sort,
         );
 
       it('previews the two most helpful under the Cast, three lines each', async () => {
         tableRows.media_cache = [credits];
-        mockRpcResults.title_reviews_v2 = [reviewBy(1), reviewBy(2), reviewBy(3)];
+        mockRpcResults.title_reviews_v3 = [reviewBy(1), reviewBy(2), reviewBy(3)];
         mockRpcResults.title_review_count = 3;
         const view = await open();
         const preview = within(await waitFor(() => view.getByTestId('reviews-preview')));
@@ -5569,7 +5569,7 @@ describe('the immersive title page (experiment)', () => {
         expect(preview.getAllByTestId('review-preview')).toHaveLength(2);
         // Read as the Most Helpful list, at the server's ceiling.
         expect(mockRpc).toHaveBeenCalledWith(
-          'title_reviews_v2',
+          'title_reviews_v3',
           expect.objectContaining({ p_sort: 'top_desc', p_limit: 100 }),
         );
         // Reviews sits after the Cast, and before Similar and the details.
@@ -5582,7 +5582,7 @@ describe('the immersive title page (experiment)', () => {
 
       it('leads with your published review and its Edit, then one other', async () => {
         withNote('public');
-        mockRpcResults.title_reviews_v2 = [
+        mockRpcResults.title_reviews_v3 = [
           reviewBy(1),
           {
             ...reviewBy(9),
@@ -5628,7 +5628,7 @@ describe('the immersive title page (experiment)', () => {
        */
       it('scores your own review with your title_reviews_v2 row, not a local number', async () => {
         withNote('public');
-        mockRpcResults.title_reviews_v2 = [
+        mockRpcResults.title_reviews_v3 = [
           { ...reviewBy(9), user_id: 'user-1', note: 'My own words on it.', score: '6.2' },
         ];
         mockRpcResults.title_review_count = 1;
@@ -5656,7 +5656,7 @@ describe('the immersive title page (experiment)', () => {
             note_updated_at: '2026-10-02T10:00:00.000Z',
           },
         ];
-        mockRpcResults.title_reviews_v2 = [
+        mockRpcResults.title_reviews_v3 = [
           { ...reviewBy(9), user_id: 'user-1', note: 'Public, never ranked.', score: null },
         ];
         mockRpcResults.title_review_count = 1;
@@ -5671,7 +5671,7 @@ describe('the immersive title page (experiment)', () => {
 
       it('never shows a private note as a review, anywhere', async () => {
         withNote('private', 'Only for me.');
-        mockRpcResults.title_reviews_v2 = [reviewBy(1)];
+        mockRpcResults.title_reviews_v3 = [reviewBy(1)];
         mockRpcResults.title_review_count = 1;
         const view = await open();
         await waitFor(() => expect(view.getByText('Review number 1.')).toBeTruthy());
@@ -5684,7 +5684,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('masks a spoiler review in the preview for a reader who has not seen it', async () => {
-        mockRpcResults.title_reviews_v2 = [
+        mockRpcResults.title_reviews_v3 = [
           { ...reviewBy(7), note: 'The top keeps spinning.', has_spoilers: true },
         ];
         mockRpcResults.title_review_count = 1;
@@ -5697,7 +5697,7 @@ describe('the immersive title page (experiment)', () => {
 
       it('says No reviews yet, with a compact Write a review for a ranked reader', async () => {
         ranked();
-        mockRpcResults.title_reviews_v2 = [];
+        mockRpcResults.title_reviews_v3 = [];
         mockRpcResults.title_review_count = 0;
         const view = await open();
         const empty = await waitFor(() => view.getByTestId('reviews-preview-empty'));
@@ -5711,7 +5711,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('offers an unranked reader the same Write a review, in the founder’s words', async () => {
-        mockRpcResults.title_reviews_v2 = [];
+        mockRpcResults.title_reviews_v3 = [];
         mockRpcResults.title_review_count = 0;
         const view = await open();
         const empty = await waitFor(() => view.getByTestId('reviews-preview-empty'));
@@ -5723,7 +5723,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('keeps the section when the read fails, with Try again, never "No reviews yet"', async () => {
-        mockRpcErrors.title_reviews_v2 = { code: '08006', message: 'connection failure' };
+        mockRpcErrors.title_reviews_v3 = { code: '08006', message: 'connection failure' };
         mockRpcResults.title_review_count = 0;
         const view = await open();
         const section = await waitFor(() => view.getByTestId('immersive-section-reviews'));
@@ -5735,7 +5735,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('draws no "From your circle" line any more', async () => {
-        mockRpcResults.title_reviews_v2 = [reviewBy(7)];
+        mockRpcResults.title_reviews_v3 = [reviewBy(7)];
         mockRpcResults.title_review_count = 1;
         const view = await open();
         await waitFor(() => expect(view.getByTestId('reviews-preview')).toBeTruthy());
@@ -5744,7 +5744,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('lists every review in the sheet, once, Most Helpful first, and closes on Close', async () => {
-        mockRpcResults.title_reviews_v2 = [reviewBy(1), reviewBy(2), reviewBy(3)];
+        mockRpcResults.title_reviews_v3 = [reviewBy(1), reviewBy(2), reviewBy(3)];
         mockRpcResults.title_review_count = 3;
         const view = await open();
         const sheet = await sheetOf(view);
@@ -5764,7 +5764,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('marks a review helpful from the sheet, on the real vote', async () => {
-        mockRpcResults.title_reviews_v2 = [reviewBy(1), reviewBy(2)];
+        mockRpcResults.title_reviews_v3 = [reviewBy(1), reviewBy(2)];
         mockRpcResults.title_review_count = 2;
         mockRpcResults.set_review_helpful = { helpful_count: 1, viewer_helpful: true };
         const view = await open();
@@ -5788,7 +5788,7 @@ describe('the immersive title page (experiment)', () => {
        */
       it('is the standard sheet with a pinned Close, and its vote shows on the page', async () => {
         let voted = false;
-        mockRpcResults.title_reviews_v2 = () => [
+        mockRpcResults.title_reviews_v3 = () => [
           { ...reviewBy(1), helpful_count: voted ? 1 : 0, viewer_helpful: voted },
         ];
         mockRpcResults.title_review_count = 1;
@@ -5821,7 +5821,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('orders by Newest on the server, and Oldest on a second tap', async () => {
-        mockRpcResults.title_reviews_v2 = [reviewBy(1), reviewBy(2)];
+        mockRpcResults.title_reviews_v3 = [reviewBy(1), reviewBy(2)];
         mockRpcResults.title_review_count = 2;
         const view = await open();
         const sheet = await sheetOf(view);
@@ -5838,7 +5838,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('orders by Rating over the complete list, highest first, then lowest', async () => {
-        mockRpcResults.title_reviews_v2 = [
+        mockRpcResults.title_reviews_v3 = [
           { ...reviewBy(1), score: '6.1' },
           { ...reviewBy(2), score: '9.4' },
           { ...reviewBy(3), score: null },
@@ -5870,7 +5870,7 @@ describe('the immersive title page (experiment)', () => {
         expect(
           mockRpc.mock.calls
             .slice(calls)
-            .filter(([name]) => name === 'title_reviews_v2')
+            .filter(([name]) => name === 'title_reviews_v3')
             .every(([, args]) => (args as { p_sort: string }).p_sort === 'top_desc'),
         ).toBe(true);
 
@@ -5887,7 +5887,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('never offers Rating over a list the server may have cut short', async () => {
-        mockRpcResults.title_reviews_v2 = Array.from({ length: 100 }, (_, n) =>
+        mockRpcResults.title_reviews_v3 = Array.from({ length: 100 }, (_, n) =>
           reviewBy(n + 1),
         );
         mockRpcResults.title_review_count = 140;
@@ -5909,7 +5909,7 @@ describe('the immersive title page (experiment)', () => {
           ...reviewBy(n + 1),
           score: String((n % 9) + 1),
         }));
-        mockRpcResults.title_reviews_v2 = () =>
+        mockRpcResults.title_reviews_v3 = () =>
           full ? [...ninetyNine, { ...reviewBy(100), score: '9.9' }] : ninetyNine;
         mockRpcResults.title_review_count = 99;
         mockRpcResults.set_review_helpful = { helpful_count: 1, viewer_helpful: true };
@@ -5932,7 +5932,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('keeps Following as a filter inside the sheet', async () => {
-        mockRpcResults.title_reviews_v2 = (args: { p_sort: string }) =>
+        mockRpcResults.title_reviews_v3 = (args: { p_sort: string }) =>
           args.p_sort === 'following' ? [reviewBy(7)] : [reviewBy(1), reviewBy(2)];
         mockRpcResults.title_review_count = 2;
         const view = await open();
@@ -5945,7 +5945,7 @@ describe('the immersive title page (experiment)', () => {
 
       it('pins your own review at the top of the sheet, with Edit', async () => {
         withNote('public');
-        mockRpcResults.title_reviews_v2 = [
+        mockRpcResults.title_reviews_v3 = [
           reviewBy(1),
           {
             ...reviewBy(9),
@@ -6418,7 +6418,7 @@ describe('reviews on a whole show', () => {
   };
   const reviewReadsFor = () =>
     mockRpc.mock.calls
-      .filter(([fn]) => fn === 'title_reviews_v2' || fn === 'title_review_count')
+      .filter(([fn]) => fn === 'title_reviews_v3' || fn === 'title_review_count')
       .map(([, args]) => (args as { p_media_item_id?: string }).p_media_item_id);
 
   beforeEach(() => {
@@ -6445,7 +6445,7 @@ describe('reviews on a whole show', () => {
     });
 
     it('reads the reviews of the series row itself, never of its seasons', async () => {
-      mockRpcResults.title_reviews_v2 = [];
+      mockRpcResults.title_reviews_v3 = [];
       mockRpcResults.title_review_count = 0;
       await openShow();
       await waitFor(() => expect(reviewReadsFor().length).toBeGreaterThanOrEqual(2));
@@ -6453,7 +6453,7 @@ describe('reviews on a whole show', () => {
     });
 
     it('on an unranked show with no reviews, invites the first with Write a review', async () => {
-      mockRpcResults.title_reviews_v2 = [];
+      mockRpcResults.title_reviews_v3 = [];
       mockRpcResults.title_review_count = 0;
       const view = await openShow();
       await fireEvent.press(await waitFor(() => view.getByRole('tab', { name: 'Reviews' })));
@@ -6465,7 +6465,7 @@ describe('reviews on a whole show', () => {
     });
 
     it('shows a community review with its score and count, and votes Helpful on it', async () => {
-      mockRpcResults.title_reviews_v2 = [showReview];
+      mockRpcResults.title_reviews_v3 = [showReview];
       mockRpcResults.title_review_count = 1;
       mockRpcResults.set_review_helpful = { helpful_count: 3, viewer_helpful: true };
       const view = await openShow();
@@ -6489,7 +6489,7 @@ describe('reviews on a whole show', () => {
     it('lists your own show review first, with your score, and says Edit your review', async () => {
       const mine = ownShowReview();
       // The server put it second; the page leads with it.
-      mockRpcResults.title_reviews_v2 = [showReview, mine];
+      mockRpcResults.title_reviews_v3 = [showReview, mine];
       mockRpcResults.title_review_count = 2;
       const view = await openShow();
       await fireEvent.press(await waitFor(() => view.getByRole('tab', { name: 'Reviews (2)' })));
@@ -6506,7 +6506,7 @@ describe('reviews on a whole show', () => {
     });
 
     it('masks a spoiler on the show for a reader who logged only one of its seasons', async () => {
-      mockRpcResults.title_reviews_v2 = [{ ...showReview, has_spoilers: true }];
+      mockRpcResults.title_reviews_v3 = [{ ...showReview, has_spoilers: true }];
       mockRpcResults.title_review_count = 1;
       // Having seen Season 1 does not unmask the whole show: the rule is the exact item.
       tableRows.user_media = [{ user_id: 'user-1', media_item_id: 'season-zb-1' }];
@@ -6518,7 +6518,7 @@ describe('reviews on a whole show', () => {
     });
 
     it('shows that spoiler to a reader who logged the show itself', async () => {
-      mockRpcResults.title_reviews_v2 = [{ ...showReview, has_spoilers: true }];
+      mockRpcResults.title_reviews_v3 = [{ ...showReview, has_spoilers: true }];
       mockRpcResults.title_review_count = 1;
       tableRows.user_media = [{ user_id: 'user-1', media_item_id: 'series-zb' }];
       const view = await openShow();
@@ -6544,7 +6544,7 @@ describe('reviews on a whole show', () => {
         { ...credits, media_item_id: 'series-zb' },
         { ...videos, media_item_id: 'series-zb' },
       ];
-      mockRpcResults.title_reviews_v2 = [showReview];
+      mockRpcResults.title_reviews_v3 = [showReview];
       mockRpcResults.title_review_count = 1;
       const view = await openShow();
       await waitFor(() => expect(view.getByTestId('immersive-section-trailers')).toBeTruthy());
@@ -6560,7 +6560,7 @@ describe('reviews on a whole show', () => {
     });
 
     it('on a show with no reviews, keeps the section: No reviews yet, the line, Write a review', async () => {
-      mockRpcResults.title_reviews_v2 = [];
+      mockRpcResults.title_reviews_v3 = [];
       mockRpcResults.title_review_count = 0;
       const view = await openShow();
       const section = await waitFor(() => view.getByTestId('immersive-section-reviews'));
@@ -6574,7 +6574,7 @@ describe('reviews on a whole show', () => {
 
     it('shows your own show review first, with your score, and the community’s behind See all', async () => {
       const mine = ownShowReview();
-      mockRpcResults.title_reviews_v2 = [showReview, mine];
+      mockRpcResults.title_reviews_v3 = [showReview, mine];
       mockRpcResults.title_review_count = 2;
       const view = await openShow();
       const preview = within(await waitFor(() => view.getByTestId('reviews-preview')));
@@ -6590,7 +6590,7 @@ describe('reviews on a whole show', () => {
     });
 
     it('masks a spoiler in the preview for a reader who has not logged the show', async () => {
-      mockRpcResults.title_reviews_v2 = [{ ...showReview, has_spoilers: true }];
+      mockRpcResults.title_reviews_v3 = [{ ...showReview, has_spoilers: true }];
       mockRpcResults.title_review_count = 1;
       tableRows.user_media = [{ user_id: 'user-1', media_item_id: 'season-zb-2' }];
       const view = await openShow();
@@ -6621,7 +6621,7 @@ describe('reviews on a whole show', () => {
     });
 
     it('reads its own reviews, says "this season", and never asks for the show’s', async () => {
-      mockRpcResults.title_reviews_v2 = [];
+      mockRpcResults.title_reviews_v3 = [];
       mockRpcResults.title_review_count = 0;
       const view = await renderWithProviders(<TitleScreen />);
       await waitFor(() => expect(view.getByText(/^Season 1/)).toBeTruthy());
@@ -6824,7 +6824,7 @@ describe('Write a review, routed', () => {
   beforeEach(async () => {
     await hydrateTitleLayout();
     await setTitleLayout('immersive');
-    mockRpcResults.title_reviews_v2 = [];
+    mockRpcResults.title_reviews_v3 = [];
     mockRpcResults.title_review_count = 0;
     mockRpcResults.save_note = { status: 'ok', note_version: '2026-11-22T10:00:00.000Z' };
   });
@@ -6847,7 +6847,7 @@ describe('Write a review, routed', () => {
       // The sheet the ⋯ menu's Edit ranking / Add note opens, not Log another watch.
       expect(view.getByLabelText('How was it?')).toBeTruthy();
 
-      const reviewReads = mockRpc.mock.calls.filter(([fn]) => fn === 'title_reviews_v2').length;
+      const reviewReads = mockRpc.mock.calls.filter(([fn]) => fn === 'title_reviews_v3').length;
       const countReads = mockRpc.mock.calls.filter(([fn]) => fn === 'title_review_count').length;
       await fireEvent.changeText(field, 'Worth every episode.');
       await fireEvent(field, 'blur');
@@ -6863,7 +6863,7 @@ describe('Write a review, routed', () => {
       expect(sentAny(NOT_A_REVIEW)).toEqual([]);
       // And the section and its count refresh without a pull.
       await waitFor(() =>
-        expect(mockRpc.mock.calls.filter(([fn]) => fn === 'title_reviews_v2').length).toBeGreaterThan(
+        expect(mockRpc.mock.calls.filter(([fn]) => fn === 'title_reviews_v3').length).toBeGreaterThan(
           reviewReads,
         ),
       );
@@ -6878,13 +6878,13 @@ describe('Write a review, routed', () => {
 
   const reviewReadsOf = () =>
     mockRpc.mock.calls
-      .filter(([fn]) => fn === 'title_reviews_v2' || fn === 'title_review_count')
+      .filter(([fn]) => fn === 'title_reviews_v3' || fn === 'title_review_count')
       .map(([, args]) => (args as { p_media_item_id?: string }).p_media_item_id);
 
   it('shows a saved review first, at once, with the reader’s score', async () => {
     seedOwn('movie', { ranked: true });
     let saved = false;
-    mockRpcResults.title_reviews_v2 = () =>
+    mockRpcResults.title_reviews_v3 = () =>
       saved
         ? [
             {
@@ -7123,7 +7123,7 @@ describe('a title page opening', () => {
         expect.arrayContaining([
           'community_score',
           'following_score',
-          'title_reviews_v2',
+          'title_reviews_v3',
           'title_review_count',
         ]),
       );
@@ -7178,7 +7178,7 @@ describe('a title page opening', () => {
   it('sends what is drawn above the tabs before what is drawn below them', async () => {
     holdReadsOf('media_items');
     const view = await renderWithProviders(<TitleScreen />);
-    await waitFor(() => expect(mockAsked).toContain('title_reviews_v2'));
+    await waitFor(() => expect(mockAsked).toContain('title_reviews_v3'));
 
     const at = (request: string) => {
       const index = mockAsked.indexOf(request);
@@ -7199,7 +7199,7 @@ describe('a title page opening', () => {
     // The trailers, the tab's count and availability ahead of what is drawn far below.
     const above = ['media_cache:videos', 'title_review_count', 'watch-providers'];
     for (const first of above) {
-      for (const second of ['watch_events', 'title_reviews_v2']) {
+      for (const second of ['watch_events', 'title_reviews_v3']) {
         expect(at(first)).toBeLessThan(at(second));
       }
     }

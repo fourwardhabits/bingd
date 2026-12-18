@@ -53,7 +53,7 @@ beforeEach(() => {
   failWrite = false;
   release = null;
   mockRpc = jest.fn(async (name: string, args: Record<string, unknown>) => {
-    if (name === 'title_reviews_v2') {
+    if (name === 'title_reviews_v3') {
       return { data: [row(server.count, server.mine)], error: null };
     }
     if (name === 'set_review_helpful') {

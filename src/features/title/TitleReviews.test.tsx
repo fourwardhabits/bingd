@@ -49,6 +49,7 @@ const open = (
     onWrite?: () => void;
     viewerHasReview?: boolean;
     noun?: string;
+    onEditWatch?: (review: TitleReview) => void;
   } = {},
 ) =>
   renderWithProviders(
@@ -66,6 +67,7 @@ const open = (
       viewerId={VIEWER}
       failed={over.failed}
       onRetry={over.onRetry}
+      onEditWatch={over.onEditWatch}
     />,
   );
 
@@ -670,5 +672,40 @@ describe('the write-review action', () => {
     expect(empty.getByText('No reviews yet')).toBeTruthy();
     expect(empty.getByText('Be the first to review this movie.')).toBeTruthy();
     expect(empty.getByRole('button', { name: 'Write a review' })).toBeTruthy();
+  });
+});
+
+describe('a review for each watch (B403R)', () => {
+  const marty = [
+    review({ id: 'review-a', userId: 'author-m', name: 'Marty', score: 10, kind: 'title', watchNumber: 1, text: 'A: the ending', hasSpoilers: true }),
+    review({ id: 'w2', userId: 'author-m', name: 'Marty', score: 9.1, kind: 'watch', watchNumber: 2, text: 'B: kinder second time' }),
+  ];
+
+  it('draws one author’s two reviews as two cards, each with its own score, and names the later watch', async () => {
+    const view = await open({ reviews: marty });
+    const cards = view.getAllByTestId('review-card');
+    expect(cards).toHaveLength(2);
+    const scores = view.getAllByTestId('review-card-score');
+    expect(scores).toHaveLength(2);
+    expect(view.getByText(/2nd watch/)).toBeTruthy();
+    expect(view.queryAllByText(/1st watch/)).toHaveLength(0);
+  });
+
+  it('votes on each through its own kind', async () => {
+    const onToggleHelpful = jest.fn();
+    const view = await open({ reviews: marty, onToggleHelpful });
+    const second = view.getAllByTestId('review-card').find((card) => within(card).queryByText('B: kinder second time'));
+    await fireEvent.press(within(second!).getByRole('button', { name: /helpful/i }));
+    expect(onToggleHelpful.mock.calls[0]![0]).toMatchObject({ id: 'w2', kind: 'watch' });
+  });
+
+  it('lists the reader’s own watch review with Edit, which opens that watch, not the title’s review', async () => {
+    const onEditWatch = jest.fn();
+    const onWrite = jest.fn();
+    const own = review({ id: 'w9', userId: VIEWER, kind: 'watch', watchNumber: 2, text: 'Mine, second time' });
+    const view = await open({ reviews: [own, review({ id: 'b' })], onEditWatch, onWrite });
+    await fireEvent.press(view.getByLabelText('Edit your review'));
+    expect(onEditWatch).toHaveBeenCalledWith(expect.objectContaining({ id: 'w9' }));
+    expect(onWrite).not.toHaveBeenCalled();
   });
 });

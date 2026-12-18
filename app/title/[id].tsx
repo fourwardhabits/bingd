@@ -1956,7 +1956,7 @@ export default function TitleScreen() {
     // The premium interaction vocabulary, at its quietest weight: this is a selection,
     // not an achievement.
     hapticSelection();
-    setHelpful.mutate({ reviewId: review.id, helpful: !review.viewerHelpful });
+    setHelpful.mutate({ reviewId: review.id, helpful: !review.viewerHelpful, kind: review.kind });
   };
 
   /**
@@ -1985,6 +1985,8 @@ export default function TitleScreen() {
     const loading = read.isPending;
     return (
       <TitleReviews
+        // Your own watch review is edited on its watch (B403R).
+        onEditWatch={() => router.push(`/title/${id}/history` as never)}
           reviews={rows}
           loading={loading}
           sort={order}
@@ -2450,8 +2452,10 @@ export default function TitleScreen() {
    * `useTitleScore`'s client-side copy of the same band arithmetic, and only for a ranked
    * title; otherwise null, which draws no circle (D-R2). Never an invented number.
    */
+  // The title review's own row, never one of the reader's watch reviews (B403R): its score
+  // is the one recorded for its watch, so a later re-rank does not rewrite it here.
   const ownReviewRow = (helpfulReviews.data ?? reviews.data ?? []).find(
-    (review) => review.userId === profile.id,
+    (review) => review.userId === profile.id && (review.kind ?? 'title') === 'title',
   );
   const ownPublishedReview = hasReview
     ? {
