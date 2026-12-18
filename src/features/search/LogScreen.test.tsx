@@ -2582,3 +2582,129 @@ describe('requests per chip', () => {
     await waitFor(() => expect(view.getByLabelText(FILM_ROW)).toBeTruthy());
   });
 });
+
+/**
+ * **What matched is said on the row, and survives the merge** (B403Q, 2026-12-18).
+ *
+ * The adapter marks a row it found through a typed language ("MAD Telugu") or a performer's
+ * confirmed credits ("Happy Days Tamannaah"). The local pass answers first and can hold the
+ * same row without the mark, and other rows besides; the marked row keeps its mark, leads,
+ * and appears once.
+ */
+describe('matched cues on result rows', () => {
+  const local = (id: string, title: string, date: string) => ({
+    id,
+    kind: 'movie',
+    title,
+    release_date: date,
+    poster_path: null,
+    provenance: 'tmdb',
+  });
+  const remote = (id: string, title: string, date: string, match?: object) => ({
+    ...local(id, title, date),
+    genres: [],
+    runtime_minutes: null,
+    ...(match ? { match } : {}),
+  });
+  const answer = (titles: unknown[]) => ({ titles, people: [], page: 1, totalPages: 1 });
+
+  it('a typed language is on the row, and the confirmed hit leads the local rows, once', async () => {
+    mockRpc.mockImplementation((fn: string) =>
+      fn === 'search_titles'
+        ? Promise.resolve({
+            data: [local('madness', 'Madness', '2015-01-01'), local('mad-te', 'MAD', '2023-10-06')],
+            error: null,
+          })
+        : Promise.resolve({ data: [], error: null }),
+    );
+    mockSearchProvider.mockResolvedValue(
+      answer([remote('mad-te', 'MAD', '2023-10-06', { language: 'te' }), remote('mad-2016', 'Mad', '2016-08-01')]),
+    );
+    const view = await search('mad telugu');
+
+    await waitFor(() => expect(view.getByLabelText('MAD, 2023, Telugu')).toBeTruthy(), { timeout: 3_000 });
+    // Its order is proven on the hook (use-title-search.test.ts): FlashList recycles cells, so
+    // in this renderer a row that moves up keeps its old cell and the tree is not the drawn order.
+    expect(view.getAllByLabelText(/^MAD, 2023/)).toHaveLength(1);
+    expect(view.getByLabelText('Madness, 2015')).toBeTruthy();
+    expect(view.getByLabelText('Mad, 2016')).toBeTruthy();
+
+    await fireEvent.press(view.getByRole('button', { name: 'Movies' }));
+    await waitFor(() => expect(view.getByLabelText('MAD, 2023, Telugu')).toBeTruthy());
+    expect(view.getAllByLabelText(/^MAD, 2023/)).toHaveLength(1);
+  });
+
+  it('a confirmed performer is on the row: "Happy Days Tamannaah"', async () => {
+    mockRpc.mockImplementation((fn: string) =>
+      fn === 'search_titles'
+        ? Promise.resolve({ data: [local('happy-days-tv', 'Happy Days', '1974-01-15')], error: null })
+        : Promise.resolve({ data: [], error: null }),
+    );
+    mockSearchProvider.mockResolvedValue(
+      answer([remote('happy-days-te', 'Happy Days', '2007-10-02', { person: 'Tamannaah Bhatia' })]),
+    );
+    const view = await search('happy days tamannaah');
+
+    await waitFor(() => expect(view.getByLabelText('Happy Days, 2007, With Tamannaah Bhatia')).toBeTruthy(), {
+      timeout: 3_000,
+    });
+    expect(view.getByLabelText('Happy Days, 1974')).toBeTruthy();
+  });
+
+  it('a performer and a language: "Nani Telugu"', async () => {
+    mockSearchProvider.mockResolvedValue(
+      answer([remote('jersey', 'Jersey', '2019-04-19', { person: 'Nani', language: 'te' })]),
+    );
+    const view = await search('nani telugu');
+    await waitFor(() => expect(view.getByLabelText('Jersey, 2019, With Nani · Telugu')).toBeTruthy(), {
+      timeout: 3_000,
+    });
+  });
+});
+
+describe('relationships for hidden members', () => {
+  it('a chip with no members never looks up follow state, even for members it has cached', async () => {
+    const person = (id: string, username: string, name: string) => ({
+      id,
+      username,
+      display_name: name,
+      avatar_path: null,
+      visibility: 'public',
+    });
+    mockRpc.mockImplementation((fn: string, args: { p_query?: string }) => {
+      if (fn === 'search_titles') return Promise.resolve({ data: [film], error: null });
+      if (fn === 'search_users') {
+        return Promise.resolve({
+          data: args.p_query === 'deanna' ? [person('u-d', 'deanna', 'Deanna Troi')] : [person('u-a', 'anna', 'Anna Rivers')],
+          error: null,
+        });
+      }
+      // Deanna's follow state fails, so it is not cached: the next observer would ask again.
+      if (fn === 'follow_state_with') {
+        const ids = (args as unknown as { p_user_ids: string[] }).p_user_ids;
+        return Promise.resolve(
+          ids.includes('u-d') ? { data: null, error: { message: 'offline' } } : { data: [], error: null },
+        );
+      }
+      return Promise.resolve({ data: { status: 'ok' }, error: null });
+    });
+    const forDeanna = () =>
+      callsTo('follow_state_with').filter(([, a]) => (a as { p_user_ids: string[] }).p_user_ids.includes('u-d'));
+    const view = await renderWithProviders(<LogScreen />);
+    // The app's client keeps a member list for minutes after it is off screen; this test
+    // client drops it at once (gcTime 0). Keep that one cache as the app does.
+    view.client.setQueryDefaults(['user-search'], { gcTime: 5 * 60_000 });
+    await fireEvent.changeText(view.getByLabelText('Search'), 'deanna');
+    await waitFor(() => expect(forDeanna().length).toBeGreaterThan(0));
+    await fireEvent.changeText(view.getByLabelText('Search'), 'anna');
+    await waitFor(() => expect(view.getByLabelText(FILM_ROW)).toBeTruthy());
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const before = forDeanna().length;
+
+    await fireEvent.press(view.getByRole('button', { name: 'Movies' }));
+    // Back to a query whose members are cached: nothing about them is drawn under Movies.
+    await fireEvent.changeText(view.getByLabelText('Search'), 'deanna');
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(forDeanna()).toHaveLength(before);
+  });
+});

@@ -27,7 +27,7 @@ import {
 import { useRecentSearches } from '@/features/search/use-recent-searches';
 import { useScrollGatedEnd } from '@/features/search/use-scroll-gated-end';
 import { useScrollReset } from '@/features/search/use-scroll-reset';
-import { useTitleSearch, yearOf, type SearchResult } from '@/features/search/use-title-search';
+import { matchCue, useTitleSearch, yearOf, type SearchResult } from '@/features/search/use-title-search';
 import { useUserSearch, type UserResult } from '@/features/search/use-user-search';
 import { followLabel, noRelationship, useRelationships } from '@/features/profile/use-social';
 import { track } from '@/lib/analytics';
@@ -267,8 +267,11 @@ export default function LogScreen() {
   // Only where members are drawn: All and Users. Movies, TV and Cast never show one.
   const users = useUserSearch(input, profile.id, 30, filter === 'all' || filter === 'users');
   const userResults = useMemo(() => users.data ?? [], [users.data]);
+  // Only where members are drawn: a cached member list under Movies, TV or Cast is not
+  // looked up (B403Q).
+  const membersShown = filter === 'all' || filter === 'users';
   const relationships = useRelationships(
-    useMemo(() => userResults.map((user) => user.id), [userResults]),
+    useMemo(() => (membersShown ? userResults.map((user) => user.id) : []), [membersShown, userResults]),
     profile.id,
   );
 
@@ -1163,6 +1166,9 @@ function Results({
                 title={title.title}
                 year={yearOf(title.release_date)}
                 posterUri={posterUri(title.poster_path)}
+                // The matched performer or language, when the adapter matched one: the row
+                // says why it answers "Nani Telugu". The existing tertiary line, nothing new.
+                tertiary={matchCue(title.match)}
                 secondary={
                   title.kind === 'series' ? (
                     /**

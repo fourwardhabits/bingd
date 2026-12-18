@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
+import { languageName } from '@/lib/language';
 import { queryKeys } from '@/lib/query';
 import { productGenres } from '@/lib/media-metadata';
 import { supabase } from '@/lib/supabase';
@@ -38,7 +39,22 @@ export type SearchResult = {
   genres: string[];
   runtime_minutes: number | null;
   season_count?: number;
+  /** What matched, when the adapter says (see `AdapterSearchResult.match`). Shown on the row. */
+  match?: { person?: string; language?: string };
 };
+
+/**
+ * The row's cue for a matched performer or language: "With Nani · Telugu". Undefined when
+ * nothing was matched beyond the title, so an ordinary row is unchanged.
+ */
+export function matchCue(match: SearchResult['match']): string | undefined {
+  if (!match) return undefined;
+  const parts = [
+    match.person ? `With ${match.person}` : null,
+    match.language ? languageName(match.language) : null,
+  ].filter((part): part is string => Boolean(part));
+  return parts.length ? parts.join(' · ') : undefined;
+}
 
 /**
  * Long enough that a fast typist makes one request rather than eight, short enough that
@@ -424,13 +440,24 @@ export function useTitleSearch(
      * query's move ("Don", not "Don't Look Up" or "Don 2"); the rest keep local order, then
      * TMDB's. Several exact titles keep that same order among themselves, year on the row.
      */
-    const firstPage = exactFirst(
-      [
-        ...local.map((row) => remoteById.get(row.id) ?? row),
-        ...remote.filter((row) => !seen.has(row.id)),
-      ],
-      query,
-    );
+    /**
+     * **A confirmed match leads, once, with its cue** (B403Q). A row the adapter found through
+     * a typed language or a performer's confirmed credits answers the words the title alone
+     * does not, so it goes first, in the adapter's order, ahead of local rows answered first;
+     * the local copy of the same row (no cue) is not shown again.
+     */
+    const confirmed = remote.filter((row) => row.match);
+    const confirmedIds = new Set(confirmed.map((row) => row.id));
+    const firstPage = [
+      ...confirmed,
+      ...exactFirst(
+        [
+          ...local.filter((row) => !confirmedIds.has(row.id)).map((row) => remoteById.get(row.id) ?? row),
+          ...remote.filter((row) => !seen.has(row.id) && !confirmedIds.has(row.id)),
+        ],
+        query,
+      ),
+    ];
 
     // Later pages are appended as they come, less anything already on the page: TMDB's
     // pages overlap, and the exact title page 1 recovered is on its page 3 as well.

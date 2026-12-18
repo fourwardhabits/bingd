@@ -334,6 +334,35 @@ describe('useTitleSearch reaching past the local catalogue', () => {
     expect(result.current.results).toHaveLength(1);
   });
 
+  /**
+   * **A confirmed match leads, once, with what matched** (B403Q). The adapter found MAD
+   * through the typed language; the local pass, answering first, had it too, unmarked and
+   * behind a prefix match. The marked copy goes first and the local copy is not shown again.
+   */
+  it('puts a row the adapter confirmed ahead of the local rows, once, keeping its match', async () => {
+    mockRpc.mockResolvedValue({ data: [localRow('madness', 'Madness'), localRow('mad-te', 'MAD')], error: null });
+    mockSearchProvider.mockResolvedValue([
+      { ...remoteRow('mad-te', 'MAD'), match: { language: 'te' } },
+      remoteRow('mad-2016', 'Mad'),
+    ]);
+
+    const { result } = await renderHook(() => useTitleSearch('mad telugu'));
+    await settle();
+
+    await waitFor(() => expect(result.current.results.map((row) => row.id)).toEqual(['mad-te', 'madness', 'mad-2016']));
+    expect(result.current.results[0]?.match).toEqual({ language: 'te' });
+  });
+
+  it('keeps the usual order when nothing was confirmed', async () => {
+    mockRpc.mockResolvedValue({ data: [localRow('madness', 'Madness'), localRow('mad-te', 'MAD')], error: null });
+    mockSearchProvider.mockResolvedValue([remoteRow('mad-te', 'MAD'), remoteRow('mad-2016', 'Mad')]);
+
+    const { result } = await renderHook(() => useTitleSearch('mad telugu'));
+    await settle();
+
+    await waitFor(() => expect(result.current.results.map((row) => row.id)).toEqual(['madness', 'mad-te', 'mad-2016']));
+  });
+
   it('reports a rate limit without throwing away the local results', async () => {
     mockRpc.mockResolvedValue({ data: [localRow('local-1', 'Dune')], error: null });
     mockSearchProvider.mockRejectedValue(new AdapterError('BG429', 'slow down'));
