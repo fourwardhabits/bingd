@@ -19,10 +19,7 @@ import { AwardsSheet } from '@/features/awards/AwardsSheet';
 import { ProfileAwards } from '@/features/awards/ProfileAwards';
 import { useLoggedCollection } from '@/features/collection/use-collection';
 import { shouldMask, useWatched } from '@/features/collection/use-watched';
-import {
-  activityMetadata,
-  activitySentence,
-} from '@/features/feed/activity';
+import { activityMetadata, activitySentence, watchLabel } from '@/features/feed/activity';
 import { CommentSheet } from '@/features/feed/CommentSheet';
 import { useCommentCounts } from '@/features/feed/use-comments';
 import { feedItems, useActorActivity, type FeedItem } from '@/features/feed/use-feed';
@@ -642,7 +639,7 @@ export default function PublicProfileScreen() {
                   sharpest of the three names one object had. */}
               <SectionHeader title="Reviews" size="large" />
               {notes.data.map((entry) => (
-                <View key={`${entry.mediaItemId}-${entry.updatedAt}`} style={styles.note}>
+                <View key={entry.id} style={styles.note}>
                   <TitleRow
                     title={
                       compactName({
@@ -652,6 +649,8 @@ export default function PublicProfileScreen() {
                       }) ?? entry.title
                     }
                     posterUri={posterUri(entry.posterPath)}
+                    // Which watch a review was written at, when there is more than one (B403R).
+                    secondary={watchLabel(entry.watchNumber) ?? undefined}
                     onPress={() => router.push(`/title/${entry.mediaItemId}`)}
                   />
                   <View style={styles.noteBody}>
@@ -687,7 +686,12 @@ export default function PublicProfileScreen() {
                     {!isSelf ? (
                       <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel={`Report this review of ${entry.title}`}
+                        accessibilityLabel={[
+                          `Report this review of ${entry.title}`,
+                          watchLabel(entry.watchNumber),
+                        ]
+                          .filter(Boolean)
+                          .join(', ')}
                         accessibilityHint="Tells whoever runs bingd about this review"
                         onPress={() => setReportingReview(entry.id)}
                         hitSlop={

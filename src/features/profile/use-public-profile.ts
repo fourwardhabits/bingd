@@ -188,6 +188,11 @@ export type ProfileNote = {
   note: string;
   hasSpoilers: boolean;
   updatedAt: string | null;
+  /**
+   * Which viewing the review was written at (B403R). A watch review's `id` is its
+   * `watch_events` id, which is also its report subject. Null on an older server.
+   */
+  watchNumber: number | null;
 };
 
 /**
@@ -204,11 +209,14 @@ export function useProfileNotes(userId: string | null) {
     queryKey: ['profile-notes', userId],
     enabled: Boolean(userId),
     queryFn: async (): Promise<ProfileNote[]> => {
-      const { data, error } = await supabase.rpc('public_notes', {
-        p_user_ids: [userId],
-        p_media_item_ids: null,
-        p_limit: 50,
-      });
+      // A review for each watch (B403R): the title review and each shared watch review,
+      // public only. An older server without it answers the title reviews, as before.
+      const args = { p_user_ids: [userId], p_media_item_ids: null, p_limit: 50 };
+      let read = await supabase.rpc('public_reviews_v2', args);
+      if (read.error?.code === 'PGRST202' || read.error?.code === '42883') {
+        read = await supabase.rpc('public_notes', args);
+      }
+      const { data, error } = read;
       if (error) throw error;
 
       const notes = (data ?? []) as {
@@ -217,6 +225,7 @@ export function useProfileNotes(userId: string | null) {
         note: string;
         has_spoilers: boolean;
         updated_at: string | null;
+        watch_number?: number | null;
       }[];
       if (!notes.length) return [];
 
@@ -253,6 +262,7 @@ export function useProfileNotes(userId: string | null) {
             note: note.note,
             hasSpoilers: note.has_spoilers,
             updatedAt: note.updated_at,
+            watchNumber: note.watch_number ?? null,
           };
         })
         .filter(Boolean) as ProfileNote[];

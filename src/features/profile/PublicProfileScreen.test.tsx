@@ -39,6 +39,14 @@ jest.mock('@/lib/supabase', () => ({
   supabase: {
     rpc: (name: string, args: Record<string, unknown>) => {
       mockRpcCalls.push({ name, args });
+      // An older server by default: without `public_reviews_v2` (20261218000100) the shelf
+      // reads `public_notes`, as the installed clients do. A test that sets it opts in.
+      if (name === 'public_reviews_v2' && !(name in mockRpcResults) && !mockRpcErrors[name]) {
+        return Promise.resolve({
+          data: null,
+          error: { code: 'PGRST202', message: 'no such function' },
+        });
+      }
       const error = mockRpcErrors[name] ?? null;
       return Promise.resolve({ data: error ? null : (mockRpcResults[name] ?? null), error });
     },
@@ -697,6 +705,63 @@ describe('their notes', () => {
    * private word over the public thing and was the sharpest of the three names one
    * object had.
    */
+  describe('a review for each watch (B403R)', () => {
+    const a = {
+      ...note,
+      kind: 'title',
+      watch_event_id: 'w1',
+      watch_number: 1,
+      note: 'A: the ending',
+      has_spoilers: false,
+      score: 10,
+      helpful_count: 1,
+      viewer_helpful: false,
+      feed_event_id: 'post-1',
+    };
+    const b = {
+      ...a,
+      id: 'w2',
+      kind: 'watch',
+      watch_event_id: 'w2',
+      watch_number: 2,
+      note: 'B: kinder second time',
+      score: 9.1,
+      helpful_count: 0,
+      feed_event_id: 'post-2',
+      updated_at: '2026-12-18T00:00:00Z',
+    };
+
+    it('lists A and B from one author, each with its own text, B marked as the 2nd watch', async () => {
+      mockRpcResults.public_reviews_v2 = [b, a];
+      const view = await open();
+      await waitFor(() => expect(view.getByText('B: kinder second time')).toBeTruthy());
+      expect(view.getByText('A: the ending')).toBeTruthy();
+      expect(view.getByText('2nd watch')).toBeTruthy();
+      expect(mockRpcCalls.find((call) => call.name === 'public_reviews_v2')?.args).toEqual({
+        p_user_ids: ['anna-id'],
+        p_media_item_ids: null,
+        p_limit: 50,
+      });
+    });
+
+    it('reports B by its own watch id, and A by its review id', async () => {
+      mockRpcResults.public_reviews_v2 = [b, a];
+      const view = await open();
+      await waitFor(() => expect(view.getByText('B: kinder second time')).toBeTruthy());
+
+      await fireEvent.press(view.getByLabelText('Report this review of Inception, 2nd watch'));
+      await fireEvent.press(view.getByText('Sexual content'));
+      await waitFor(() =>
+        expect(mockRpcCalls.filter((call) => call.name === 'report')).toHaveLength(1),
+      );
+      expect(mockRpcCalls.find((call) => call.name === 'report')?.args).toMatchObject({
+        p_subject_type: 'review',
+        p_subject_id: 'w2',
+      });
+      expect(view.getByLabelText('Report this review of Inception')).toBeTruthy();
+    });
+  });
+
   it('heads the section Reviews, not Notes', async () => {
     mockRpcResults.public_notes = [note];
     const view = await open();
@@ -1556,7 +1621,7 @@ describe('social links', () => {
  * same components, two sizes. "Profile headings serving the same purpose must match", so
  * every section here is asked for by its role and drawn in `sectionHeading`.
  */
-describe('the headings on somebody else\'s profile', () => {
+describe("the headings on somebody else's profile", () => {
   it('are section headings, the size the Profile tab draws', async () => {
     tableRows.rankings = [ranking('m1', 'Dune', 1)];
     const view = await open();
