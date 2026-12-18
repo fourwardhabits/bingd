@@ -59,13 +59,22 @@ export function memberQuery(query: string): { text: string; leads: boolean } {
  * `can_view_profile` — so a shared key would be a leak. It is keyed by the query
  * *and* the viewer for exactly that reason.
  */
-export function useUserSearch(query: string, viewerId: string, limit = 10) {
+export function useUserSearch(
+  query: string,
+  viewerId: string,
+  limit = 10,
+  /**
+   * False while Search is narrowed to a chip that draws no members (Movies, TV, Cast), so
+   * the RPC is not spent on a list nobody can see (B403Q, 2026-12-18).
+   */
+  active = true,
+) {
   // `search_users` matches handles as they are stored, which is without the `@`.
   const trimmed = memberQuery(query).text;
 
   return useQuery({
     queryKey: ['user-search', viewerId, trimmed, limit],
-    enabled: trimmed.length > 0,
+    enabled: active && trimmed.length > 0,
     // A list that blinks on every keystroke reads as slower than one that lags a beat
     // behind — the same choice `useTitleSearch` makes.
     placeholderData: keepPreviousData,

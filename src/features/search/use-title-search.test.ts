@@ -404,13 +404,15 @@ describe('useTitleSearch reaching past the local catalogue', () => {
     expect(mockSearchProvider.mock.calls).toEqual([['network', 20, 1]]);
   });
 
-  it('spends nothing on the provider when the screen draws no titles', async () => {
+  it('spends nothing on either pass when the screen draws no titles', async () => {
     const { result } = await renderHook(() => useTitleSearch('leonardo', { wide: false }));
     await wait(1000);
 
-    // The local pass still runs: it is a table read, and switching back to All uses it.
-    expect(mockRpc).toHaveBeenCalled();
+    // Neither pass: Users and Cast draw no title (B403Q). Back on All the query is asked for.
+    expect(mockRpc).not.toHaveBeenCalled();
     expect(mockSearchProvider).not.toHaveBeenCalled();
+    // Still not idle, so the chips stay on screen.
+    expect(result.current.idle).toBe(false);
     expect(result.current.providerFailed).toBe(false);
     expect(result.current.providerRateLimited).toBe(false);
   });

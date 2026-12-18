@@ -244,7 +244,8 @@ export default function LogScreen() {
     loadMorePages,
     retryMorePages,
   } = useTitleSearch(input, {
-    // No title rows are drawn under Users or Cast, so no provider request is spent on them.
+    // No title rows are drawn under Users or Cast, so neither the catalogue nor the provider
+    // is asked there.
     wide: filter !== 'users' && filter !== 'cast',
   });
 
@@ -263,7 +264,8 @@ export default function LogScreen() {
   // Always the server's ceiling. The cap that matters is a display one, applied below,
   // and asking for ten and then for thirty when See all is pressed would make the
   // expansion a second round trip that can fail.
-  const users = useUserSearch(input, profile.id, 30);
+  // Only where members are drawn: All and Users. Movies, TV and Cast never show one.
+  const users = useUserSearch(input, profile.id, 30, filter === 'all' || filter === 'users');
   const userResults = useMemo(() => users.data ?? [], [users.data]);
   const relationships = useRelationships(
     useMemo(() => userResults.map((user) => user.id), [userResults]),

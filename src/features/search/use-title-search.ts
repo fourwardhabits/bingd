@@ -166,12 +166,13 @@ export function useTitleSearch(
   input: string,
   {
     /**
-     * Whether the provider pass may run at all.
+     * Whether either pass may run at all.
      *
-     * False while Search is narrowed to Users or Cast, where no title row is drawn: the
-     * local pass is a table read and costs nothing worth saving, but a provider pass there
-     * spent a TMDB request against the reader's hourly ceiling on every name they typed,
-     * for a list nobody could see (2026-09-13).
+     * False while Search is narrowed to Users or Cast, where no title row is drawn. A
+     * provider pass there spent a TMDB request against the reader's hourly ceiling on every
+     * name they typed, for a list nobody could see (2026-09-13); the local pass spent two
+     * catalogue round trips on it too (B403Q, 2026-12-18). Back on All, Movies or TV the
+     * query on screen is asked for as usual, from the cache when it was asked before.
      */
     wide = true,
   }: { wide?: boolean } = {},
@@ -181,7 +182,8 @@ export function useTitleSearch(
 
   const result = useQuery({
     queryKey: queryKeys.search(query),
-    enabled,
+    // `idle` below stays about the length alone: Users and Cast still show their chips.
+    enabled: enabled && wide,
     placeholderData: keepPreviousData,
     // The catalogue is a table on the server; the same query a minute later has the same
     // answer. Refetching it costs a round trip and changes nothing.

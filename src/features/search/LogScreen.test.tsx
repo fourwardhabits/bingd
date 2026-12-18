@@ -2523,3 +2523,62 @@ describe('the search field', () => {
     expect(site.insideParent).toBe(true);
   });
 });
+
+/**
+ * **A chip reads only what it draws** (B403Q, 2026-12-18).
+ *
+ * Movies and TV draw titles and no members, so they never ask `search_users`; Users and
+ * Cast draw no titles, so they never ask `search_titles`. Each was a round trip on every
+ * settled query for a list nobody could see.
+ */
+describe('requests per chip', () => {
+  const queried = (fn: string, term: string) =>
+    callsTo(fn).filter(([, args]) => (args as { p_query?: string }).p_query === term);
+
+  it('Movies searches titles and never members', async () => {
+    const view = await search('inception');
+    await waitFor(() => expect(view.getByLabelText(FILM_ROW)).toBeTruthy());
+    await fireEvent.press(view.getByRole('button', { name: 'Movies' }));
+    await fireEvent.changeText(view.getByLabelText('Search'), 'inceptio');
+
+    await waitFor(() => expect(queried('search_titles', 'inceptio')).toHaveLength(1));
+    // Past both debounces, so a members search would have been made by now.
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(queried('search_users', 'inceptio')).toHaveLength(0);
+  });
+
+  it('Users searches members and never the catalogue', async () => {
+    const view = await search('inception');
+    await waitFor(() => expect(view.getByLabelText(FILM_ROW)).toBeTruthy());
+    await fireEvent.press(view.getByRole('button', { name: 'Users' }));
+    await fireEvent.changeText(view.getByLabelText('Search'), 'annabel');
+
+    await waitFor(() => expect(queried('search_users', 'annabel')).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(queried('search_titles', 'annabel')).toHaveLength(0);
+  });
+
+  it('Cast searches performers and neither the catalogue nor members', async () => {
+    const view = await search('inception');
+    await waitFor(() => expect(view.getByLabelText(FILM_ROW)).toBeTruthy());
+    await fireEvent.press(view.getByRole('button', { name: 'Cast' }));
+    await fireEvent.changeText(view.getByLabelText('Search'), 'zendaya');
+
+    await waitFor(() => expect(mockSearchCast).toHaveBeenCalled(), { timeout: 2_000 });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(queried('search_titles', 'zendaya')).toHaveLength(0);
+    expect(queried('search_users', 'zendaya')).toHaveLength(0);
+  });
+
+  it('back on All, both are asked for the query on screen', async () => {
+    const view = await search('inception');
+    await waitFor(() => expect(view.getByLabelText(FILM_ROW)).toBeTruthy());
+    await fireEvent.press(view.getByRole('button', { name: 'Users' }));
+    await fireEvent.changeText(view.getByLabelText('Search'), 'inceptio');
+    await waitFor(() => expect(queried('search_users', 'inceptio')).toHaveLength(1));
+    await fireEvent.press(view.getByRole('button', { name: 'All' }));
+
+    await waitFor(() => expect(queried('search_titles', 'inceptio')).toHaveLength(1));
+    await waitFor(() => expect(view.getByLabelText(FILM_ROW)).toBeTruthy());
+  });
+});
