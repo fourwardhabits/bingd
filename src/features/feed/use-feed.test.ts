@@ -1641,7 +1641,8 @@ describe('a rewatch keeps each post at its own viewing', () => {
     expect(byId.get('post-1')?.note).toEqual({ text: 'A: the ending', hasSpoilers: true });
     expect(byId.get('post-2')?.note).toEqual({ text: 'B: kinder second time', hasSpoilers: false });
     const asked = rpcCalls.find((call) => call.name === 'watch_reviews_for_posts');
-    expect(asked?.args).toEqual({ p_event_ids: ['post-2'] });
+    // One read for the page's posts of one viewing: the rewatch's and the first ranking's.
+    expect(asked?.args).toEqual({ p_event_ids: ['post-2', 'post-1'] });
   });
 
   it('shows no text on a rewatch post whose viewing is private (C)', async () => {
@@ -1657,10 +1658,33 @@ describe('a rewatch keeps each post at its own viewing', () => {
     expect(byId.get('post-1')?.note?.text).toBe('A: the ending');
   });
 
-  it('asks nothing extra when the page has no rewatch post', async () => {
+  it('shows a shared first viewing’s review on the first post, when there is no title review', async () => {
+    mockFeedRows = [posted('post-2', 9.1, 'loved', 'w2'), posted('post-1', 10, 'loved')];
+    mockNoteRows = [];
+    mockWatchReviewRows = [
+      { event_id: 'post-1', watch_event_id: 'w1', note: 'First: shared', has_spoilers: true },
+      { event_id: 'post-2', watch_event_id: 'w2', note: 'B: kinder second time', has_spoilers: false },
+    ];
+
+    const byId = new Map((await load()).map((item) => [item.id, item]));
+    expect(byId.get('post-1')?.note).toEqual({ text: 'First: shared', hasSpoilers: true });
+    expect(byId.get('post-2')?.note?.text).toBe('B: kinder second time');
+    // One batched read for the page's ranking posts.
+    const asked = rpcCalls.filter((call) => call.name === 'watch_reviews_for_posts');
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.args).toEqual({ p_event_ids: ['post-2', 'post-1'] });
+  });
+
+  it('never puts a watch review over the title review on the first post', async () => {
     mockFeedRows = [posted('post-1', 10, 'loved')];
-    await load();
-    expect(rpcCalls.find((call) => call.name === 'watch_reviews_for_posts')).toBeUndefined();
+    mockNoteRows = [
+      { user_id: 'user-1', media_item_id: 'film-1', note: 'A: the ending', has_spoilers: true },
+    ];
+    mockWatchReviewRows = [
+      { event_id: 'post-1', watch_event_id: 'w1', note: 'First: shared', has_spoilers: false },
+    ];
+
+    expect((await only()).note).toEqual({ text: 'A: the ending', hasSpoilers: true });
   });
 
   it('keeps public watch tags on the first post and gives none to the rewatch post', async () => {

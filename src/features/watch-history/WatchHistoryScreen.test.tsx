@@ -260,6 +260,8 @@ describe('Watch History — a historical feed of this title (founder QA, 2026-09
       note: 'With popcorn.',
       // Companions unchanged: absent leaves them.
       companionIds: undefined,
+      // The note this editor opened on (none), which the server must still hold (B403R).
+      expectedNote: null,
     });
     expect(mockSaveNote).not.toHaveBeenCalled();
     // The date was not touched, so it is not rewritten, and nothing is re-ranked.

@@ -5688,6 +5688,30 @@ describe('the immersive title page (experiment)', () => {
         await waitFor(() => expect(view.getByLabelText('How was it?')).toBeTruthy());
       });
 
+      it('opens Watch History on the watch your own watch review belongs to (B403R)', async () => {
+        mockRpcResults.title_reviews_v3 = [
+          reviewBy(1),
+          {
+            ...reviewBy(8),
+            id: 'w2',
+            kind: 'watch',
+            watch_event_id: 'w2',
+            watch_number: 2,
+            user_id: 'user-1',
+            note: 'B: kinder second time',
+          },
+        ];
+        mockRpcResults.title_review_count = 2;
+        const view = await open();
+        await waitFor(() => expect(view.getByText('B: kinder second time')).toBeTruthy());
+        // Edit is on your own cards in See all; B is the only one of yours here.
+        await fireEvent.press(view.getByRole('button', { name: 'See all 2 reviews' }));
+        const edits = await waitFor(() => view.getAllByTestId('edit-review'));
+        expect(edits).toHaveLength(1);
+        await fireEvent.press(edits[0]!);
+        expect(mockPush).toHaveBeenCalledWith('/title/film-1/history?edit=w2');
+      });
+
       /**
        * QA1114-REVIEWS §2: the own card's score is the RPC row's — the number every other
        * reader sees — and not the page's own band arithmetic, even where they differ.

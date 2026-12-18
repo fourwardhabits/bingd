@@ -86,7 +86,7 @@ const EMPTY_PLACEMENTS: Placement[] = [];
 const EMPTY_PEOPLE: Person[] = [];
 
 export default function WatchHistoryScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, edit: editParam } = useLocalSearchParams<{ id: string; edit?: string }>();
   const router = useRouter();
   const mediaItemId = String(id ?? '');
   const profile = useCurrentProfile();
@@ -97,6 +97,18 @@ export default function WatchHistoryScreen() {
   const people = useTaggablePeople(userId);
 
   const [editingId, setEditingId] = useState<string | null>(null);
+  /**
+   * **Opened on one watch** (B403R): the title page's Edit on your own watch review names
+   * the watch (`?edit=`). Its editor opens once this screen's rows have loaded, and only if
+   * the watch is here; a watch that is gone opens nothing.
+   */
+  const editRequest = useRef<string | null>(typeof editParam === 'string' ? editParam : null);
+  useEffect(() => {
+    const wanted = editRequest.current;
+    if (!wanted || !history.data) return;
+    editRequest.current = null;
+    if (history.data.events.some((event) => event.id === wanted)) setEditingId(wanted);
+  }, [history.data]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -288,14 +300,17 @@ export default function WatchHistoryScreen() {
       }
       // A refused date stops here: the note and companions are not written behind it.
       if (edit.details && !results.some((result) => result.outcome === 'failed')) {
-        results.push(
-          await setWatchDetails({
-            operationId: newOperationId(),
-            watchEventId: eventId,
-            note: edit.details.note,
-            companionIds: edit.details.companionIds,
-          }),
-        );
+        const details = await setWatchDetails({
+          operationId: newOperationId(),
+          watchEventId: eventId,
+          note: edit.details.note,
+          companionIds: edit.details.companionIds,
+          expectedNote: edit.details.expectedNote,
+        });
+        results.push(details);
+        // Changed on another device since this editor opened: nothing was written, and the
+        // card is re-read so the reader sees what is there now. The draft stays.
+        if (details.outcome === 'failed' && details.conflict) shareStale = true;
       }
       /**
        * Then, only when everything above landed, **this watch's own review** (B403R): shared

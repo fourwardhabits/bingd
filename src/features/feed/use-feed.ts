@@ -1007,14 +1007,18 @@ async function hydrate(rows: FeedRow[]): Promise<FeedItem[]> {
       (item.type === 'title_ranked' ||
         (item.type === 'ranking_batch' && (item.rankedCount ?? 1) === 1)),
   );
-  const [, , , , watchScores] = await Promise.all([
+  // The posts of one viewing: a rewatch's, and a first ranking's (which names no watch).
+  const perWatch = watched.filter((item) => item.isRewatch || item.type === 'title_ranked');
+  const [, , , , watchScores, watchReviews] = await Promise.all([
     attachNotes(titleLevel),
     attachCompanions(titleLevel),
     attachScores(ranked),
     attachFollowPeople(follows),
     readWatchScores(ranked),
-    attachWatchReviews(watched.filter((item) => item.isRewatch)),
+    readWatchReviews(perWatch),
   ]);
+  // After the title notes, because a title review is never replaced by a watch's.
+  applyWatchReviews(perWatch, watchReviews);
   // After the live scores, because a superseded viewing's frozen score replaces them.
   applyWatchScores(ranked, watchScores);
 
@@ -1077,30 +1081,37 @@ async function attachNotes(items: FeedItem[]) {
 type WatchReviewRow = { event_id: string; note: string; has_spoilers: boolean };
 
 /**
- * **A rewatch post carries its own viewing's review** (B403R, founder, 2026-12-18).
+ * **A post of one viewing carries that viewing's own review** (B403R, founder, 2026-12-18).
  *
- * The title's review stays on the title-level posts, as `attachNotes` puts it. A rewatch
- * post shows only what its author shared about that viewing, read by event id, so B's
- * post never shows A's text and a private C's post shows none. Public only: the server
- * answers no private viewing, the author's own included.
+ * A rewatch post shows only what its author shared about that viewing, read by event id,
+ * so B's post never shows A's text and a private C's post shows none. The first ranking's
+ * post, which names no watch, is the first watch's: it shows that viewing's shared review
+ * only when the title has no public review for `attachNotes` to put there. Public only: the
+ * server answers no private viewing, the author's own included.
  *
- * In the same `Promise.all` as the other reads, and only when the page has a rewatch post,
- * so it adds no wait. A failed read, or a server without the function, leaves the post
- * without text, as before.
+ * One batched read for the page, in the same `Promise.all` as the others, so it adds no
+ * wait. A failed read, or a server without the function, leaves the posts as before.
  */
-async function attachWatchReviews(items: FeedItem[]) {
+async function readWatchReviews(items: FeedItem[]): Promise<WatchReviewRow[]> {
   const ids = items.map((item) => item.id).slice(0, 50);
-  if (!ids.length) return;
+  if (!ids.length) return [];
   try {
     const { data, error } = await supabase.rpc('watch_reviews_for_posts', { p_event_ids: ids });
-    if (error || !Array.isArray(data)) return;
-    const byEvent = new Map((data as WatchReviewRow[]).map((row) => [row.event_id, row]));
-    for (const item of items) {
-      const row = byEvent.get(item.id);
-      if (row) item.note = { text: row.note, hasSpoilers: row.has_spoilers };
-    }
+    if (error || !Array.isArray(data)) return [];
+    return data as WatchReviewRow[];
   } catch {
     // An enrichment: a thrown read must not take the page down with it.
+    return [];
+  }
+}
+
+function applyWatchReviews(items: FeedItem[], rows: readonly WatchReviewRow[]) {
+  const byEvent = new Map(rows.map((row) => [row.event_id, row]));
+  for (const item of items) {
+    const row = byEvent.get(item.id);
+    if (!row) continue;
+    // A rewatch post never carries the title's review; any other keeps the one it has.
+    if (item.isRewatch || !item.note) item.note = { text: row.note, hasSpoilers: row.has_spoilers };
   }
 }
 

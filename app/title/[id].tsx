@@ -1988,7 +1988,11 @@ export default function TitleScreen() {
     return (
       <TitleReviews
         // Your own watch review is edited on its watch (B403R).
-        onEditWatch={() => router.push(`/title/${id}/history` as never)}
+        // Your own watch review's Edit opens that watch's own editor (B403R): its id is the
+          // watch's id, which Watch History opens once its rows have loaded.
+          onEditWatch={(review) =>
+            router.push(`/title/${id}/history?edit=${encodeURIComponent(review.id)}` as never)
+          }
           reviews={rows}
           loading={loading}
           sort={order}

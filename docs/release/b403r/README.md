@@ -116,6 +116,12 @@ Recorded before the first product edit, as the challenge asked.
   following share fails too. An installed client sends none and is applied as before.
 - R29 A shared first viewing's review reaches the first ranking's post, which names no
   watch (`_watch_post`), through `watch_reviews_for_posts`.
+- R30 Title page: Edit on your own watch review (See all) routes to
+  `/title/:id/history?edit=<watch id>`; Watch History opens that watch's own editor, with
+  its own text, once its rows load; a watch that is not there opens nothing. The editor
+  sends the note it opened on with its details (R28); a conflict keeps the draft, writes
+  nothing and shares nothing. The feed asks once per page for its posts of one viewing
+  (rewatch and first ranking) and fills a first post only where there is no title review.
 - R25 Reporting a shared watch review resolves its author (`report('review', watch id)`);
   a private viewing answers exactly like a missing one (P0002), and your own is refused
   (22023). Rollback restores 20260929000100's `report()` verbatim; filed reports stay.

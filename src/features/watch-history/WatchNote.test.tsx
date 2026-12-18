@@ -272,6 +272,8 @@ describe('Edit watch → Note edits this watch’s own note', () => {
     expect(pg().rpcCalls[0]?.name).toBe('set_watch_details');
     expect(Object.keys(pg().rpcCalls[0]!.args).sort()).toEqual([
       'p_companion_ids',
+      // The note the editor opened on, checked under the row's lock (B403R).
+      'p_expected_note',
       'p_note',
       'p_operation_id',
       'p_watch_event_id',

@@ -21,8 +21,10 @@ import WatchHistoryScreen from '../../../app/title/[id]/history';
  */
 
 const mockBack = jest.fn();
+/** The route's params: `edit` names a watch to open, as the title page's Edit sends it. */
+let mockParams: Record<string, string> = { id: 'film-1' };
 jest.mock('expo-router', () => ({
-  useLocalSearchParams: () => ({ id: 'film-1' }),
+  useLocalSearchParams: () => mockParams,
   useRouter: () => ({
     back: mockBack,
     replace: jest.fn(),
@@ -144,6 +146,15 @@ jest.mock('@/lib/supabase', () => {
           data: null,
           error: { code: 'P0002', message: 'no such watch' },
         });
+      }
+      // The note the editor opened on, compared as the server does (B403R R28).
+      const expected = args.p_expected_note;
+      if (
+        typeof expected === 'string' &&
+        ((rows[index]!.note as string | null) ?? '') !== expected.trim()
+      ) {
+        client.rpcCalls.push({ name, args });
+        return Promise.resolve({ data: null, error: { code: '55000', message: 'note changed' } });
       }
       const note =
         typeof args.p_note === 'string' && args.p_note.trim() ? args.p_note.trim() : null;
@@ -607,5 +618,58 @@ describe('each watch shows its own review (B403R R22)', () => {
     const view = await loaded();
     expect(view.queryByText(A)).toBeNull();
     expect(card(view, 'w3').getByText(C)).toBeTruthy();
+  });
+});
+
+describe('opened on one watch, and saved against what it opened on (B403R)', () => {
+  afterEach(() => {
+    mockParams = { id: 'film-1' };
+  });
+
+  it('opens the watch the route names, with that watch’s own text, once', async () => {
+    seedThreeWatches();
+    mockParams = { id: 'film-1', edit: 'w3' };
+    const view = await loaded();
+    const editor = await waitFor(() => within(view.getByTestId('watch-editor-w3')));
+    await fireEvent.press(editor.getByLabelText(/^Note/));
+    expect(field(editor).props.value).toBe(THIRD_NOTE);
+    expect(view.queryByTestId('watch-editor-w1')).toBeNull();
+    await fireEvent.press(editor.getByRole('button', { name: 'Cancel' }));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(view.queryByTestId('watch-editor-w3')).toBeNull();
+  });
+
+  it('opens nothing when the route names a watch that is not here', async () => {
+    seedThreeWatches();
+    mockParams = { id: 'film-1', edit: 'gone' };
+    const view = await loaded();
+    expect(view.queryByTestId(/^watch-editor-/)).toBeNull();
+  });
+
+  it('refuses details saved against a note another device has since changed, and shares nothing', async () => {
+    seedThreeWatches();
+    const view = await loaded();
+    const editor = await open(view, 'w3');
+    // Device 2 saves a private Y while this editor is open on the third note.
+    const rows = pg().tables.watch_events as { id: string; note: string | null }[];
+    rows.find((row) => row.id === 'w3')!.note = 'Y: private now';
+    await fireEvent.changeText(field(editor), `${THIRD_NOTE} Again.`);
+    await fireEvent.press(shareChip(editor));
+    await save(view, 'w3');
+    await waitFor(() =>
+      expect(
+        within(view.getByTestId('watch-editor-w3')).getByText(/changed on another device/),
+      ).toBeTruthy(),
+    );
+    const details = pg().rpcCalls.find((call) => call.name === 'set_watch_details');
+    expect(details?.args).toMatchObject({ p_expected_note: THIRD_NOTE });
+    expect(pg().rpcCalls.map((call) => call.name)).not.toContain('set_watch_sharing');
+    expect(notes().w3).toBe('Y: private now');
+    // The draft stays in the editor.
+    expect(field(within(view.getByTestId('watch-editor-w3'))).props.value).toBe(
+      `${THIRD_NOTE} Again.`,
+    );
   });
 });

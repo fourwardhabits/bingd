@@ -36,7 +36,7 @@ export type WatchEdit = {
    * whole note to store on THIS watch (`watch_events.note`; null clears it);
    * `companionIds` is present only when the companions changed, and absent leaves them.
    */
-  details?: { note: string | null; companionIds?: string[] };
+  details?: { note: string | null; companionIds?: string[]; expectedNote?: string | null };
   /**
    * Present only when this watch's own review changes (B403R): shared with this spoiler
    * flag, or taken back. Written after `details`, through `set_watch_sharing`, on THIS
@@ -512,6 +512,8 @@ function WatchEditor({
    * on this `watch_event_id` only; Cancel drops it. The review is not read or written here.
    */
   const [noteDraft, setNoteDraft] = useState(() => note ?? '');
+  /** The note this editor opened on: what the server must still hold for Save to write. */
+  const [openedNote] = useState(() => normalWatchNote(note));
   const [selected, setSelected] = useState(() => companions.map((person) => person.id));
   /**
    * **This watch's own review** (B403R). Opens as saved: a shared watch shows Share on, an
@@ -537,6 +539,7 @@ function WatchEditor({
       edit.details = {
         note: nextNote,
         ...(companionsChanged ? { companionIds: selected } : {}),
+        expectedNote: openedNote,
       };
     }
     // Shared only when chosen, and only text there is: an empty note is not a review. A text
