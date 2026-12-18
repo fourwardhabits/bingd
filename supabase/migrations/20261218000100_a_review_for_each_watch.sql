@@ -260,10 +260,12 @@ as $$
         and fe.payload ->> 'watch_event_id' = w.id::text
       order by fe.created_at desc, fe.id desc
       limit 1),
-    -- The first viewing: the title's first placement.
+    -- The first viewing: the title's first placement. Never one made before this viewing
+    -- was recorded: after the real first watch is deleted, the next one is not it.
     (select rp.score from ranking_placements rp
       where rp.user_id = w.user_id and rp.media_item_id = w.media_item_id
         and rp.kind in ('first', 'import', 'backfill')
+        and rp.created_at >= w.recorded_at
         and w.id = _first_watch(w.user_id, w.media_item_id)
       order by rp.created_at, rp.id
       limit 1)
@@ -290,6 +292,7 @@ as $$
       where fe.actor_id = w.user_id and fe.media_item_id = w.media_item_id
         and fe.type = 'title_ranked'
         and not (fe.payload ? 'watch_event_id')
+        and fe.created_at >= w.recorded_at
         and w.id = _first_watch(w.user_id, w.media_item_id)
       order by fe.created_at, fe.id
       limit 1)
@@ -757,9 +760,14 @@ begin
            exists (select 1 from watch_review_helpful_votes v where v.watch_event_id = w.id and v.user_id = auth.uid())
       from feed_events fe
       join watch_events w
-        on w.id::text = fe.payload ->> 'watch_event_id'
-       and w.user_id = fe.actor_id
+        on w.user_id = fe.actor_id
        and w.media_item_id = fe.media_item_id
+       and (w.id::text = fe.payload ->> 'watch_event_id'
+            -- The first ranking's post names no watch: it is the first watch's own post
+            -- (`_watch_post`), so a shared first viewing's review reaches it.
+            or (fe.payload ->> 'watch_event_id' is null
+                and w.id = _first_watch(fe.actor_id, fe.media_item_id)
+                and _watch_post(w.id) = fe.id))
      where fe.id = any (p_event_ids)
        and fe.type = 'title_ranked'
        and w.note is not null
@@ -770,7 +778,7 @@ end;
 $$;
 
 comment on function watch_reviews_for_posts(uuid[]) is
-  'For rewatch posts: that viewing''s own shared review (20261218000100), so a card shows the review written at that watch, never the title''s. Public only, the author''s included; the feed''s can_i_view and can_view_profile. At most 50 ids.';
+  'For a post of one viewing: that viewing''s own shared review (20261218000100), so a card shows the review written at that watch, never the title''s. A rewatch post names its watch; the first ranking''s post, which names none, is the first watch''s. Public only, the author''s included; the feed''s can_i_view and can_view_profile. At most 50 ids.';
 
 revoke execute on function watch_reviews_for_posts(uuid[]) from public, anon;
 grant  execute on function watch_reviews_for_posts(uuid[]) to authenticated;
@@ -883,6 +891,76 @@ $$;
 
 comment on function report(report_subject, uuid, text, text) is
   'Files a report. The subject''s owner is resolved server-side — a comment from comments.author_id, a review from the user_media row named by user_media.id or, for a watch review (20261218000100), the watch_events row named by its id, a recommendation note from title_recommendations.sender_id — because a client-supplied owner would let anyone attribute a report to an account of their choosing. Checks that the subject exists but deliberately NOT that the caller can currently see it, so that blocking someone does not make them unable to report you. A review resolves only while its note is public; a recommendation only for its recipient, while it carries a note and is delivered (20260929000100). The per-day cap is advisory: it is counted before insert without a lock, so concurrent calls can exceed it slightly. Idempotency is not advisory — it rests on the reports_one_open_per_reporter index.';
+
+-- ---------------------------------------------------------------------------
+-- 6c. The review count counts what the list shows: title reviews and shared watch
+--     reviews, through the same source and the same visibility. Same signature.
+-- ---------------------------------------------------------------------------
+
+create or replace function title_review_count(p_media_item_id uuid)
+returns integer
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select count(*)::integer from _public_reviews(null, array[p_media_item_id]);
+$$;
+
+comment on function title_review_count(uuid) is
+  'How many reviews of this title the caller may read (20261218000100): public title reviews and shared watch reviews, through _public_reviews, the source title_reviews_v3 lists. Same visibility as the list.';
+
+-- ---------------------------------------------------------------------------
+-- 6d. set_watch_details checks the note it was opened on (a stale device's details
+--     must not overwrite a newer private note, then share it). An installed client
+--     sends no expectation and is applied as before; the new client sends the note its
+--     editor opened on ('' for none), compared under the row's lock.
+-- ---------------------------------------------------------------------------
+
+drop function if exists set_watch_details(uuid, uuid, text, uuid[]);
+
+create function set_watch_details(
+  p_operation_id   uuid,
+  p_watch_event_id uuid,
+  p_note           text,
+  p_companion_ids  uuid[] default null,
+  p_expected_note  text   default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_note text;
+begin
+  perform assert_can_write();
+
+  if not _claim_operation(p_operation_id, 'set_watch_details') then
+    return jsonb_build_object('status', 'already_applied');
+  end if;
+
+  select we.note into v_note from watch_events we
+   where we.id = p_watch_event_id and we.user_id = auth.uid()
+     for update;
+  if not found then
+    raise exception 'no such watch' using errcode = 'P0002';
+  end if;
+
+  -- Raised inside the claim, so the claim rolls back with it and a retry is judged again.
+  if p_expected_note is not null
+     and coalesce(v_note, '') is distinct from btrim(p_expected_note) then
+    raise exception 'this note changed since it was last read; nothing was saved'
+      using errcode = '55000';
+  end if;
+
+  perform _apply_watch_details(p_watch_event_id, p_note, p_companion_ids);
+  return jsonb_build_object('status', 'ok');
+end;
+$$;
+
+revoke execute on function set_watch_details(uuid, uuid, text, uuid[], text) from public, anon;
+grant  execute on function set_watch_details(uuid, uuid, text, uuid[], text) to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- 7. title_reviews_v2, corrected in place: A keeps its own score and its own post.

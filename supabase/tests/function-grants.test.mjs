@@ -234,7 +234,7 @@ const ALLOWED = {
   // and call assert_can_write; companions follow _can_tag, like set_watch_tags. The
   // details are owner-only reads (RLS through watch_events), never on any public surface.
   'log_rewatch_with_details(uuid,uuid,date,watch_date_basis,text,uuid[])': ['authenticated'],
-  'set_watch_details(uuid,uuid,text,uuid[])': ['authenticated'],
+  'set_watch_details(uuid,uuid,text,uuid[],text)': ['authenticated'],
   // The same migration. A feed card's own viewing's score, for title_ranked posts on a
   // title with two or more viewings: a definer read filtered by can_i_view(actor) — the
   // predicate feed_events_read applies to the activity the caller is already drawing — and

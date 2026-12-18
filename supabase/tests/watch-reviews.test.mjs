@@ -854,6 +854,170 @@ describe('access', () => {
 });
 
 // ---------------------------------------------------------------------------
+// R26–R29: final review gaps (Dec 18)
+// ---------------------------------------------------------------------------
+
+describe('final review gaps', () => {
+  /** A ranked with its public review, Helpful and a reaction; B shared with no post or placement; C private. */
+  const aThenBareB = async () => {
+    await anchors(3, 'loved');
+    const film = await movie(`Bare B ${seq}`);
+    await call(`log_watched($1, $2, current_date, $3, 'public'::note_visibility, true)`, [
+      await op(),
+      film,
+      'A: the ending',
+    ]);
+    const first = await t.rankToCompletion(film, 'loved', async (_pivot, subject) => subject);
+    const reviewA = (
+      await t.sql(`select id from user_media where user_id = $1 and media_item_id = $2`, [
+        user,
+        film,
+      ])
+    ).rows[0].id;
+    const [postA] = await posts(film);
+    await as(friend, async () => {
+      await call(`set_review_helpful($1, $2, true)`, [await op(), reviewA]);
+      await call(`set_reaction($1, $2, 'love')`, [await op(), postA.id]);
+    });
+    const logB = await call(
+      `log_rewatch_with_details($1, $2, current_date, 'today_default', $3, null)`,
+      [await op(), film, 'B: kinder second time'],
+    );
+    await share(logB.watch_event_id);
+    // A viewing with no post of its own, as an imported one has.
+    await t.sql(
+      `delete from feed_events where actor_id = $1 and media_item_id = $2
+          and payload ->> 'watch_event_id' = $3`,
+      [user, film, logB.watch_event_id],
+    );
+    const logC = await call(
+      `log_rewatch_with_details($1, $2, current_date, 'today_default', $3, null)`,
+      [await op(), film, 'C: only for me'],
+    );
+    const [{ id: watchA }] = (
+      await t.sql(`select note_watch_event_id as id from user_media where id = $1`, [reviewA])
+    ).rows;
+    return {
+      film,
+      reviewA,
+      postA: postA.id,
+      scoreA: Number(first.score),
+      watchA,
+      watchB: logB.watch_event_id,
+      watchC: logC.watch_event_id,
+    };
+  };
+
+  it('R26: deleting A never gives a bare B A’s score, post, reactions or Helpful', async () => {
+    const m = await aThenBareB();
+    await call(`delete_watch_event($1, $2)`, [await op(), m.watchA]);
+
+    const b = (
+      await t.sql(`select _watch_post($1) as post, _watch_score($1) as score`, [m.watchB])
+    ).rows[0];
+    assert.equal(b.post, null, 'B took A’s post');
+    assert.equal(b.score, null, 'B took A’s score');
+    const rows = await reviewsFor(friend, m.film);
+    const rowB = rows.find((r) => r.kind === 'watch');
+    assert.equal(rowB.watch_event_id, m.watchB);
+    assert.equal(rowB.feed_event_id, null);
+    assert.equal(Number(rowB.reaction_count), 0);
+    // A keeps its own post, reaction and Helpful.
+    const rowA = rows.find((r) => r.kind === 'title');
+    assert.equal(rowA.id, m.reviewA);
+    assert.equal(rowA.feed_event_id, m.postA);
+    assert.equal(Number(rowA.reaction_count), 1);
+    assert.equal(Number(rowA.helpful_count), 1);
+    assert.equal(rows.length, 2, 'C must stay private');
+  });
+
+  it('R27: the review count counts what the list shows: A and B, never C', async () => {
+    const { film } = await marty();
+    const count = async (who) =>
+      as(
+        who,
+        async () => (await t.sql(`select title_review_count($1) as n`, [film])).rows[0].n,
+      );
+    assert.equal(await count(friend), (await reviewsFor(friend, film)).length);
+    assert.equal(await count(friend), 2);
+    await t.sql(`insert into blocks (blocker_id, blocked_id) values ($1, $2)`, [
+      stranger,
+      user,
+    ]);
+    assert.equal(await count(stranger), 0);
+  });
+
+  it('R28: a stale device’s details never overwrite a newer private note, and so never publish it', async () => {
+    const { watchB } = await marty();
+    const before = await storedNote(watchB);
+    // Device 2 saves a private Y.
+    await call(`set_watch_details($1, $2, $3)`, [await op(), watchB, 'Y: private now']);
+    // Device 1, opened on the old text, changes companions and Shares.
+    const stale = await t.errorFrom(`select set_watch_details($1, $2, $3, $4::uuid[], $5)`, [
+      await op(),
+      watchB,
+      before,
+      [],
+      before,
+    ]);
+    assert.equal(stale?.code, '55000');
+    const row = (
+      await t.sql(`select note, note_visibility from watch_events where id = $1`, [watchB])
+    ).rows[0];
+    assert.equal(row.note, 'Y: private now');
+    assert.equal(row.note_visibility, 'private');
+    const publish = await t.errorFrom(`select set_watch_sharing($1, $2, 'public', false, $3)`, [
+      await op(),
+      watchB,
+      before,
+    ]);
+    assert.equal(publish?.code, '55000');
+    assert.equal(
+      (
+        await reviewsFor(
+          friend,
+          (await t.sql(`select media_item_id as m from watch_events where id = $1`, [watchB]))
+            .rows[0].m,
+        )
+      ).some((r) => r.note === 'Y: private now'),
+      false,
+    );
+    // The right expectation applies; no note expected is ''; an installed client sends none.
+    await call(`set_watch_details($1, $2, $3, null, $4)`, [
+      await op(),
+      watchB,
+      'Y2',
+      'Y: private now',
+    ]);
+    assert.equal(await storedNote(watchB), 'Y2');
+    await call(`set_watch_details($1, $2, $3)`, [await op(), watchB, 'Y3']);
+    assert.equal(await storedNote(watchB), 'Y3');
+  });
+
+  it('R29: a shared first viewing’s review reaches its first post, which has no watch id', async () => {
+    await anchors(3, 'loved');
+    const film = await movie(`First shared ${seq}`);
+    await call(`log_watched($1, $2, current_date, null, 'private'::note_visibility, false)`, [
+      await op(),
+      film,
+    ]);
+    await t.rankToCompletion(film, 'loved', async (_pivot, subject) => subject);
+    const [first] = await watches(film);
+    const [post] = await posts(film);
+    assert.equal(post.payload.watch_event_id ?? null, null);
+    await call(`set_watch_details($1, $2, $3)`, [await op(), first, 'First: shared']);
+    await share(first);
+    const rows = await as(
+      friend,
+      async () => (await t.sql(`select * from watch_reviews_for_posts($1)`, [[post.id]])).rows,
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].note, 'First: shared');
+    assert.equal(rows[0].watch_event_id, first);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // R16: rollback
 // ---------------------------------------------------------------------------
 

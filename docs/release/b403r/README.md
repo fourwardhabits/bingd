@@ -106,6 +106,16 @@ Recorded before the first product edit, as the challenge asked.
   viewing with no post of its own never takes A's post or score. With no anchor the first
   watch is unknown (null) and no tied viewing claims the first placement or legacy post.
   A distinct earlier recording still wins whatever its date (backdating preserved).
+- R26 Deleting A's watch never gives a surviving B (with no placement or post of its
+  own) A's first score, post, reactions or Helpful: a first-watch asset made before a
+  viewing was recorded is not about it. A keeps its post, reaction and Helpful.
+- R27 `title_review_count` counts what the list shows (title and shared watch reviews,
+  `_public_reviews`, same visibility and blocks). Same signature.
+- R28 `set_watch_details(…, p_expected_note)`: the note the editor opened on ('' for
+  none), compared under the row lock; a stale device gets 55000, nothing written, so its
+  following share fails too. An installed client sends none and is applied as before.
+- R29 A shared first viewing's review reaches the first ranking's post, which names no
+  watch (`_watch_post`), through `watch_reviews_for_posts`.
 - R25 Reporting a shared watch review resolves its author (`report('review', watch id)`);
   a private viewing answers exactly like a missing one (P0002), and your own is refused
   (22023). Rollback restores 20260929000100's `report()` verbatim; filed reports stay.

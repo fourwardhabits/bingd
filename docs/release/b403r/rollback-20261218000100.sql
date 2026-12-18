@@ -238,3 +238,51 @@ $$;
 
 comment on function report(report_subject, uuid, text, text) is
   'Files a report. The subject''s owner is resolved server-side — a comment from comments.author_id, a review from the user_media row named by user_media.id, a recommendation note from title_recommendations.sender_id — because a client-supplied owner would let anyone attribute a report to an account of their choosing. Checks that the subject exists but deliberately NOT that the caller can currently see it, so that blocking someone does not make them unable to report you. A review resolves only while its note is public; a recommendation only for its recipient, while it carries a note and is delivered (20260929000100). The per-day cap is advisory: it is counted before insert without a lock, so concurrent calls can exceed it slightly. Idempotency is not advisory — it rests on the reports_one_open_per_reporter index.';
+
+-- set_watch_details: back to 20261014000100's four arguments, verbatim.
+drop function if exists set_watch_details(uuid, uuid, text, uuid[], text);
+create or replace function set_watch_details(
+  p_operation_id   uuid,
+  p_watch_event_id uuid,
+  p_note           text,
+  p_companion_ids  uuid[] default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  perform assert_can_write();
+
+  if not _claim_operation(p_operation_id, 'set_watch_details') then
+    return jsonb_build_object('status', 'already_applied');
+  end if;
+
+  if not exists (select 1 from watch_events we
+                  where we.id = p_watch_event_id and we.user_id = auth.uid()) then
+    raise exception 'no such watch' using errcode = 'P0002';
+  end if;
+
+  perform _apply_watch_details(p_watch_event_id, p_note, p_companion_ids);
+  return jsonb_build_object('status', 'ok');
+end;
+$$;
+revoke execute on function set_watch_details(uuid, uuid, text, uuid[]) from public, anon;
+grant execute on function set_watch_details(uuid, uuid, text, uuid[]) to authenticated;
+
+-- title_review_count: back to 20260911000100's, verbatim (title reviews only).
+create or replace function title_review_count(p_media_item_id uuid)
+returns integer
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select count(*)::integer
+    from user_media um
+   where um.media_item_id = p_media_item_id
+     and um.note is not null
+     and um.note_visibility = 'public'
+     and can_view_profile(auth.uid(), um.user_id);
+$$;
