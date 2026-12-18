@@ -539,6 +539,7 @@ export function recommendations(
 export type TmdbTitleSignals = {
   id: number;
   original_language?: string;
+  overview?: string;
   genres?: { id: number; name?: string }[];
   keywords?: { keywords?: { id: number; name: string }[]; results?: { id: number; name: string }[] };
   recommendations?: { results?: TmdbSearchResult[] };

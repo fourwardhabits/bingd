@@ -23,10 +23,13 @@
  *    - Both keyword legs are one channel: a candidate keeps its better keyword position, never
  *      both, so the language leg widens recall without a second share of rank credit.
  *    - With no usable keywords, one fallback leg uses the source's genres in its language.
- *      It carries the lowest weight and no theme credit.
- * 2. **Ranking: weighted reciprocal-rank fusion plus three bounded signals.**
- *    - The signals are theme (the candidate came from a keyword leg), genre overlap
- *      (Jaccard) and shared original language.
+ *      It carries the lowest weight and no theme credit. With one or two keywords, both
+ *      requests stay inside the language: the keywords, and the genres (`discoveryPlan`).
+ *    - Every /discover leg is one channel: a candidate keeps its best discover position.
+ * 2. **Ranking: weighted reciprocal-rank fusion plus four bounded signals.**
+ *    - The signals are theme (the candidate came from a keyword leg, scaled by how many
+ *      keywords the source has), genre overlap (Jaccard), shared original language, and
+ *      plot and setting (distinctive synopsis words in common, `plotTerms`, B403Q).
  *    - Language is the smallest of the three. It cannot lift a candidate that shares no
  *      theme above one that does (see the property tests).
  *    - A candidate with no genre overlap and no theme is demoted below every related one.
@@ -52,12 +55,22 @@ export type BlendEntry = {
   title?: unknown;
   name?: unknown;
   media_type?: unknown;
+  /** TMDB's synopsis, which every list entry carries: the plot and setting signal. */
+  overview?: unknown;
 };
 
 export type BlendSource = {
   id: number;
   genreIds: number[];
   originalLanguage: string | null;
+  /** The source's own synopsis. Absent or empty: no plot signal at all. */
+  overview?: string | null;
+  /**
+   * How many thematic keywords the source has (`thematicKeywords`). A keyword leg's theme
+   * credit scales with it up to `BLEND.fullTheme`: one generic keyword shared is weak
+   * evidence of a shared theme. Absent: full credit, as before.
+   */
+  keywordCount?: number;
 };
 
 export type BlendLists = {
@@ -88,6 +101,16 @@ export const BLEND = {
   theme: 0.5,
   genre: 0.6,
   language: 0.25,
+  /**
+   * Plot and setting overlap (B403Q): distinctive words two synopses share, weighted by how
+   * rare each is in the pool, so "engineering college campus" counts and "life" does not.
+   * At most `plot` for a candidate sharing `plotFull` of the source's distinctive weight.
+   * Bounded by theme plus genre (see the tests). No extra request: the lists carry it.
+   */
+  plot: 1.0,
+  plotFull: 0.5,
+  /** Keywords at which a keyword leg earns its whole theme credit; fewer earn a share. */
+  fullTheme: 3,
   /** Subtracted when a candidate shares no genre and no theme with the source. */
   unrelated: 1.0,
   /** How many ids the facet keeps, the same twenty `similar` does. */
@@ -196,8 +219,38 @@ export type Scored = {
   id: number;
   score: number;
   /** For the eval report and the PR's before/after: why this one is where it is. */
-  why: { rrf: number; theme: boolean; genre: number; language: boolean; unrelated: boolean };
+  why: { rrf: number; theme: boolean; genre: number; language: boolean; plot: number; unrelated: boolean };
 };
+
+/**
+ * Words that say nothing about what a film is about or where it is set: grammar, numbers and
+ * the stock words of every synopsis. Generic English only; no title, person or place.
+ */
+const PLOT_STOP = new Set(
+  (
+    'about above after again against also among another around away back because been before being below between both ' +
+    'cannot could does doing down during each even ever every from further have having here himself herself into ' +
+    'itself just like made make makes making many more most much must never only other over own same should since ' +
+    'some still such than that their them themselves then there these they this those through under until upon very ' +
+    'want wants were what when where which while whom whose will with within without would your yours ' +
+    'film films movie movies story stories life lives world young people person time times year years ' +
+    'love loves finds find gets take takes goes come comes becomes become begins begin starts start set sets ' +
+    'three four five seven eight nine first second last days months weeks'
+  ).split(' '),
+);
+
+/** The distinctive words of a synopsis: lower-cased, accents folded, a plural `s` dropped. */
+export function plotTerms(text: unknown): Set<string> {
+  const out = new Set<string>();
+  if (typeof text !== 'string') return out;
+  const words = text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^\p{L}]+/u);
+  for (const raw of words) {
+    if (raw.length < 4 || PLOT_STOP.has(raw)) continue;
+    const word = raw.length > 4 && raw.endsWith('s') && !raw.endsWith('ss') ? raw.slice(0, -1) : raw;
+    if (!PLOT_STOP.has(word)) out.add(word);
+  }
+  return out;
+}
 
 /**
  * The blended order: TMDB ids, best first, at most `BLEND.size`.
@@ -233,39 +286,66 @@ export function blendSimilar(source: BlendSource, lists: BlendLists): Scored[] {
       const contribution = (weight * BLEND.rankK) / (BLEND.rankK + rank);
       const prior = acc.get(entry.id);
       const isTheme = name === 'keywordGlobal' || name === 'keywordLanguage';
-      // The two keyword legs are ONE channel: a candidate keeps its better keyword position,
-      // never both. Summing let the language leg (near-identical to the global leg for an
-      // English source) double-count and bury the provider's own list (B401).
-      const gain = isTheme ? Math.max(0, contribution - (prior?.kw ?? 0)) : contribution;
+      // Every /discover leg is ONE channel: a candidate keeps its best discover position,
+      // never two. Summing let the language leg (near-identical to the global leg for an
+      // English source) double-count and bury the provider's own list (B401), and the same
+      // holds for the keyword and genre legs inside one language, which share its most-voted
+      // films (B403Q).
+      const isDiscover = isTheme || name === 'genreLanguage';
+      const gain = isDiscover ? Math.max(0, contribution - (prior?.kw ?? 0)) : contribution;
       if (prior) {
         prior.rrf += gain;
-        if (isTheme) prior.kw = Math.max(prior.kw, contribution);
+        if (isDiscover) prior.kw = Math.max(prior.kw, contribution);
         prior.theme ||= isTheme;
         prior.best = Math.min(prior.best, rank);
         // The fuller record wins, so genres and language come from whichever list had them.
         if (!prior.entry.genre_ids?.length && entry.genre_ids?.length) prior.entry = entry;
       } else {
-        acc.set(entry.id, { entry, rrf: contribution, theme: isTheme, best: rank, kw: isTheme ? contribution : 0 });
+        acc.set(entry.id, { entry, rrf: contribution, theme: isTheme, best: rank, kw: isDiscover ? contribution : 0 });
       }
       rank += 1;
     }
   }
 
+  // Plot and setting: each term weighted by its rarity across the candidates' synopses.
+  const sourceTerms = plotTerms(source.overview);
+  const candidateTerms = new Map<number, Set<string>>();
+  const df = new Map<string, number>();
+  for (const [id, a] of acc) {
+    const terms = plotTerms(a.entry.overview);
+    candidateTerms.set(id, terms);
+    for (const term of terms) if (sourceTerms.has(term)) df.set(term, (df.get(term) ?? 0) + 1);
+  }
+  const idf = (term: string) => Math.log(1 + acc.size / (1 + (df.get(term) ?? 0)));
+  let sourceWeight = 0;
+  for (const term of sourceTerms) sourceWeight += idf(term);
+  const plotOf = (id: number) => {
+    if (sourceWeight === 0) return 0;
+    let shared = 0;
+    for (const term of candidateTerms.get(id) ?? []) if (sourceTerms.has(term)) shared += idf(term);
+    return Math.min(1, shared / (BLEND.plotFull * sourceWeight));
+  };
+  const themeCredit =
+    BLEND.theme * (source.keywordCount === undefined ? 1 : Math.min(1, source.keywordCount / BLEND.fullTheme));
+
   const scored: (Scored & { best: number })[] = [];
   for (const [id, a] of acc) {
     const genre = jaccard(sourceGenres, a.entry.genre_ids);
     const language = Boolean(lang) && a.entry.original_language === lang;
-    const unrelated = genre === 0 && !a.theme;
+    const plot = Math.round(plotOf(id) * 10_000) / 10_000;
+    // Related by genre, by a keyword, or by a synopsis that shares a real part of the source's.
+    const unrelated = genre === 0 && !a.theme && plot < 0.25;
     const score =
       a.rrf +
-      (a.theme ? BLEND.theme : 0) +
+      (a.theme ? themeCredit : 0) +
       BLEND.genre * genre +
-      (language ? BLEND.language : 0) -
+      (language ? BLEND.language : 0) +
+      BLEND.plot * plot -
       (unrelated ? BLEND.unrelated : 0);
     scored.push({
       id,
       score: Math.round(score * 10_000) / 10_000,
-      why: { rrf: Math.round(a.rrf * 10_000) / 10_000, theme: a.theme, genre, language, unrelated },
+      why: { rrf: Math.round(a.rrf * 10_000) / 10_000, theme: a.theme, genre, language, plot, unrelated },
       best: a.best,
     });
   }
@@ -282,6 +362,7 @@ export const MAX_COLD_ATTEMPTS = 3;
 export type BlendSignals<E extends BlendEntry> = {
   id: number;
   original_language?: string;
+  overview?: string;
   genres?: { id: number }[];
   keywords?: { keywords?: Keyword[]; results?: Keyword[] };
   recommendations?: { results?: E[] };
@@ -322,17 +403,51 @@ export async function fillTitleBlend<E extends BlendEntry>(
     return storableIn(provider.kind, (await provider.discover(filters, SINGLE_ATTEMPT)).results);
   };
 
-  if (keywords.length > 0) {
-    const withKeywords = keywords.join('|');
-    [legs.keywordGlobal, legs.keywordLanguage] = await Promise.all([
-      discover({ with_keywords: withKeywords }),
-      language ? discover({ with_keywords: withKeywords, with_original_language: language }) : Promise.resolve([] as E[]),
-    ]);
-  } else if (language && genreIds.length > 0) {
-    legs.genreLanguage = await discover({ with_genres: genreIds.join('|'), with_original_language: language });
-  }
+  const plan = discoveryPlan(keywords, language, genreIds);
+  const answers = await Promise.all(plan.map((leg) => discover(leg.filters)));
+  plan.forEach((leg, i) => (legs[leg.leg] = answers[i]));
   const byId = new Map<number, E>();
   for (const list of Object.values(legs)) for (const r of list) if (!byId.has(r.id)) byId.set(r.id, r);
-  const order = blendSimilar({ id: tmdbId, genreIds, originalLanguage: language }, legs);
+  const order = blendSimilar(
+    { id: tmdbId, genreIds, originalLanguage: language, overview: signals.overview ?? null, keywordCount: keywords.length },
+    legs,
+  );
   return { entries: order.map((x) => byId.get(x.id)).filter((r): r is E => r !== undefined), keywords: keywords.length };
+}
+
+/**
+ * Which `/discover` requests a cold fill makes: at most two, so with the detail request at
+ * most `MAX_COLD_ATTEMPTS`. Exported so the eval script asks exactly what the adapter asks.
+ *
+ * - **`BLEND.fullTheme` keywords or more:** the keywords worldwide and inside the source's
+ *   language, as before.
+ * - **One or two keywords** (B403Q): too thin to recall a theme worldwide, where vote counts
+ *   bury a regional film under Hollywood's. Both requests stay inside the source's language:
+ *   the keywords, and the source's genres, so its own catalogue's kin by setting and plot
+ *   (`plotTerms`) are in the pool. Without a language, the keywords worldwide.
+ * - **None:** the genres inside the language, as before.
+ */
+export function discoveryPlan(
+  keywords: readonly number[],
+  language: string | null,
+  genreIds: readonly number[],
+): { leg: 'keywordGlobal' | 'keywordLanguage' | 'genreLanguage'; filters: Record<string, string> }[] {
+  const withKeywords = keywords.join('|');
+  const genres = genreIds.length && language
+    ? [{ leg: 'genreLanguage' as const, filters: { with_genres: genreIds.join('|'), with_original_language: language } }]
+    : [];
+  if (keywords.length >= BLEND.fullTheme) {
+    return [
+      { leg: 'keywordGlobal', filters: { with_keywords: withKeywords } },
+      ...(language
+        ? [{ leg: 'keywordLanguage' as const, filters: { with_keywords: withKeywords, with_original_language: language } }]
+        : []),
+    ];
+  }
+  if (keywords.length > 0) {
+    return language
+      ? [{ leg: 'keywordLanguage', filters: { with_keywords: withKeywords, with_original_language: language } }, ...genres]
+      : [{ leg: 'keywordGlobal', filters: { with_keywords: withKeywords } }];
+  }
+  return genres;
 }
