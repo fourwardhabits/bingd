@@ -139,3 +139,102 @@ drop function if exists _watch_note_review_state();
 notify pgrst, 'reload schema';
 
 commit;
+
+-- report(): back to 20260929000100's body, verbatim. A report already filed on a watch
+-- review keeps its row; only new reports of watch reviews are refused again.
+create or replace function report(
+  p_subject_type report_subject,
+  p_subject_id   uuid,
+  p_reason       text,
+  p_note         text default null
+) returns jsonb
+language plpgsql security definer
+set search_path = public
+as $$
+declare
+  v_user  uuid := auth.uid();
+  v_owner uuid;
+  v_today integer;
+  v_cap   integer;
+begin
+  perform assert_can_write();
+
+  v_cap := coalesce(
+    (select (value)::integer from app_config where key = 'report.max_per_day'),
+    20
+  );
+
+  select count(*) into v_today from reports
+   where reporter_id = v_user and created_at > now() - interval '1 day';
+
+  -- Advisory, not enforced: the count is taken before the insert and without a
+  -- lock, so simultaneous calls from one reporter can both pass it. Idempotency is
+  -- the guarantee that does hold, and it holds because the database holds it —
+  -- reports_one_open_per_reporter, not this arithmetic.
+  if v_today >= v_cap then
+    raise exception 'report limit reached for today' using errcode = '53400';
+  end if;
+
+  -- Resolve the owner from the subject rather than trusting the caller, which is
+  -- what stops a report being attributed to an account of the reporter's choosing.
+  --
+  -- Existence is checked; visibility deliberately is not. Requiring the caller to
+  -- be able to see the subject would make an abuser unreportable the moment they
+  -- blocked the person they abused, turning the block into a way to suppress the
+  -- complaint. The cost is that a caller can confirm a UUID names a real row.
+  v_owner := case p_subject_type
+    when 'profile'      then p_subject_id
+    when 'display_name' then p_subject_id
+    when 'username'     then p_subject_id
+    when 'list'         then (select owner_id  from lists      where id = p_subject_id)
+    when 'list_title'   then (select owner_id  from lists      where id = p_subject_id)
+    when 'watch_tag'    then (select tagger_id from watch_tags where id = p_subject_id)
+    -- The comment's author, from the column that defines authorship. Never a
+    -- client-supplied id, and never the event's actor: a comment belongs to whoever
+    -- wrote it, not to whoever it was written under.
+    when 'comment'      then (select author_id from comments   where id = p_subject_id)
+    -- The review's author. Qualified on the note still being public, so a private
+    -- note stays unreportable and this branch cannot be used to detect one.
+    when 'review'       then (
+      select user_id from user_media
+       where id = p_subject_id
+         and note is not null
+         and note_visibility = 'public'
+    )
+    -- NEW (20260929000100). The note's sender, reported by its recipient, while there is
+    -- a note and the recipient has been shown it. See §6's header.
+    when 'recommendation' then (
+      select sender_id from title_recommendations
+       where id = p_subject_id
+         and recipient_id = v_user
+         and message is not null
+         and state = 'delivered'
+    )
+  end;
+
+  if v_owner is null then
+    raise exception 'no such subject' using errcode = 'P0002';
+  end if;
+
+  if p_subject_type in ('profile', 'display_name', 'username')
+     and not exists (select 1 from profiles where id = p_subject_id) then
+    raise exception 'no such subject' using errcode = 'P0002';
+  end if;
+
+  if v_owner = v_user then
+    raise exception 'cannot report your own content' using errcode = '22023';
+  end if;
+
+  insert into reports (reporter_id, subject_type, subject_id, subject_owner, reason, note)
+  values (v_user, p_subject_type, p_subject_id, v_owner, p_reason, p_note)
+  on conflict (reporter_id, subject_type, subject_id) where state = 'open'
+    do nothing;
+
+  -- Reported twice is reported. Saying so would tell the reporter which of their
+  -- earlier complaints is still open, which is not their business.
+  return jsonb_build_object('done', true, 'received', true);
+end;
+$$;
+
+comment on function report(report_subject, uuid, text, text) is
+  'Files a report. The subject''s owner is resolved server-side — a comment from comments.author_id, a review from the user_media row named by user_media.id, a recommendation note from title_recommendations.sender_id — because a client-supplied owner would let anyone attribute a report to an account of their choosing. Checks that the subject exists but deliberately NOT that the caller can currently see it, so that blocking someone does not make them unable to report you. A review resolves only while its note is public; a recommendation only for its recipient, while it carries a note and is delivered (20260929000100). The per-day cap is advisory: it is counted before insert without a lock, so concurrent calls can exceed it slightly. Idempotency is not advisory — it rests on the reports_one_open_per_reporter index.';

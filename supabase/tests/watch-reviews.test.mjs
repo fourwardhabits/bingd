@@ -794,6 +794,33 @@ describe('access', () => {
     assert.equal((await publicReviewsOf(stranger, user)).length, 0);
   });
 
+  it('lets a reader report a shared watch review, never a private one or their own', async () => {
+    const { watchB, watchC } = await marty();
+    const filed = await as(friend, () =>
+      t.errorFrom(`select report('review', $1, 'spam')`, [watchB]),
+    );
+    assert.equal(filed, null, `reporting B failed: ${filed?.message}`);
+    const [{ owner }] = (
+      await t.sql(
+        `select subject_owner as owner from reports where subject_type = 'review' and subject_id = $1`,
+        [watchB],
+      )
+    ).rows;
+    assert.equal(owner, user);
+    // A private viewing answers like a missing one, so the report path cannot detect it.
+    const priv = await as(friend, () =>
+      t.errorFrom(`select report('review', $1, 'spam')`, [watchC]),
+    );
+    const missing = await as(friend, () =>
+      t.errorFrom(`select report('review', $1, 'spam')`, [crypto.randomUUID()]),
+    );
+    assert.equal(priv?.code, 'P0002');
+    assert.equal(missing?.code, 'P0002');
+    assert.equal(priv?.message, missing?.message);
+    const self = await t.errorFrom(`select report('review', $1, 'spam')`, [watchB]);
+    assert.equal(self?.code, '22023');
+  });
+
   it('grants nothing to anon, and the vote table is deny-all', async () => {
     for (const fn of [
       'set_watch_sharing(uuid, uuid, note_visibility, boolean, text)',
