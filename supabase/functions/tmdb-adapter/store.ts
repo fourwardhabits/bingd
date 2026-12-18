@@ -15,6 +15,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import type { CastSearchResult, ReleaseObservation, SeasonRow, TitleRow } from './normalize.ts';
+import type { CreditedTitle } from './title-cast.ts';
 
 export type Db = SupabaseClient;
 
@@ -141,6 +142,41 @@ export async function putPerson(db: Db, personId: number, payload: unknown) {
     p_payload: payload,
   });
   if (error) throw new Error(`tmdb_put_person: ${error.message}`);
+}
+
+/**
+ * One performer's cached movie acting credits with their catalogue titles, for the
+ * title + cast search (`title-cast.ts`). Two database reads; no provider request.
+ * Empty when the person has no cached row yet.
+ */
+export async function readCreditedTitles(db: Db, personId: number): Promise<CreditedTitle[]> {
+  const { data, error } = await db
+    .from('person_cache')
+    .select('payload')
+    .eq('tmdb_person_id', personId)
+    .maybeSingle();
+  if (error) throw new Error(`person_cache: ${error.message}`);
+  const credits = ((data?.payload as { credits?: unknown } | null)?.credits ?? []) as {
+    id?: string;
+    kind?: string;
+    as?: string;
+    self?: boolean;
+  }[];
+  const acted = credits.filter((credit) => credit.kind === 'movie' && credit.as === 'cast' && !credit.self && credit.id);
+  if (!acted.length) return [];
+
+  const { data: items, error: itemsError } = await db
+    .from('media_items')
+    .select('id, title, original_title')
+    .in('id', acted.map((credit) => credit.id as string));
+  if (itemsError) throw new Error(`media_items: ${itemsError.message}`);
+  const byId = new Map(((items ?? []) as { id: string; title: string; original_title: string | null }[]).map((row) => [row.id, row]));
+  return acted.flatMap((credit) => {
+    const item = byId.get(credit.id as string);
+    return item
+      ? [{ id: item.id, kind: 'movie' as const, title: item.title, original_title: item.original_title, as: 'cast' as const, self: false }]
+      : [];
+  });
 }
 
 /**
