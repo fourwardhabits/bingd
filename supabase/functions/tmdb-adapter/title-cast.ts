@@ -1,4 +1,4 @@
-import { titleKey, type CastSearchResult, type TitleQualifier } from './normalize.ts';
+import { matchesQualifier, titleKey, type CastSearchResult, type TitleQualifier } from './normalize.ts';
 import type { TmdbPersonSearchResult } from './tmdb.ts';
 
 /**
@@ -185,7 +185,7 @@ export async function titleCastSearch(
   const splits = castSplits(query);
   if (hasConvincingTitle(rows, query) || !splits.length) return NONE;
   try {
-    let found = performerIn(query, [...(await provider.performers()), ...pagePeople]);
+    let found = performerIn(query, uniquePeople([...(await provider.performers()), ...pagePeople]));
     // One person search, only when the page itself says the last word is unexplained:
     // - no title at all, so the query is not a title as typed; or
     // - a title named exactly what is left once the name is taken off ("Happy Days" for
@@ -196,7 +196,7 @@ export async function titleCastSearch(
     );
     if (found === null && (rows.length === 0 || titleOnPage)) {
       const word = personSearchWord(query);
-      if (word) found = performerIn(query, await provider.searchPeople(word));
+      if (word) found = performerIn(query, uniquePeople(await provider.searchPeople(word)));
     }
     if (!found || found === 'stop') return NONE;
 
@@ -236,10 +236,12 @@ export type CastCandidate = CastSearchResult & {
  * `combined_credits`, and by each catalogue row's `original_language` or release date. Nothing
  * here knows a person or a film.
  *
- * - A title of that name on the page means the qualifier qualified a title ("MAD Telugu",
- *   "Happy Days Telugu"), and no person is looked for: no read, no request.
  * - The performer is found the way `titleCastSearch` finds one: the free index and the
  *   page's own people first, then one /search/person request.
+ * - A title of that name in that language or year on the page ("MAD Telugu", "Happy Days
+ *   Telugu") is a good answer already, so the person search is not spent; a performer the
+ *   free sources name is still honoured. An unrelated film of the name in another language
+ *   blocks nothing.
  * - Namesakes: the most popular, when it is `DOMINANT` times the next; otherwise the one
  *   namesake TMDB knows for titles in the qualifier's language, when exactly one is. Anything
  *   else is not guessed.
@@ -248,17 +250,21 @@ export type CastCandidate = CastSearchResult & {
  */
 export async function qualifiedCastSearch(
   qualifier: TitleQualifier,
-  rows: readonly { title: string }[],
+  rows: readonly QualifiedRow[],
   provider: TitleCastProvider,
   pagePeople: readonly CastCandidate[] = [],
 ): Promise<TitleCastMatch> {
   const name = words(qualifier.title);
   if (!name.length || name.length > 3 || !name.every((word) => /^\p{L}+$/u.test(word))) return NONE;
-  if (rows.some((row) => titleKey(row.title) === name.join(' '))) return NONE;
+  // A title of that name in that language or year is a good answer already: it spares the
+  // paid person search, never a performer the free sources already name (coordinator, B403Q).
+  const titled = rows.some(
+    (row) => titleKey(row.title) === name.join(' ') && matchesQualifier(row, qualifier),
+  );
   try {
-    let found = performerNamed(name, [...(await provider.performers()), ...pagePeople], qualifier);
-    if (found === null && name.join('').length >= 3) {
-      found = performerNamed(name, await provider.searchPeople(name.join(' ')), qualifier);
+    let found = performerNamed(name, uniquePeople([...(await provider.performers()), ...pagePeople]), qualifier);
+    if (found === null && !titled && name.join('').length >= 3) {
+      found = performerNamed(name, uniquePeople(await provider.searchPeople(name.join(' '))), qualifier);
     }
     if (!found || found === 'stop') return NONE;
     const ids = (await provider.credits(found.id))
@@ -284,9 +290,8 @@ function performerNamed(
   people: readonly CastCandidate[],
   qualifier: TitleQualifier,
 ): CastCandidate | 'stop' | null {
-  const seen = new Set<number>();
   const named = people
-    .filter((person) => !seen.has(person.id) && seen.add(person.id) && namesPerson(person.name, typed))
+    .filter((person) => namesPerson(person.name, typed))
     .sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
   if (!named.length) return null;
   const [first, second] = named;
@@ -296,6 +301,33 @@ function performerNamed(
   return speakers.length === 1 ? speakers[0] : 'stop';
 }
 
+/** What the qualified search reads of a page row: its title, language and date. */
+export type QualifiedRow = {
+  title: string;
+  original_language?: string | null;
+  release_date?: string | null;
+};
+
+/**
+ * One entry per performer. The index, the page and /search/person can all name the same
+ * person, and two copies of one id are not two namesakes (coordinator check on 1de0631): the
+ * copies merge, keeping the higher popularity and every language cue any of them carried.
+ */
+export function uniquePeople<P extends CastCandidate>(people: readonly P[]): P[] {
+  const byId = new Map<number, P>();
+  for (const person of people) {
+    const prior = byId.get(person.id);
+    if (!prior) {
+      byId.set(person.id, person);
+      continue;
+    }
+    const languages = [...new Set([...(prior.known_languages ?? []), ...(person.known_languages ?? [])])];
+    const better = (person.popularity ?? 0) > (prior.popularity ?? 0) ? person : prior;
+    byId.set(person.id, languages.length ? { ...better, known_languages: languages } : better);
+  }
+  return [...byId.values()];
+}
+
 /**
  * Page 1's cast step: the qualified performer search when the query was read as a title plus
  * a language or a year, the title + cast search otherwise. Never both, so a qualifier word
@@ -303,7 +335,7 @@ function performerNamed(
  */
 export function pageOneCastSearch(
   query: string,
-  rows: readonly { title: string }[],
+  rows: readonly QualifiedRow[],
   qualifier: TitleQualifier | null,
   provider: TitleCastProvider,
   pagePeople: readonly CastCandidate[] = [],

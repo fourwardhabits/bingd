@@ -1498,7 +1498,7 @@ export function parseTitleQualifier(query: string, now: Date = new Date()): Titl
 
 /** Whether a row is in the qualifier's language, or from its year. */
 export function matchesQualifier(
-  row: { original_language: string | null; release_date: string | null },
+  row: { original_language?: string | null; release_date?: string | null },
   qualifier: TitleQualifier,
 ): boolean {
   if (qualifier.language) return row.original_language === qualifier.language;

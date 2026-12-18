@@ -438,20 +438,84 @@ Deno.test('a namesake with no language cue is not guessed: nothing read', async 
 });
 
 Deno.test(
-  '"MAD Telugu" and "Happy Days Telugu" name titles: no person is looked for at all',
+  '"MAD Telugu" and "Happy Days Telugu" name titles in that language: no person request',
   async () => {
     for (const [query, name] of [['MAD Telugu', 'MAD'], ['Happy Days Telugu', 'Happy Days']]) {
-      const { provider, requests, reads } = qualifiedStub([NANI]);
+      const { provider, requests } = qualifiedStub([NANI]);
       const out = await pageOneCastSearch(
         query,
-        [title(name), title(`${name} 2`)],
+        [{ title: name, original_language: 'te' }, { title: `${name} 2`, original_language: 'en' }],
         { title: name, language: 'te' },
         provider,
       );
       assertEquals(out.ids, []);
       assertEquals(requests, []);
-      assertEquals(reads, []);
     }
+  },
+);
+
+// Coordinator check on 1de0631, reproduced through pageOneCastSearch.
+
+Deno.test('the same performer from the index and the page is one person, not two namesakes', async () => {
+  const { provider, requests } = stub({ cached: true });
+  const out = await pageOneCastSearch('Dune Zendaya', [], null, provider, [ZENDAYA]);
+  assertEquals(out.ids, ['dune-2021']);
+  assertEquals(requests, []);
+});
+
+Deno.test('a duplicate keeps the language cue whichever source carried it', async () => {
+  // The index knows Nani without languages; the page carries the cue; a namesake is close.
+  const indexNani = person(NANI.id, 'Nani', 8.0);
+  const provider: TitleCastProvider = {
+    performers: () => Promise.resolve([...INDEX, indexNani]),
+    searchPeople: () => Promise.reject(new Error('must not search: the page named him')),
+    credits: (id) => Promise.resolve(id === NANI.id ? NANI_CREDITS : []),
+  };
+  const out = await pageOneCastSearch('Nani Telugu', [], { title: 'Nani', language: 'te' }, provider, [
+    NANI,
+    NANI_NAMESAKE,
+  ]);
+  assertEquals(out.ids, ['jersey-2019', 'eega-2012']);
+});
+
+Deno.test(
+  '"Nani Telugu" with an unrelated film called Nani on the page: the indexed performer still answers',
+  async () => {
+    const requests: string[] = [];
+    const provider: TitleCastProvider = {
+      performers: () => Promise.resolve([...INDEX, NANI]),
+      searchPeople: (name) => {
+        requests.push(`search/person:${name}`);
+        return Promise.resolve([NANI]);
+      },
+      credits: (id) => {
+        requests.push(`person/${id}`);
+        return Promise.resolve(id === NANI.id ? NANI_CREDITS : []);
+      },
+    };
+    const out = await pageOneCastSearch(
+      'Nani Telugu',
+      [{ title: 'Nani', original_language: 'it', release_date: '2010-01-01' }],
+      { title: 'Nani', language: 'te' },
+      provider,
+    );
+    assertEquals(out.ids, ['jersey-2019', 'eega-2012']);
+    assertEquals(requests, [`person/${NANI.id}`]);
+  },
+);
+
+Deno.test(
+  'a good title match in that language spends no speculative person search',
+  async () => {
+    const { provider, requests } = qualifiedStub([NANI]);
+    const out = await pageOneCastSearch(
+      'Nani Telugu',
+      [{ title: 'Nani', original_language: 'te', release_date: '2004-05-14' }],
+      { title: 'Nani', language: 'te' },
+      provider,
+    );
+    assertEquals(out.ids, []);
+    assertEquals(requests, []);
   },
 );
 
