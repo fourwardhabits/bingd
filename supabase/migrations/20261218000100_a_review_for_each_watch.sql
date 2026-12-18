@@ -209,6 +209,13 @@ create trigger watch_events_anchor_review
 -- 4. Internal reads: a watch's own score, post and number
 -- ---------------------------------------------------------------------------
 
+/**
+ * The viewing recorded first: the one the title's first placement and its first post belong to.
+ * Viewings recorded in one transaction share recorded_at, and their ids say nothing about
+ * which came first. Only a positive anchor settles that tie: the title review's own watch,
+ * placed when it was the only viewing. With none the first watch is unknown, and no tied
+ * viewing takes the first's score or post. Backdating moves watched_on, never this.
+ */
 create or replace function _first_watch(p_user uuid, p_media_item uuid)
 returns uuid
 language sql
@@ -216,10 +223,18 @@ stable
 security definer
 set search_path = public
 as $$
-  select w.id from watch_events w
-   where w.user_id = p_user and w.media_item_id = p_media_item
-   order by w.recorded_at, w.id
-   limit 1;
+  with earliest as (
+    select w.id from watch_events w
+     where w.user_id = p_user and w.media_item_id = p_media_item
+       and w.recorded_at = (select min(w2.recorded_at) from watch_events w2
+                             where w2.user_id = p_user and w2.media_item_id = p_media_item)
+  )
+  select case
+           when (select count(*) from earliest) = 1 then (select e.id from earliest e)
+           else (select e.id from earliest e
+                   join user_media um on um.note_watch_event_id = e.id
+                  where um.user_id = p_user and um.media_item_id = p_media_item)
+         end;
 $$;
 
 create or replace function _watch_score(p_watch_event_id uuid)
@@ -283,7 +298,7 @@ as $$
   where w.id = p_watch_event_id;
 $$;
 
-/** Watch History's own order: undated first, then by date, then by recording. */
+/** Watch History's own order: undated first, then by date, then by recording (the first watch first in a tie). */
 create or replace function _watch_number(p_watch_event_id uuid)
 returns integer
 language sql
@@ -293,8 +308,10 @@ set search_path = public
 as $$
   select o.n from (
     select w2.id,
-           row_number() over (order by w2.watched_on nulls first, w2.recorded_at, w2.id)::integer as n
+           row_number() over (order by w2.watched_on nulls first, w2.recorded_at,
+                                       (w2.id = f.id) is not true, w2.id)::integer as n
       from watch_events w
+      cross join lateral (select _first_watch(w.user_id, w.media_item_id) as id) f
       join watch_events w2 on w2.user_id = w.user_id and w2.media_item_id = w.media_item_id
      where w.id = p_watch_event_id
   ) o

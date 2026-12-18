@@ -93,6 +93,12 @@ Recorded before the first product edit, as the challenge asked.
 - R22 Owner's watch history shows both public and private notes with their share state.
 - R23 Switches: native, labelled, ≥44 pt touch target, text scales, contrast unchanged
   (reuses `WatchDetailsRows` share controls).
+- R24 (verification repro, Dec 18) Viewings recorded in one transaction tie on
+  `recorded_at`: the title review's own anchored watch breaks the tie, so A keeps its
+  score, post, reaction, Helpful and "1st watch" even when its id sorts last. A tied
+  viewing with no post of its own never takes A's post or score. With no anchor the first
+  watch is unknown (null) and no tied viewing claims the first placement or legacy post.
+  A distinct earlier recording still wins whatever its date (backdating preserved).
 
 ### P — the rewatch refresh
 

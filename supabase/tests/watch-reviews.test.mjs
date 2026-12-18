@@ -664,6 +664,122 @@ describe('which watch the title review belongs to', () => {
 });
 
 // ---------------------------------------------------------------------------
+// R24: viewings recorded in one transaction tie on recorded_at
+// ---------------------------------------------------------------------------
+
+/**
+ * Runs fn with watch_events ids issued in descending order, so the first viewing recorded
+ * sorts last by id: the case a uuid tie-break gets wrong.
+ */
+const withDescendingWatchIds = async (fn) => {
+  await t.exec(`
+    create sequence if not exists test_desc_watch_id;
+    create or replace function test_desc_watch_id() returns uuid language sql as $f$
+      select ('ffffffff-ffff-4fff-8fff-' ||
+              lpad(to_hex(281474976710655 - nextval('test_desc_watch_id')), 12, '0'))::uuid
+    $f$;
+    grant execute on function test_desc_watch_id() to public;
+    alter table watch_events alter column id set default test_desc_watch_id();
+  `);
+  try {
+    return await fn();
+  } finally {
+    await t.exec(`alter table watch_events alter column id set default gen_random_uuid()`);
+  }
+};
+
+/** Every viewing of the title takes the earliest one's recording time: one transaction. */
+const tieRecordings = async (film) =>
+  t.sql(
+    `update watch_events set recorded_at = (select min(recorded_at) from watch_events
+                                             where user_id = $1 and media_item_id = $2)
+      where user_id = $1 and media_item_id = $2`,
+    [user, film],
+  );
+
+describe('viewings recorded in one transaction', () => {
+  it('keeps A its score, post, reaction and Helpful when its watch sorts last by id', async () => {
+    const m = await withDescendingWatchIds(marty);
+    const [idA] = (
+      await t.sql(`select note_watch_event_id as id from user_media where id = $1`, [m.reviewA])
+    ).rows.map((r) => r.id);
+    assert.ok(idA > m.watchB && idA > m.watchC, 'the fixture did not sort A last');
+    await tieRecordings(m.film);
+
+    const rows = await reviewsFor(friend, m.film);
+    const a = rows.find((r) => r.kind === 'title');
+    assert.equal(a.id, m.reviewA);
+    assert.equal(Number(a.score), m.scoreA);
+    assert.equal(a.feed_event_id, m.postA);
+    assert.equal(Number(a.reaction_count), 1);
+    assert.equal(Number(a.helpful_count), 1);
+    assert.equal(a.watch_number, 1);
+    const b = rows.find((r) => r.kind === 'watch');
+    assert.equal(b.watch_event_id, m.watchB);
+    assert.equal(Number(b.score), m.scoreB);
+    assert.equal(rows.length, 2, 'C must stay private');
+  });
+
+  /** A viewing with no post of its own, as an imported one has: only the first's could fill it. */
+  const withoutOwnPost = async (film, watchEventId) =>
+    t.sql(
+      `delete from feed_events where actor_id = $1 and media_item_id = $2
+          and type = 'title_ranked' and payload ->> 'watch_event_id' = $3`,
+      [user, film, watchEventId],
+    );
+  const own = async (w) =>
+    (await t.sql(`select _watch_post($1) as post, _watch_score($1) as score`, [w])).rows[0];
+
+  it('gives none of A’s first-watch score or post to B or C', async () => {
+    const m = await withDescendingWatchIds(marty);
+    await tieRecordings(m.film);
+    await withoutOwnPost(m.film, m.watchC);
+    const c = await own(m.watchC);
+    assert.equal(c.post, null, 'C took A’s post');
+    assert.equal(c.score, null, 'C took A’s score');
+    const b = await own(m.watchB);
+    assert.notEqual(b.post, m.postA);
+    assert.equal(Number(b.score), m.scoreB);
+  });
+
+  it('claims no first watch when nothing places one of the tied viewings', async () => {
+    const m = await withDescendingWatchIds(marty);
+    await tieRecordings(m.film);
+    await withoutOwnPost(m.film, m.watchC);
+    // A legacy title review the backfill could not place: nothing marks which tied viewing came first.
+    await t.sql(`alter table user_media disable trigger user_media_anchor_review`);
+    try {
+      await t.sql(`update user_media set note_watch_event_id = null where id = $1`, [
+        m.reviewA,
+      ]);
+    } finally {
+      await t.sql(`alter table user_media enable trigger user_media_anchor_review`);
+    }
+    const [{ id }] = (await t.sql(`select _first_watch($1, $2) as id`, [user, m.film])).rows;
+    assert.equal(id, null);
+    for (const w of await watches(m.film)) {
+      const r = await own(w);
+      assert.notEqual(r.post, m.postA, 'a tied viewing took the legacy post');
+      assert.notEqual(Number(r.score ?? NaN), m.scoreA, 'a tied viewing took the first score');
+    }
+    // The review itself still reads as before: unanchored, the live score and latest post.
+    const a = (await reviewsFor(friend, m.film)).find((r) => r.kind === 'title');
+    assert.equal(a.feed_event_id, m.postA);
+  });
+
+  it('still lets a distinct earlier recording win, whatever its date', async () => {
+    const m = await withDescendingWatchIds(marty);
+    // B is backdated before A; A was still recorded first, so A keeps the first watch.
+    await call(`edit_watch_event($1, $2, current_date - 30, 'reader')`, [await op(), m.watchB]);
+    const [{ id }] = (await t.sql(`select _first_watch($1, $2) as id`, [user, m.film])).rows;
+    const [{ id: idA }] = (
+      await t.sql(`select note_watch_event_id as id from user_media where id = $1`, [m.reviewA])
+    ).rows;
+    assert.equal(id, idA);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // R14, R15: blocks and grants
 // ---------------------------------------------------------------------------
 
