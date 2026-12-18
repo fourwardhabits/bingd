@@ -40,7 +40,9 @@ import {
   blendSimilar,
   discoveryPlan,
   storableIn,
+  synopsisTopics,
   thematicKeywords,
+  TOPIC_KEYWORDS,
 } from '../../supabase/functions/tmdb-adapter/similar-title.ts';
 
 /**
@@ -61,8 +63,11 @@ export const EVAL_SET = [
   { ...HAPPY_DAYS, expect: [{ ...MAD, within: 6 }] },
   { title: 'Kotha Bangaru Lokam', year: 2008, lang: 'te', expect: [HAPPY_DAYS] },
   { title: 'Jathi Ratnalu', year: 2021, lang: 'te', expect: [MAD] },
-  { title: 'RRR', year: 2022, lang: 'te', expect: [{ title: 'Baahubali: The Beginning', year: 2015, lang: 'te' }] },
-  { title: 'Baahubali: The Beginning', year: 2015, lang: 'te', expect: [{ title: 'Baahubali 2: The Conclusion', year: 2017, lang: 'te' }] },
+  // TMDB's titles, not the posters': 256040 is "Bāhubali: The Beginning" (founder's live S1
+  // run). The sequel's spelling follows it and is unconfirmed: if it does not resolve, the
+  // run is INCOMPLETE and names it.
+  { title: 'RRR', year: 2022, lang: 'te', expect: [{ title: 'Bāhubali: The Beginning', year: 2015, lang: 'te' }] },
+  { title: 'Bāhubali: The Beginning', year: 2015, lang: 'te', expect: [{ title: 'Bāhubali 2: The Conclusion', year: 2017, lang: 'te' }] },
   { title: '3 Idiots', year: 2009, lang: 'hi', expect: [{ title: 'Chhichhore', year: 2019, lang: 'hi' }] },
   { title: 'Chhichhore', year: 2019, lang: 'hi', expect: [{ title: '3 Idiots', year: 2009, lang: 'hi' }] },
   { title: 'Dil Chahta Hai', year: 2001, lang: 'hi', expect: [{ title: 'Zindagi Na Milegi Dobara', year: 2011, lang: 'hi' }] },
@@ -139,10 +144,12 @@ export async function blendFor(tmdb, id) {
   };
   const discover = async (filters) =>
     storableIn('movie', (await tmdb.get('/discover/movie', { include_adult: 'false', sort_by: 'vote_count.desc', page: 1, ...filters })).results);
-  // Exactly the adapter's requests: the same plan, from the same module.
-  for (const leg of discoveryPlan(keywords, language, genreIds)) legs[leg.leg] = await discover(leg.filters);
+  // Exactly the adapter's requests: the same plan, from the same module. The adapter's free
+  // catalogue leg reads our database, so it is not in this run: provider-only recall.
+  const plan = discoveryPlan(keywords, language, genreIds, synopsisTopics(signals.overview));
+  for (const leg of plan) legs[leg.leg] = await discover(leg.filters);
   const order = blendSimilar(
-    { id, genreIds, originalLanguage: language, overview: signals.overview ?? null, keywordCount: keywords.length },
+    { id, genreIds, originalLanguage: language, overview: signals.overview ?? null, keywordCount: plan.keywords },
     legs,
   );
   const byId = new Map();
@@ -171,7 +178,30 @@ const matches = (r, want) =>
   r.original_language === want.lang &&
   (r.media_type ?? 'movie') === 'movie';
 
+/**
+ * Every synopsis-topic keyword id the adapter discovers by (`TOPIC_KEYWORDS`), checked on
+ * TMDB: the keyword's own name must be one of the words mapped to it. One request per id.
+ */
+export async function checkTopics(tmdb) {
+  const terms = new Map();
+  for (const [term, id] of TOPIC_KEYWORDS) terms.set(id, [...(terms.get(id) ?? []), term]);
+  const out = [];
+  for (const [id, words] of terms) {
+    let name = null;
+    try {
+      name = (await tmdb.get(`/keyword/${id}`, {})).name ?? null;
+    } catch (e) {
+      name = null;
+      out.push({ id, words, name, pass: false, error: e.message });
+      continue;
+    }
+    out.push({ id, words, name, pass: typeof name === 'string' && words.includes(name.trim().toLowerCase()) });
+  }
+  return out;
+}
+
 export async function runEval({ tmdb, set = EVAL_SET, log = () => {} } = {}) {
+  const topics = await checkTopics(tmdb);
   const rows = [];
   const kwCache = new Map();
   const keywordsOf = async (id) => {
@@ -286,7 +316,7 @@ export async function runEval({ tmdb, set = EVAL_SET, log = () => {} } = {}) {
       avoided,
     });
   }
-  return { rows, stats: tmdb.stats(), weights: BLEND, complete: rows.length === set.length && rows.every((r) => !r.error && r.expected.every((e) => !e.error)) };
+  return { rows, topics, stats: tmdb.stats(), weights: BLEND, complete: rows.length === set.length && rows.every((r) => !r.error && r.expected.every((e) => !e.error)) };
 }
 
 const pct = (x) => `${Math.round(x * 100)}%`;
@@ -303,7 +333,7 @@ const pct = (x) => `${Math.round(x * 100)}%`;
  *   another language in their nine: the blend is not a same-language wall.
  * - **coldRequests**: no cold title costs more than `BARS.coldRequests` adapter requests.
  */
-export function gates({ rows, complete }) {
+export function gates({ rows, complete, topics }) {
   const ok = rows.filter((r) => !r.error);
   const exp = ok.flatMap((r) => r.expected);
   const avg = (list, f) => list.reduce((a, r) => a + f(r), 0) / (list.length || 1);
@@ -335,11 +365,16 @@ export function gates({ rows, complete }) {
       pass: ok.every((r) => r.adapterCalls <= BARS.coldRequests),
       value: `${Math.max(0, ...ok.map((r) => r.adapterCalls))} max (bar ≤${BARS.coldRequests})`,
     },
+    // Not checked is not passed: a wrong id would discover the wrong topic for every film.
+    topicVocabulary: {
+      pass: Array.isArray(topics) && topics.length > 0 && topics.every((t) => t.pass),
+      value: Array.isArray(topics) ? topics.map((t) => `${t.id}=${t.name ?? '?'}${t.pass ? '' : ' ✗'}`).join(', ') : 'not checked',
+    },
   };
   return { pass: Object.values(checks).every((c) => c.pass), checks };
 }
 
-export function report({ rows, stats, weights, complete }) {
+export function report({ rows, stats, weights, complete, topics }) {
   const ok = rows.filter((r) => !r.error);
   const avg = (f) => ok.reduce((a, r) => a + f(r), 0) / (ok.length || 1);
   const exp = ok.flatMap((r) => r.expected);
@@ -347,7 +382,7 @@ export function report({ rows, stats, weights, complete }) {
   lines.push('# Similar #398: before/after', '');
   lines.push(`Films: ${ok.length}/${rows.length} resolved. TMDB requests (incl. eval-only keyword reads): ${stats.requests}.`, '');
   if (complete !== true) lines.push('**INCOMPLETE RUN: not evidence for the pass bar.** Fix the unresolved labels below; never loosen the resolver.', '');
-  const verdict = gates({ rows, complete });
+  const verdict = gates({ rows, complete, topics });
   lines.push(`**Gates: ${verdict.pass ? 'PASS' : 'FAIL'}**`, '', '| gate | result | measured |', '|---|---|---|');
   for (const [name, check] of Object.entries(verdict.checks)) lines.push(`| ${name} | ${check.pass ? 'PASS' : 'FAIL'} | ${check.value} |`);
   lines.push('');

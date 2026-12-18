@@ -68,6 +68,7 @@ import {
   putList,
   putPeopleIndex,
   putPerson,
+  readCatalogueKin,
   readCreditedTitles,
   readPeopleIndex,
   RateLimited,
@@ -75,6 +76,7 @@ import {
   tmdbIdOf,
   upsertSeasons,
   upsertTitles,
+  type CatalogueKin,
   type Db,
 } from './store.ts';
 import {
@@ -515,6 +517,30 @@ async function handleTrending(db: Db) {
 /** One TMDB page is twenty. More would be a second request for a longer tail. */
 const SIMILAR_SIZE = 20;
 
+/** How many same-language catalogue rows the title blend reads; it keeps the best ten. */
+const CATALOGUE_ROWS = 60;
+
+/** Genre ids by name, the way `media_items` stores them, for a catalogue row. */
+const GENRE_IDS = new Map([...tmdb.knownGenres].map(([id, name]) => [name, id] as const));
+
+/** A catalogue row back in the shape TMDB lists it, so the blend and the store treat it alike. */
+function catalogueEntry(row: CatalogueKin, kind: 'movie' | 'tv'): tmdb.TmdbSearchResult {
+  const isMovie = kind === 'movie';
+  return {
+    id: row.tmdb_id,
+    media_type: kind,
+    ...(isMovie
+      ? { title: row.title, original_title: row.original_title ?? undefined, release_date: row.release_date ?? undefined }
+      : { name: row.title, original_name: row.original_title ?? undefined, first_air_date: row.release_date ?? undefined }),
+    overview: row.overview ?? undefined,
+    poster_path: row.poster_path,
+    backdrop_path: row.backdrop_path,
+    original_language: row.original_language ?? undefined,
+    genre_ids: row.genres.map((name) => GENRE_IDS.get(name)).filter((id): id is number => id !== undefined),
+    popularity: row.popularity ?? undefined,
+  };
+}
+
 /**
  * What TMDB associates with one title, cached as the `similar` facet.
  *
@@ -658,6 +684,9 @@ async function handleSimilarTitle(db: Db, mediaItemId: string, userId: string) {
     kind,
     titleSignals: (patience) => tmdb.titleSignals(kind, tmdbId, charge, patience),
     discover: (filters, patience) => tmdb.discover(kind, filters, charge, patience),
+    // Free: our own catalogue, for the films TMDB never tagged (B403Q).
+    catalogue: async ({ language, terms }) =>
+      (await readCatalogueKin(db, kind, language, terms, CATALOGUE_ROWS)).map((row) => catalogueEntry(row, kind)),
   });
   const ids = await storeInOrder(db, normalizeList(blend.entries, new Map(tmdb.knownGenres), SIMILAR_SIZE, kind));
 

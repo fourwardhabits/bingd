@@ -83,8 +83,10 @@ const foreignCampus = [
 
 const top = (entries: { id: number }[], n: number) => entries.slice(0, n).map((e) => e.id);
 
+// TMDB's own college keyword (3616): the synopsis names the same topic, so the keyword leg
+// carries it once, not twice (`synopsisTopics`).
 Deno.test('one keyword: both discover requests stay inside the language and the campus kin leads', async () => {
-  const { p, calls } = provider([{ id: 7, name: 'college' }]);
+  const { p, calls } = provider([{ id: 3616, name: 'college' }]);
   const { entries } = await fillTitleBlend(9_000_001, p);
   assertEquals(calls.length, 2);
   assert(calls.every((c) => c.with_original_language === 'te'), JSON.stringify(calls));

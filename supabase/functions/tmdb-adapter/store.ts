@@ -144,6 +144,47 @@ export async function putPerson(db: Db, personId: number, payload: unknown) {
   if (error) throw new Error(`tmdb_put_person: ${error.message}`);
 }
 
+/** A catalogue row the title blend can rank: what `media_items` keeps of a search result. */
+export type CatalogueKin = {
+  tmdb_id: number;
+  title: string;
+  original_title: string | null;
+  release_date: string | null;
+  overview: string | null;
+  poster_path: string | null;
+  backdrop_path: string | null;
+  original_language: string | null;
+  genres: string[];
+  popularity: number | null;
+};
+
+/**
+ * Titles of one kind already in our catalogue, in one original language, whose synopsis
+ * contains any of `terms` (B403Q): the title blend's free same-language leg. One database
+ * read; no provider request. `terms` are `plotTerms` words, letters only, so they cannot
+ * break out of the filter. Unordered: the blend ranks them by the words they share.
+ */
+export async function readCatalogueKin(
+  db: Db,
+  kind: 'movie' | 'tv',
+  language: string,
+  terms: readonly string[],
+  limit: number,
+): Promise<CatalogueKin[]> {
+  const words = terms.filter((term) => /^\p{L}+$/u.test(term));
+  if (!words.length) return [];
+  const { data, error } = await db
+    .from('media_items')
+    .select('tmdb_id, title, original_title, release_date, overview, poster_path, backdrop_path, original_language, genres, popularity')
+    .eq('kind', kind === 'movie' ? 'movie' : 'series')
+    .eq('original_language', language)
+    .not('tmdb_id', 'is', null)
+    .or(words.map((word) => `overview.ilike.*${word}*`).join(','))
+    .limit(limit);
+  if (error) throw new Error(`media_items: ${error.message}`);
+  return (data ?? []) as CatalogueKin[];
+}
+
 /**
  * One performer's cached movie acting credits with their catalogue titles, for the
  * title + cast search (`title-cast.ts`). Two database reads; no provider request.

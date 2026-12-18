@@ -63,7 +63,16 @@ had nine), and the gates are:
 - **expectedHits**: the blend finds at least as many labels as before;
 - **englishStability**: English films keep at least 6 of 9 on average;
 - **crossLanguage**: non-English films average at least one other-language title in nine;
-- **coldRequests**: at most 3 adapter requests per cold title (warm reads make none).
+- **coldRequests**: at most 3 adapter requests per cold title (warm reads make none);
+- **topicVocabulary**: every synopsis-topic keyword id (`TOPIC_KEYWORDS`) still names its
+  topic on TMDB (`/keyword/{id}`); not checked is not passed.
+
+The eval is provider-only. The adapter also has a free, same-language **catalogue** leg
+(`media_items` synopses sharing the source's distinctive words, read only when TMDB's own
+lists hold almost nothing in the source's language). That is how a film TMDB never tagged
+(MAD) is reached from its kin (Happy Days); the eval cannot see it, so prove that direction
+on staging. `BlendProvider.catalogue` is optional: a harness without it gets provider-only
+recall.
 
 A **recall** miss also prints what generic retrieval would have needed: shared keyword ids,
 shared genres, same language, vote count. Ranking and retrieval are generic (`plotTerms`,

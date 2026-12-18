@@ -22,10 +22,14 @@
  *      buries every regional film under Hollywood's vote counts.
  *    - Both keyword legs are one channel: a candidate keeps its better keyword position, never
  *      both, so the language leg widens recall without a second share of rank credit.
- *    - With no usable keywords, one fallback leg uses the source's genres in its language.
- *      It carries the lowest weight and no theme credit. With one or two keywords, both
- *      requests stay inside the language: the keywords, and the genres (`discoveryPlan`).
+ *    - With fewer than three keywords, both requests stay inside the language: the keywords
+ *      plus the topics the synopsis names (`synopsisTopics`), and the source's genres
+ *      together, never an OR of them (`discoveryPlan`). The genre leg carries the lowest
+ *      weight and no theme credit.
  *    - Every /discover leg is one channel: a candidate keeps its best discover position.
+ *    - When TMDB's own lists hold almost nothing in the source's language, our catalogue is
+ *      asked, for free, for same-language films whose synopses share its words: how a film
+ *      TMDB never tagged is found at all (B403Q).
  * 2. **Ranking: weighted reciprocal-rank fusion plus four bounded signals.**
  *    - The signals are theme (the candidate came from a keyword leg, scaled by how many
  *      keywords the source has), genre overlap (Jaccard), shared original language, and
@@ -80,8 +84,17 @@ export type BlendLists = {
   keywordGlobal: readonly BlendEntry[];
   /** `/discover` on the source's keywords, inside the source's original language. */
   keywordLanguage: readonly BlendEntry[];
-  /** `/discover` on genres inside the language: only when there were no keywords. */
+  /**
+   * `/discover` on the source's genres together (an intersection, never an OR) inside the
+   * language: only for a source with too few keywords.
+   */
   genreLanguage: readonly BlendEntry[];
+  /**
+   * Films already in our own catalogue, in the source's language, whose synopses share its
+   * distinctive words, most shared first (B403Q). Free: no provider request. It is how a film
+   * TMDB never tagged is found at all. Absent: none.
+   */
+  catalogue?: readonly BlendEntry[];
 };
 
 /**
@@ -97,6 +110,9 @@ export const BLEND = {
     keywordGlobal: 0.8,
     keywordLanguage: 0.8,
     genreLanguage: 0.4,
+    // Retrieved by the synopsis, as a keyword leg is by the keywords; asked only when TMDB's
+    // own lists hold almost nothing in the source's language.
+    catalogue: 0.8,
   },
   theme: 0.5,
   genre: 0.6,
@@ -273,6 +289,7 @@ export function blendSimilar(source: BlendSource, lists: BlendLists): Scored[] {
     ['keywordGlobal', lists.keywordGlobal],
     ['keywordLanguage', lists.keywordLanguage],
     ['genreLanguage', lists.genreLanguage],
+    ['catalogue', lists.catalogue ?? []],
   ];
 
   for (const [name, entries] of legs) {
@@ -373,7 +390,57 @@ export type BlendProvider<E extends BlendEntry> = {
   kind: 'movie' | 'tv';
   titleSignals: (patience: Patience) => Promise<BlendSignals<E>>;
   discover: (filters: Record<string, string>, patience: Patience) => Promise<{ results?: E[] }>;
+  /**
+   * Optional and free (B403Q): titles of this kind already in our catalogue, in `language`,
+   * whose synopsis contains any of `terms`. No provider request, so not charged. A failure
+   * here is a missing leg, never a failed fill.
+   */
+  catalogue?: (ask: { language: string; terms: string[] }) => Promise<E[]>;
 };
+
+/**
+ * A synopsis word that names a topic TMDB tags, and the keyword it tags it with: how a film
+ * nobody tagged still reaches the films that were (B403Q). Generic topics only, never a
+ * title, person or place. Keys are `plotTerms` forms (lower case, plural `s` dropped).
+ *
+ * **Only ids confirmed on TMDB.** 3616 college, 6054 friendship and 14534 relationship are
+ * the ids the founder's staging run returned for a live title. Add one only after checking
+ * `/keyword/{id}` names it; `similar-eval.mjs` checks every id here on each run.
+ */
+export const TOPIC_KEYWORDS: ReadonlyMap<string, number> = new Map([
+  ['college', 3616],
+  ['university', 3616],
+  ['campus', 3616],
+  ['friendship', 6054],
+  ['friend', 6054],
+  ['relationship', 14534],
+]);
+
+/** The topic keywords a synopsis names, in the order it names them, once each. */
+export function synopsisTopics(text: unknown): number[] {
+  const out: number[] = [];
+  for (const term of plotTerms(text)) {
+    const id = TOPIC_KEYWORDS.get(term);
+    if (id !== undefined && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/** How many catalogue rows reach the blend, and how many synopsis words it is asked for. */
+const CATALOGUE_KEEP = 10;
+const CATALOGUE_TERMS = 8;
+
+/**
+ * Whether the provider's own lists already speak the source's language. TMDB's lists for a
+ * regional film are often all English co-occurrence; then, and only then, the catalogue is
+ * asked for same-language kin. A quarter of the facet is the bar.
+ */
+function needsCatalogue(language: string | null, lists: readonly (readonly BlendEntry[])[]): language is string {
+  if (!language) return false;
+  let same = 0;
+  for (const list of lists) for (const entry of list) if (entry.original_language === language) same += 1;
+  return same < BLEND.size / 4;
+}
 
 /** The caller caches only a completed fill. Failure leaves the existing facet alone. */
 export async function fillTitleBlend<E extends BlendEntry>(
@@ -391,29 +458,62 @@ export async function fillTitleBlend<E extends BlendEntry>(
   const keywords = thematicKeywords(signals.keywords?.keywords ?? signals.keywords?.results);
   const language = signals.original_language ?? null;
   const genreIds = (signals.genres ?? []).map((g) => g.id).filter(Number.isSafeInteger);
-  const legs: { [K in keyof BlendLists]: E[] } = {
+  const overview = typeof signals.overview === 'string' ? signals.overview : null;
+  const legs: { [K in keyof BlendLists]-?: E[] } = {
     recommendations: storableIn(provider.kind, signals.recommendations?.results),
     similar: storableIn(provider.kind, signals.similar?.results),
     keywordGlobal: [],
     keywordLanguage: [],
     genreLanguage: [],
+    catalogue: [],
   };
   const discover = async (filters: Record<string, string>) => {
     spend();
     return storableIn(provider.kind, (await provider.discover(filters, SINGLE_ATTEMPT)).results);
   };
 
-  const plan = discoveryPlan(keywords, language, genreIds);
-  const answers = await Promise.all(plan.map((leg) => discover(leg.filters)));
+  const sourceTerms = plotTerms(overview);
+  const askCatalogue = provider.catalogue && sourceTerms.size > 0 && needsCatalogue(language, [legs.recommendations, legs.similar])
+    ? provider.catalogue
+    : null;
+  const catalogue = askCatalogue && language
+    ? askCatalogue({ language, terms: [...sourceTerms].sort((a, b) => b.length - a.length || (a < b ? -1 : 1)).slice(0, CATALOGUE_TERMS) })
+      .then((rows) => storableIn(provider.kind, rows))
+      .catch(() => [] as E[])
+    : Promise.resolve([] as E[]);
+
+  const topics = synopsisTopics(overview);
+  const plan = discoveryPlan(keywords, language, genreIds, topics);
+  const [answers, kin] = await Promise.all([Promise.all(plan.map((leg) => discover(leg.filters))), catalogue]);
   plan.forEach((leg, i) => (legs[leg.leg] = answers[i]));
+  legs.catalogue = byShared(kin, sourceTerms).slice(0, CATALOGUE_KEEP);
+
   const byId = new Map<number, E>();
   for (const list of Object.values(legs)) for (const r of list) if (!byId.has(r.id)) byId.set(r.id, r);
   const order = blendSimilar(
-    { id: tmdbId, genreIds, originalLanguage: language, overview: signals.overview ?? null, keywordCount: keywords.length },
+    { id: tmdbId, genreIds, originalLanguage: language, overview, keywordCount: plan.keywords },
     legs,
   );
   return { entries: order.map((x) => byId.get(x.id)).filter((r): r is E => r !== undefined), keywords: keywords.length };
 }
+
+/** Catalogue rows that share at least one of the source's synopsis words, most shared first. */
+function byShared<E extends BlendEntry>(rows: readonly E[], sourceTerms: ReadonlySet<string>): E[] {
+  const counted = rows
+    .map((row, at) => {
+      let shared = 0;
+      for (const term of plotTerms(row.overview)) if (sourceTerms.has(term)) shared += 1;
+      return { row, shared, at };
+    })
+    .filter((x) => x.shared > 0);
+  counted.sort((a, b) => b.shared - a.shared || a.at - b.at);
+  return counted.map((x) => x.row);
+}
+
+type PlannedLeg = { leg: 'keywordGlobal' | 'keywordLanguage' | 'genreLanguage'; filters: Record<string, string> };
+
+/** At most this many of the source's genres, in its own order, are required together. */
+const GENRE_INTERSECTION = 3;
 
 /**
  * Which `/discover` requests a cold fill makes: at most two, so with the detail request at
@@ -421,33 +521,43 @@ export async function fillTitleBlend<E extends BlendEntry>(
  *
  * - **`BLEND.fullTheme` keywords or more:** the keywords worldwide and inside the source's
  *   language, as before.
- * - **One or two keywords** (B403Q): too thin to recall a theme worldwide, where vote counts
- *   bury a regional film under Hollywood's. Both requests stay inside the source's language:
- *   the keywords, and the source's genres, so its own catalogue's kin by setting and plot
- *   (`plotTerms`) are in the pool. Without a language, the keywords worldwide.
- * - **None:** the genres inside the language, as before.
+ * - **Fewer** (B403Q): too thin to recall a theme worldwide, where vote counts bury a
+ *   regional film under Hollywood's. The keywords, joined by the topics the source's own
+ *   synopsis names (`synopsisTopics`), inside its language; and its genres TOGETHER inside
+ *   its language. An OR of genres there returned a language's most-voted epics for a campus
+ *   comedy; requiring them all keeps its own kind. Without a language, the keywords worldwide.
+ * - **Neither keywords nor topics:** the genres together, inside the language.
+ *
+ * `keywords` on the result says how many keywords the keyword leg carries, for theme credit.
  */
 export function discoveryPlan(
   keywords: readonly number[],
   language: string | null,
   genreIds: readonly number[],
-): { leg: 'keywordGlobal' | 'keywordLanguage' | 'genreLanguage'; filters: Record<string, string> }[] {
-  const withKeywords = keywords.join('|');
-  const genres = genreIds.length && language
-    ? [{ leg: 'genreLanguage' as const, filters: { with_genres: genreIds.join('|'), with_original_language: language } }]
+  topics: readonly number[] = [],
+): PlannedLeg[] & { keywords: number } {
+  const planned = (legs: PlannedLeg[], count: number) => Object.assign(legs, { keywords: count });
+  const genres: PlannedLeg[] = genreIds.length && language
+    ? [{ leg: 'genreLanguage', filters: { with_genres: genreIds.slice(0, GENRE_INTERSECTION).join(','), with_original_language: language } }]
     : [];
   if (keywords.length >= BLEND.fullTheme) {
-    return [
+    const withKeywords = keywords.join('|');
+    return planned([
       { leg: 'keywordGlobal', filters: { with_keywords: withKeywords } },
       ...(language
         ? [{ leg: 'keywordLanguage' as const, filters: { with_keywords: withKeywords, with_original_language: language } }]
         : []),
-    ];
+    ], keywords.length);
   }
-  if (keywords.length > 0) {
-    return language
-      ? [{ leg: 'keywordLanguage', filters: { with_keywords: withKeywords, with_original_language: language } }, ...genres]
-      : [{ leg: 'keywordGlobal', filters: { with_keywords: withKeywords } }];
+  const sparse = [...new Set([...keywords, ...topics])].slice(0, BLEND.keywords);
+  if (sparse.length > 0) {
+    const withKeywords = sparse.join('|');
+    return planned(
+      language
+        ? [{ leg: 'keywordLanguage', filters: { with_keywords: withKeywords, with_original_language: language } }, ...genres]
+        : [{ leg: 'keywordGlobal', filters: { with_keywords: withKeywords } }],
+      sparse.length,
+    );
   }
-  return genres;
+  return planned(genres, 0);
 }
