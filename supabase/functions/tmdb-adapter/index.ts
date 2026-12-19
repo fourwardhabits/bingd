@@ -106,12 +106,7 @@ import {
 } from './normalize.ts';
 import * as tmdb from './tmdb.ts';
 import { blendedEntries, gatherBlendInputs } from './similar-title.ts';
-import {
-  createServiceRoleResolver,
-  postgrestConfirms,
-  projectRefOf,
-  serviceRoleShapeProblem,
-} from './auth.ts';
+import { bearerToken, projectRefOf, serviceRoleResolverFromEnv, serviceRoleShapeProblem } from '../_shared/auth.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -145,7 +140,8 @@ const fail = (code: string, message: string, status: number) =>
 type Caller = { kind: 'user'; id: string } | { kind: 'service' };
 
 /**
- * The service-role decision, in `auth.ts` (IQA round 1, 2026-12-19).
+ * The service-role decision, in `_shared/auth.ts` (IQA round 1, 2026-12-19; shared with
+ * `push-sender` and `letterboxd-import` since round 2).
  *
  * It used to read the `role` claim with `atob` and trust it, which was safe only while
  * `verify_jwt = true` held on every deploy path. Now a token is the service role when it
@@ -154,17 +150,13 @@ type Caller = { kind: 'user'; id: string } | { kind: 'service' };
  * accepts**, which checks the signature this function cannot. Turning `verify_jwt` off no
  * longer makes the service-role actions forgeable. It is still on, as the first gate.
  *
- * One per isolate, so a confirmed token is not re-confirmed on every tick.
+ * One per isolate, so a confirmed token is not re-confirmed on every tick, and a refused one
+ * is not re-asked about on every replay.
  */
-const isServiceRole = createServiceRoleResolver({
-  serviceKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'),
-  projectRef: projectRefOf(Deno.env.get('SUPABASE_URL')),
-  confirm: postgrestConfirms(Deno.env.get('SUPABASE_URL'), Deno.env.get('SUPABASE_ANON_KEY')),
-});
+const isServiceRole = serviceRoleResolverFromEnv();
 
 async function resolveCaller(db: Db, req: Request): Promise<Caller | null> {
-  const header = req.headers.get('Authorization') ?? '';
-  const token = header.replace(/^Bearer\s+/i, '').trim();
+  const token = bearerToken(req.headers.get('Authorization'));
   if (!token) return null;
 
   // Recognised before `getUser`, which would resolve a service key to no user and
@@ -1250,8 +1242,14 @@ Deno.serve(async (req) => {
           result = await handleSimilarTitle(db, id, caller.id);
         } catch (cause) {
           // A database without the facet: this adapter ahead of 20261212000100, or behind
-          // its rollback. The claim is the first write, so nothing was charged. BG400 is the
-          // answer an adapter without the action gives, and the client reads `similar` on it.
+          // its rollback. BG400 is the answer an adapter without the action gives, and the
+          // client reads `similar` on it.
+          //
+          // Usually the claim is what refuses, and as the first write nothing has been
+          // charged yet. If the rollback lands between the claim and the write (IQA round 2,
+          // 2026-12-19), it is `putFacet` that refuses instead: the provider requests were
+          // made and charged, nothing was cached, and the answer is the same BG400 rather
+          // than a BG500 that would empty the tab. `index.test.ts` pins both.
           if (cause instanceof UnknownFacet && cause.facet === 'similar_title') {
             return fail('BG400', 'similar-title is not available on this backend', 400);
           }

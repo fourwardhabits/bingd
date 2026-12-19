@@ -5,6 +5,13 @@
  *
  *   node scripts/security/client-secret-canary.mjs            # the web site build
  *   node scripts/security/client-secret-canary.mjs --expo     # and an Expo web export
+ *   node scripts/security/client-secret-canary.mjs --native   # and the native app (IQA round 2)
+ *
+ * `--native` exports the app for Android and iOS (Metro, then Hermes bytecode: what an EAS
+ * Update ships and what a store binary embeds) and reads the public app config
+ * (`expo config --type public`), which is how the anon key reaches a phone: the binary
+ * embeds it at build time and every EAS Update manifest carries it as `extra`. Neither needs
+ * a native toolchain; both run on Linux, and neither touches a fingerprint input.
  *
  * Plants freshly generated, synthetic canaries (never a real key) in the build environment
  * and searches every output byte for them:
@@ -171,6 +178,73 @@ try {
         ambientFound.length === 0,
         ambientFound.length ? `found: ${ambientFound.join(', ')}` : Object.keys(ambient).join(', ') || 'none set',
       );
+    }
+  }
+
+  // 4. Optional: the native app (IQA round 2, 2026-12-19).
+  if (process.argv.includes('--native')) {
+    const nativeEnv = {
+      ...process.env,
+      ...privileged,
+      CI: '1',
+      EXPO_NO_TELEMETRY: '1',
+      APP_VARIANT: 'preview',
+      EXPO_PUBLIC_SUPABASE_URL: `https://${STAGING}.supabase.co`,
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: ANON,
+    };
+    const ambientIn = (found) => Object.keys(ambient).filter((name) => found[`ambient:${name}`].length > 0);
+
+    for (const platform of ['android', 'ios']) {
+      const out = mkdtempSync(join(tmpdir(), `bingd-canary-${platform}-`));
+      cleanup.push(out);
+      const run = spawnSync('npx', ['expo', 'export', '--platform', platform, '--clear', '--output-dir', out], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        timeout: 15 * 60_000,
+        env: nativeEnv,
+      });
+      expect(`expo export (${platform}) succeeds`, run.status === 0, run.status === 0 ? '' : `${run.error ?? ''} ${(run.stderr ?? '').slice(-400)}`);
+      if (run.status !== 0) continue;
+      // The positive control for bytecode: a string `src/lib/env.ts` compiles into every
+      // native bundle. Found, it proves this search reads Hermes' string table; the anon key
+      // is not in the bundle at all (the app reads it from the app config, checked below).
+      const found = search(out, { ...needles, control: ['Invalid app configuration'] });
+      const bundles = found.control.filter((file) => file.endsWith('.hbc'));
+      expect(`${platform}: Hermes bundle searched (positive control: a known app string found in bytecode)`, bundles.length > 0, `${bundles.length} .hbc file(s)`);
+      expect(`${platform}: service-role canary absent from the bundle and assets`, found.service.length === 0, found.service.join(', '));
+      expect(`${platform}: sb_secret_ canary absent`, found.secret.length === 0, found.secret.join(', '));
+      expect(`${platform}: TMDB token canary absent`, found.tmdb.length === 0, found.tmdb.join(', '));
+      const leaked = ambientIn(found);
+      expect(
+        `${platform}: none of the ${Object.keys(ambient).length} credential-named variables in the build environment reached the output`,
+        leaked.length === 0,
+        leaked.length ? `found: ${leaked.join(', ')}` : Object.keys(ambient).join(', ') || 'none set',
+      );
+    }
+
+    // The public app config: what the binary embeds and every update manifest carries.
+    const config = spawnSync('npx', ['expo', 'config', '--type', 'public', '--json'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      timeout: 5 * 60_000,
+      env: nativeEnv,
+    });
+    let parsed = null;
+    try {
+      parsed = JSON.parse(config.stdout);
+    } catch {
+      parsed = null;
+    }
+    expect('expo config --type public succeeds', config.status === 0 && parsed !== null, config.status === 0 ? '' : (config.stderr ?? '').slice(-300));
+    if (parsed) {
+      const text = config.stdout;
+      const has = (values) => values.some((v) => text.includes(v));
+      expect('native config: anon canary PRESENT in extra.supabaseAnonKey (positive control: where the key ships)', parsed.extra?.supabaseAnonKey === ANON);
+      expect('native config: service-role canary absent', !has(needles.service));
+      expect('native config: sb_secret_ canary absent', !has(needles.secret));
+      expect('native config: TMDB token canary absent', !has(needles.tmdb));
+      const leaked = Object.keys(ambient).filter((name) => has(needles[`ambient:${name}`]));
+      expect('native config: no credential-named variable from the environment', leaked.length === 0, leaked.length ? `found: ${leaked.join(', ')}` : '');
     }
   }
 } finally {

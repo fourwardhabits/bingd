@@ -44,7 +44,14 @@ import { resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { BLEND, blendSimilar, gatherBlendInputs, thematicKeywords } from '../../supabase/functions/tmdb-adapter/similar-title.ts';
+import {
+  BLEND,
+  blendSimilar,
+  discoverQuery,
+  gatherBlendInputs,
+  thematicKeywords,
+  TITLE_SIGNALS_QUERY,
+} from '../../supabase/functions/tmdb-adapter/similar-title.ts';
 
 const require = createRequire(import.meta.url);
 /** The two project refs, from the one place the release lanes read them. */
@@ -194,15 +201,19 @@ export async function resolveIdentity(tmdb, { title, year, lang }) {
   return results[0] ? { hit: results[0], confidence: 'unverified' } : null;
 }
 
-/** The adapter's own provider reads and blend, through this eval's counting client. */
+/**
+ * The adapter's own provider reads and blend, through this eval's counting client.
+ *
+ * The query each request sends is `similar-title.ts`'s (`TITLE_SIGNALS_QUERY`,
+ * `discoverQuery`), the same objects `tmdb.ts` sends, and `tmdbClient` adds `language` and
+ * the credential the way `tmdb.ts` does. `similar-eval.test.mjs` runs this and `tmdb.ts`
+ * side by side and requires the same URLs and headers (IQA round 2).
+ */
 export async function blendFor(tmdb, id, kind = 'movie') {
   let signals = {};
   const inputs = await gatherBlendInputs(kind, id, {
-    titleSignals: async (k, tid) =>
-      (signals = await tmdb.get(`/${k}/${tid}`, { append_to_response: 'keywords,recommendations,similar' })),
-    // The same defaults `tmdb.discover` adds in the adapter.
-    discover: (k, filters) =>
-      tmdb.get(`/discover/${k}`, { include_adult: 'false', sort_by: 'vote_count.desc', page: 1, ...filters }),
+    titleSignals: async (k, tid) => (signals = await tmdb.get(`/${k}/${tid}`, TITLE_SIGNALS_QUERY)),
+    discover: (k, filters) => tmdb.get(`/discover/${k}`, discoverQuery(filters)),
   });
   const order = blendSimilar(inputs.source, inputs.legs);
   const byId = new Map();
@@ -214,6 +225,10 @@ export async function blendFor(tmdb, id, kind = 'movie') {
 }
 
 const titleOf = (r) => `${r?.title ?? r?.name ?? '?'} (${yearOf(r) || '—'}, ${r?.original_language ?? '?'})`;
+
+/** A blended entry both keyword legs recalled (`why.legs` from `blendSimilar`). */
+export const bothKeywordLegs = (scored) =>
+  Boolean(scored?.why?.legs?.includes('keywordGlobal') && scored.why.legs.includes('keywordLanguage'));
 
 async function evalFilm(tmdb, film, keywordsOf) {
   const resolved = await resolveIdentity(tmdb, film);
@@ -232,6 +247,9 @@ async function evalFilm(tmdb, film, keywordsOf) {
 
   const before = (b.legs.recommendations ?? []).filter((r) => r.id !== hit.id).slice(0, 9);
   const after = b.order.slice(0, 9).map((s) => b.byId.get(s.id));
+  // Recalled by **both** keyword legs: two list weights on top of the language bonus, the
+  // double count a retune would target (IQA round 2). Counted, so the report shows it.
+  const dualKeyword = b.order.slice(0, 9).filter(bothKeywordLegs).length;
 
   const score = async (list) => {
     let sameLang = 0;
@@ -269,12 +287,19 @@ async function evalFilm(tmdb, film, keywordsOf) {
   return {
     film,
     identity: { id: hit.id, title: titleOf(hit), original_title: hit.original_title, confidence },
+    sourceLanguage,
+    dualKeyword,
     keywords: b.keywords.length,
     pool: b.pool.length,
     adapterCalls: b.adapterCalls,
     adapterMs: after0.ms - before0.ms,
     before: { titles: before.map(titleOf), ...(await score(before)) },
-    after: { titles: after.map(titleOf), ...(await score(after)), why: b.order.slice(0, 9).map((s) => s.why) },
+    after: {
+      titles: after.map((r, i) => `${titleOf(r)}${bothKeywordLegs(b.order[i]) ? ' ‡' : ''}`),
+      ...(await score(after)),
+      // `legs` names every list that carried each entry; `dualKeyword` is both keyword legs.
+      why: b.order.slice(0, 9).map((s) => ({ ...s.why, dualKeyword: bothKeywordLegs(s) })),
+    },
     stability: before.filter((r) => after.some((a) => a.id === r.id)).length,
     expected,
   };
@@ -312,7 +337,14 @@ export function report({ rows, stats, weights, staging }) {
   const ok = rows.filter(counted);
   const unverified = rows.filter((r) => !r.error && r.identity.confidence === 'unverified');
   const failed = rows.filter((r) => r.error);
-  const avg = (f) => ok.reduce((a, r) => a + f(r), 0) / (ok.length || 1);
+  const avg = (f, rows = ok) => rows.reduce((a, r) => a + f(r), 0) / (rows.length || 1);
+  // Same-language share by the source's language (IQA round 2): for an English source
+  // nearly every candidate shares it, so one blended average lets English films hide a
+  // non-English source's list crowding into its own language.
+  const english = ok.filter((r) => r.sourceLanguage === 'en');
+  const nonEnglish = ok.filter((r) => r.sourceLanguage && r.sourceLanguage !== 'en');
+  const share = (rows, side) => (rows.length ? pct(avg((r) => r[side].sameLang, rows)) : '—');
+  const dualTotal = ok.reduce((n, r) => n + (r.dualKeyword ?? 0), 0);
   const exp = ok.flatMap((r) => r.expected);
   const maxCalls = Math.max(0, ...rows.filter((r) => !r.error).map((r) => r.adapterCalls));
   const lines = [];
@@ -333,6 +365,9 @@ export function report({ rows, stats, weights, staging }) {
   lines.push(`| keyword-overlap share | ${pct(avg((r) => r.before.keyword))} | ${pct(avg((r) => r.after.keyword))} |`);
   lines.push(`| genre-overlap share | ${pct(avg((r) => r.before.genre))} | ${pct(avg((r) => r.after.genre))} |`);
   lines.push(`| same-language share | ${pct(avg((r) => r.before.sameLang))} | ${pct(avg((r) => r.after.sameLang))} |`);
+  lines.push(`| same-language share, English sources (${english.length}) | ${share(english, 'before')} | ${share(english, 'after')} |`);
+  lines.push(`| same-language share, non-English sources (${nonEnglish.length}) | ${share(nonEnglish, 'before')} | ${share(nonEnglish, 'after')} |`);
+  lines.push(`| top-9 entries both keyword legs recalled (‡) | — | ${dualTotal} (${avg((r) => r.dualKeyword ?? 0).toFixed(1)}/film) |`);
   lines.push(`| top-9 kept from before | — | ${avg((r) => r.stability).toFixed(1)}/9 |`);
   lines.push(
     `| adapter requests / cold title | 1 | ${avg((r) => r.adapterCalls).toFixed(2)} (max ${maxCalls}${maxCalls > 3 ? ' — **OVER THE BOUND OF 3**' : ', bound 3'}) |`,
@@ -346,7 +381,10 @@ export function report({ rows, stats, weights, staging }) {
     }
     const flag = r.identity.confidence === 'exact' ? '' : ` — identity **${r.identity.confidence}**`;
     lines.push(`### ${r.identity.title} — TMDB ${r.identity.id}${flag}`);
-    lines.push(`keywords used: ${r.keywords}; pool: ${r.pool}; kept: ${r.stability}/9; kw-share ${pct(r.before.keyword)} → ${pct(r.after.keyword)}`);
+    lines.push(
+      `keywords used: ${r.keywords}; pool: ${r.pool}; kept: ${r.stability}/9; kw-share ${pct(r.before.keyword)} → ${pct(r.after.keyword)}; ` +
+        `same-language ${pct(r.before.sameLang)} → ${pct(r.after.sameLang)} (source ${r.sourceLanguage ?? '?'}); both keyword legs ‡ ${r.dualKeyword ?? 0}/9`,
+    );
     for (const e of r.expected) {
       const miss = e.inAfter ? '' : ` — **${e.diagnosis}** miss${e.deeper ? ' (page 2 of the provider lists has it)' : ''}`;
       lines.push(`- expected ${e.want.title} (${e.want.year}): before ${e.inBefore ? 'yes' : 'no'}, after ${e.inAfter ? 'yes' : 'no'}${miss}`);

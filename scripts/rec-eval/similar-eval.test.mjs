@@ -220,8 +220,19 @@ test('the client retries 429 (honouring Retry-After), 5xx and network errors, th
 });
 
 test('each attempt times out instead of hanging the run', async () => {
+  // A real hung request holds a socket, which keeps Node's event loop alive until the
+  // timeout fires. This fake holds a timer for the same reason. Without it the test passed
+  // on Node 24 and was cancelled on Node 22 (CI's), where `AbortSignal.timeout` alone does
+  // not keep the loop alive: "Promise resolution is still pending but the event loop has
+  // already resolved" (IQA round 2, found by running the suite on 22.18.0 and 22.24.0).
   const hang = (_url, init) =>
-    new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+    new Promise((_resolve, reject) => {
+      const socket = setInterval(() => {}, 1_000);
+      init.signal.addEventListener('abort', () => {
+        clearInterval(socket);
+        reject(init.signal.reason);
+      });
+    });
   const tmdb = tmdbClient({ token: 'x', fetchImpl: hang, timeoutMs: 20, retries: 1, sleep: noSleep });
   await assert.rejects(tmdb.get('/movie/1'), /timed out after 20 ms/);
   assert.equal(tmdb.stats().requests, 2);
@@ -250,6 +261,12 @@ test('the staging guard: staging or local only, Production refused by URL or by 
   assert.deepEqual(assertStagingTarget(`https://${STAGING}.supabase.co`, key), { url: `https://${STAGING}.supabase.co`, local: false });
   assert.equal(assertStagingTarget('http://127.0.0.1:54321', 'local-key').local, true);
   assert.equal(assertStagingTarget(`https://${STAGING}.supabase.co`, 'sb_secret_opaque').local, false);
+  // A local Supabase as the CLI prints it (127.0.0.1), as people type it (localhost), and over
+  // IPv6, with the CLI's own demo service key (IQA round 2).
+  const localDemoKey = 'eyJhbGciOiJIUzI1NiJ9.' + Buffer.from(JSON.stringify({ iss: 'supabase-demo', role: 'service_role' })).toString('base64url') + '.sig';
+  for (const url of ['http://127.0.0.1:54321', 'http://127.0.0.1:54321/', 'http://localhost:54321', 'http://LOCALHOST:54321', 'http://[::1]:54321', 'https://127.0.0.1:54321']) {
+    assert.deepEqual(assertStagingTarget(url, localDemoKey), { url: new URL(url).origin, local: true }, url);
+  }
 
   const refusals = [
     [`https://${PROD}.supabase.co`, key, /Production project/],
@@ -262,6 +279,15 @@ test('the staging guard: staging or local only, Production refused by URL or by 
     [`https://${STAGING}.supabase.co`, prodKey, /Production key/],
     [`https://${STAGING}.supabase.co`, 'eyJhbGciOiJIUzI1NiJ9.' + Buffer.from(JSON.stringify({ ref: 'otherprojectref00000' })).toString('base64url') + '.s', /different project/],
     ['not a url', key, /not a URL/],
+    // Look-alikes of a local host are other hosts.
+    ['http://127.0.0.1.nip.io:54321', key, /only the staging project/],
+    ['http://localhost.example.com:54321', key, /only the staging project/],
+    ['http://127.0.0.1@example.com:54321', key, /only the staging project/],
+    ['http://127.0.0.2:54321', key, /only the staging project/],
+    ['http://0.0.0.0:54321', key, /only the staging project/],
+    // Local is not a way round the Production guard, by URL or by key.
+    [`http://127.0.0.1:54321/${PROD}`, key, /Production project/],
+    ['http://127.0.0.1:54321', prodKey, /Production key/],
     [undefined, key, /needs SUPABASE_URL/],
     [`https://${STAGING}.supabase.co`, '', /needs SUPABASE_URL/],
   ];
@@ -354,4 +380,131 @@ test('REGRESSION: the script runs when reached through a symlink or a path with 
     rmSync(dir, { recursive: true, force: true });
   }
   assert.match(readFileSync(SCRIPT, 'utf8'), /realpathSync\(fileURLToPath\(import\.meta\.url\)\)/);
+});
+
+// ---------------------------------------------------------------------------
+// IQA round 2 (2026-12-19)
+// ---------------------------------------------------------------------------
+
+/**
+ * One fake TMDB behind both clients. Records every request's URL and headers and answers
+ * the blend's three reads for a film (42) and a series (77).
+ */
+function recordingTmdb() {
+  const seen = [];
+  const answer = (url) => {
+    const u = new URL(url);
+    const p = u.pathname.replace('/3', '');
+    const body =
+      p === '/movie/42' || p === '/tv/77'
+        ? {
+            id: Number(p.split('/')[2]),
+            original_language: 'te',
+            genres: [{ id: 35 }, { id: 18 }],
+            keywords: p === '/tv/77' ? { results: [{ id: 7, name: 'college' }, { id: 9, name: 'friendship' }] } : { keywords: [{ id: 7, name: 'college' }, { id: 9, name: 'friendship' }] },
+            recommendations: { results: [SRC, KIN] },
+            similar: { results: [KIN] },
+          }
+        : { results: [KIN] };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  const fetchImpl = async (input, init = {}) => {
+    const headers = new Headers(init.headers);
+    seen.push({ href: String(input), authorization: headers.get('authorization'), accept: headers.get('accept') });
+    return answer(String(input));
+  };
+  return { seen, fetchImpl };
+}
+
+test('S4 parity: the eval sends TMDB exactly the requests tmdb.ts sends for the blend (film and series, token and key)', async () => {
+  // The adapter's real client, imported from the function. It reads its credential through
+  // `Deno.env` and calls the global `fetch`; both are stood in for here, and restored.
+  const tmdbTs = await import('../../supabase/functions/tmdb-adapter/tmdb.ts');
+  const { gatherBlendInputs } = await import('../../supabase/functions/tmdb-adapter/similar-title.ts');
+  const realFetch = globalThis.fetch;
+  const hadDeno = 'Deno' in globalThis;
+  try {
+    for (const credential of [{ TMDB_ACCESS_TOKEN: 'tmdb-token' }, { TMDB_API_KEY: 'tmdb-v3-key' }]) {
+      for (const [kind, id] of [['movie', 42], ['tv', 77]]) {
+        // The adapter: exactly the injection `handleSimilarTitle` makes (less the charge).
+        const adapter = recordingTmdb();
+        globalThis.fetch = adapter.fetchImpl;
+        globalThis.Deno = { env: { get: (name) => credential[name] } };
+        await gatherBlendInputs(kind, id, {
+          titleSignals: (k, tid) => tmdbTs.titleSignals(k, tid),
+          discover: (k, filters) => tmdbTs.discover(k, filters),
+        });
+
+        // The eval: its own client, as `main` builds it.
+        const evalSide = recordingTmdb();
+        const client = tmdbClient({ token: credential.TMDB_ACCESS_TOKEN, apiKey: credential.TMDB_API_KEY, fetchImpl: evalSide.fetchImpl, sleep: noSleep });
+        const { blendFor } = await import('./similar-eval.mjs');
+        await blendFor(client, id, kind);
+
+        // The two `/discover` legs run side by side, so compare as sorted lists.
+        const norm = (list) => list.map((r) => JSON.stringify(r)).sort();
+        const label = `${kind} with ${Object.keys(credential)[0]}`;
+        assert.equal(adapter.seen.length, 3, label);
+        assert.deepEqual(norm(evalSide.seen), norm(adapter.seen), label);
+        // And what they agree on is what the adapter documents.
+        const discover = adapter.seen.map((r) => new URL(r.href)).find((u) => u.searchParams.get('with_original_language'));
+        assert.equal(discover.pathname, `/3/discover/${kind}`);
+        for (const [k, v] of Object.entries({ language: 'en-US', include_adult: 'false', sort_by: 'vote_count.desc', page: '1', with_keywords: '7|9', with_original_language: 'te' })) {
+          assert.equal(discover.searchParams.get(k), v, `${label}: ${k}`);
+        }
+        assert.equal(discover.searchParams.has('api_key'), Boolean(credential.TMDB_API_KEY), label);
+      }
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+    if (!hadDeno) delete globalThis.Deno;
+  }
+});
+
+test('same-language share is reported for English and non-English sources apart, and both-keyword-leg hits are marked', async () => {
+  // A Telugu source whose kin film both keyword legs recall, and an English source.
+  const EN_SRC = film(500, 'Campus Story', 2010, 'en', [35, 18]);
+  const EN_KIN = film(501, 'College Days', 2011, 'en', [18]);
+  const { fetchImpl } = fakeTmdb({
+    '/movie/500': {
+      id: 500,
+      original_language: 'en',
+      genres: [{ id: 35 }, { id: 18 }],
+      keywords: { keywords: [{ id: 7, name: 'college' }] },
+      recommendations: { results: [EN_KIN, ...NOISE.slice(0, 3)] },
+      similar: { results: [] },
+    },
+    '/search/movie?query=Campus Story': { results: [EN_SRC] },
+    // Both keyword legs (worldwide and in Telugu) recall KIN for the Telugu source.
+    '/discover/movie?with_keywords=7': (u) => ok({ results: u.searchParams.get('with_original_language') === 'en' ? [EN_KIN] : [KIN] }),
+  });
+  const tmdb = tmdbClient({ token: 'x', fetchImpl, sleep: noSleep });
+  const result = await runEval({
+    tmdb,
+    set: [
+      { title: 'Campus', year: 2023, lang: 'te', expect: [{ title: 'Old Campus', year: 2007 }] },
+      { title: 'Campus Story', year: 2010, lang: 'en' },
+    ],
+  });
+  const [te, en] = result.rows;
+  assert.equal(te.sourceLanguage, 'te');
+  assert.equal(en.sourceLanguage, 'en');
+
+  // KIN came from both keyword legs for the Telugu source: marked in `why` and counted.
+  const kinAt = te.after.titles.findIndex((t) => t.startsWith('Old Campus'));
+  assert.ok(kinAt >= 0);
+  assert.deepEqual(te.after.why[kinAt].legs, ['keywordGlobal', 'keywordLanguage']);
+  assert.equal(te.after.why[kinAt].dualKeyword, true);
+  assert.match(te.after.titles[kinAt], / ‡$/);
+  assert.equal(te.dualKeyword, te.after.why.filter((w) => w.dualKeyword).length);
+  assert.ok(te.dualKeyword >= 1);
+
+  const md = report(result);
+  assert.match(md, /\| same-language share, English sources \(1\) \| \d+% \| \d+% \|/);
+  assert.match(md, /\| same-language share, non-English sources \(1\) \| \d+% \| \d+% \|/);
+  assert.match(md, new RegExp(`\\| top-9 entries both keyword legs recalled \\(‡\\) \\| — \\| ${te.dualKeyword + en.dualKeyword} `));
+  // The split is per group, not the blend of both: the English row is the English film alone.
+  const pctOf = (x) => `${Math.round(x * 100)}%`;
+  assert.match(md, new RegExp(`English sources \\(1\\) \\| ${pctOf(en.before.sameLang)} \\| ${pctOf(en.after.sameLang)} \\|`));
+  assert.match(md, new RegExp(`non-English sources \\(1\\) \\| ${pctOf(te.before.sameLang)} \\| ${pctOf(te.after.sameLang)} \\|`));
 });

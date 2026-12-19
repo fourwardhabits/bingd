@@ -12,8 +12,10 @@ import {
   BLEND,
   blendedEntries,
   blendSimilar,
+  discoverQuery,
   gatherBlendInputs,
   thematicKeywords,
+  TITLE_SIGNALS_QUERY,
   type BlendApi,
   type BlendEntry,
   type BlendLists,
@@ -367,4 +369,34 @@ Deno.test('blendedEntries returns provider records in blend order, bounded and w
   assert(entries.length <= BLEND.size);
   assert(entries.every((x) => x.id !== source.id));
   assert(entries.slice(0, 9).some((x) => x.id === kin.id), 'the #398 kin film is in the nine');
+});
+
+Deno.test('why.legs names every list that carried a candidate, once each, and changes no score (IQA round 2)', () => {
+  const lists: BlendLists = {
+    ...empty,
+    recommendations: [kin, ...noise.slice(0, 2)],
+    similar: [noise[0]],
+    keywordGlobal: [kin, crossKin, kin], // a repeat inside one leg counts once
+    keywordLanguage: [kin],
+  };
+  const out = blendSimilar(source, lists);
+  const legsOf = (id: number) => out.find((row) => row.id === id)!.why.legs;
+  assertEquals(legsOf(kin.id), ['recommendations', 'keywordGlobal', 'keywordLanguage']);
+  assertEquals(legsOf(crossKin.id), ['keywordGlobal']);
+  assertEquals(legsOf(noise[0].id), ['recommendations', 'similar']);
+
+  // Diagnostic only: the same lists give the same order and scores whatever `legs` says.
+  const scores = out.map((row) => [row.id, row.score]);
+  const again = blendSimilar(source, lists).map((row) => [row.id, row.score]);
+  assertEquals(again, scores);
+  const kinRow = out.find((row) => row.id === kin.id)!;
+  const rrf = (w: number, rank: number) => (w * BLEND.rankK) / (BLEND.rankK + rank);
+  const expected = rrf(BLEND.list.recommendations, 0) + rrf(BLEND.list.keywordGlobal, 0) + rrf(BLEND.list.keywordLanguage, 0);
+  assertEquals(kinRow.why.rrf, Math.round(expected * 10_000) / 10_000, 'two keyword legs: two list weights, which the eval now reports');
+});
+
+Deno.test('the blend query both clients send: detail appends three lists, /discover is safe, voted and paged', () => {
+  assertEquals({ ...TITLE_SIGNALS_QUERY }, { append_to_response: 'keywords,recommendations,similar' });
+  assertEquals(discoverQuery({ with_keywords: '7|9' }), { include_adult: 'false', sort_by: 'vote_count.desc', page: '1', with_keywords: '7|9' });
+  assert(Object.isFrozen(TITLE_SIGNALS_QUERY), 'a shared constant nobody can edit in place');
 });

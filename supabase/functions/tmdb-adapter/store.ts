@@ -120,7 +120,20 @@ export class UnknownFacet extends Error {
   }
 }
 
-/** Postgres `check_violation`, on the one check constraint `media_cache` has. */
+/**
+ * Postgres `check_violation`, on the one check constraint `media_cache` has.
+ *
+ * **Why `message`** (verified in IQA round 2, 2026-12-19). PostgREST forwards a Postgres
+ * error as `{code, message, details, hint}`: the SQLSTATE, the primary message, DETAIL and
+ * HINT. The supabase-js this function pins (2.58.0, postgrest-js 1.21.4) hands that body
+ * back as `error` unchanged on any non-2xx answer. For this violation real Postgres puts the
+ * constraint's name in the primary message (`new row for relation "media_cache" violates
+ * check constraint "media_cache_known_facet"`); DETAIL is the failing row and HINT is empty,
+ * and the separate `constraint` field is not forwarded at all. Pinned at both ends:
+ * `supabase/tests/similar-title-facet.test.mjs` against Postgres for the claim and the
+ * write, and `index.test.ts` through the real client with that body
+ * (`testdata/postgrest-check-violation.json`).
+ */
 function isUnknownFacet(error: { code?: string; message?: string }): boolean {
   return error.code === '23514' && String(error.message ?? '').includes('media_cache_known_facet');
 }

@@ -9,6 +9,9 @@
 --     answers BG400 too (`UnknownFacet` in store.ts), so the client reads `similar` rather
 --     than showing an error. Before that fix it answered BG500 and emptied the tab for every
 --     reader who had not yet received the reverted OTA.
+--   - if this runs between such an adapter's claim and its write, the write is refused the
+--     same way and answered the same way (IQA round 2: `putFacet` maps it too, and
+--     tmdb-adapter/index.test.ts pins both through the real handler).
 -- Re-runnable: a second run deletes nothing and leaves the same constraint.
 --
 -- `similar` (For You) is never touched.

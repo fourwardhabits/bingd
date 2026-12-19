@@ -53,7 +53,12 @@ The report covers the 25 films:
 - the identity resolved for each;
 - before/after top nines side by side;
 - expected hits;
-- keyword-, genre- and language-overlap shares;
+- keyword-, genre- and language-overlap shares, with the same-language share also split
+  by English and non-English sources (IQA round 2), so English films, where nearly every
+  candidate shares the language, cannot mask a regional list crowding into its own;
+- how many of each top nine both keyword legs recalled (marked `‡`; `why.legs` in the JSON
+  names every list that carried an entry), which is where a `keywordLanguage` retune would
+  start;
 - how many of the before nine were kept;
 - adapter requests per title;
 - for every expected title that is missing, whether it is a **recall** miss (not in the
@@ -92,7 +97,8 @@ refills the facet, and `similar` is never touched.
 - **Out of order is safe** (IQA round 1, 2026-12-19). An adapter that still has
   `similar-title` against a database without the facet (rolled back, or not yet migrated)
   answers BG400, as an adapter without the action does, and the client reads `similar`.
-  Before that fix it answered BG500 and the tab showed its error state.
+  Before that fix it answered BG500 and the tab showed its error state. A rollback that
+  lands between the adapter's claim and its write is answered the same way (IQA round 2).
 
 ## Limitations
 

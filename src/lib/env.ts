@@ -19,20 +19,60 @@ import { z } from 'zod';
  *
  * A key that is neither (tests, CI's placeholder) is not judged: it cannot be a secret
  * Supabase issued. The key itself is never put in the message.
+ *
+ * **A three-segment key must be a readable JWT** (IQA round 2, 2026-12-19). It used to be
+ * decoded with `atob` inside a `catch` that accepted anything it could not read, so a
+ * decoder that tripped on a real key would have waved a service_role JWT through without a
+ * word. Now the payload is decoded by `jwtPayload` below, which owns the base64url rules and
+ * needs no `atob`, and a payload that still cannot be read is refused at startup, loudly.
  */
 export function nonPublicKeyProblem(key: string): string | null {
   if (key.startsWith('sb_secret_')) return 'is a secret key';
   const parts = key.split('.');
   if (parts.length !== 3) return null;
-  let claims: { role?: unknown } | null = null;
+  const claims = jwtPayload(parts[1] ?? '');
+  if (!claims) return 'is a malformed JWT';
+  return claims.role === 'anon' ? null : `is a ${typeof claims.role === 'string' ? claims.role : 'role-less'} JWT, not the anon key`;
+}
+
+const BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+/**
+ * A JWT segment's JSON object, or null when it is not one.
+ *
+ * Written out rather than handed to `atob`, because a JWT is **base64url** (`-` and `_`
+ * where base64 has `+` and `/`, and no `=` padding) and this runs on Hermes as well as in
+ * a browser and in Node: nothing here depends on which of them provides `atob`, `Buffer`
+ * or `TextDecoder`, or on how strictly it treats padding. The bytes are read as UTF-8
+ * through `decodeURIComponent`, which every JavaScript engine has.
+ *
+ * Strict: a character outside the base64url alphabet, a length no encoder produces, bytes
+ * that are not UTF-8 or text that is not a JSON object all answer null. Trailing `=` is
+ * tolerated, because some encoders pad.
+ */
+export function jwtPayload(segment: string): Record<string, unknown> | null {
+  const body = segment.replace(/=+$/, '');
+  if (body.length === 0 || body.length % 4 === 1) return null;
+  let bits = 0;
+  let buffered = 0;
+  let escaped = '';
+  for (const char of body) {
+    const value = BASE64URL.indexOf(char);
+    if (value < 0) return null;
+    // Sixteen bits are plenty: at most thirteen are ever waiting to be read.
+    buffered = ((buffered << 6) | value) & 0xffff;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      escaped += `%${((buffered >> bits) & 0xff).toString(16).padStart(2, '0')}`;
+    }
+  }
   try {
-    const base64 = (parts[1] ?? '').replace(/-/g, '+').replace(/_/g, '/');
-    claims = JSON.parse(atob(base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=')));
+    const value: unknown = JSON.parse(decodeURIComponent(escaped));
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
   } catch {
     return null;
   }
-  if (!claims || typeof claims !== 'object') return null;
-  return claims.role === 'anon' ? null : `is a ${typeof claims.role === 'string' ? claims.role : 'role-less'} JWT, not the anon key`;
 }
 
 const schema = z.object({

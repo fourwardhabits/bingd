@@ -24,7 +24,12 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          # Node 22, and no older than 22.18: the #398 eval harness imports the adapter's
+          # TypeScript (`similar-title.ts`, `tmdb.ts`) through Node's type stripping, which is
+          # on by default from 22.18.0. On 22.17.1 the step below fails with
+          # ERR_UNKNOWN_FILE_EXTENSION (IQA round 2, 2026-12-19, run on 22.17.1, 22.18.0 and
+          # 22.24.0). A floor rather than a pin: any 22.x at or above it is used as before.
+          node-version: '^22.18.0'
           cache: npm
 
       - run: npm ci
@@ -107,15 +112,36 @@ jobs:
       # step does not start gating every adapter test at once.
       - run: npx deno test --config supabase/functions/tmdb-adapter/deno.json supabase/functions/tmdb-adapter/similar-title.test.ts
 
-      # IQA round 1 (2026-12-19): the adapter's service-role decision (a forged service_role
-      # JWT must be refused without verify_jwt in front of it) and the facet-unknown mapping
-      # that lets a rolled-back database fall back to `similar` instead of a BG500.
-      - run: npx deno test --config supabase/functions/tmdb-adapter/deno.json supabase/functions/tmdb-adapter/auth.test.ts
-
+      # IQA round 1 (2026-12-19): the facet-unknown mapping that lets a rolled-back database
+      # fall back to `similar` instead of a BG500.
       - run: npx deno test --config supabase/functions/tmdb-adapter/deno.json --allow-net supabase/functions/tmdb-adapter/store.test.ts
+
+      # IQA round 2 (2026-12-19): the service-role decision all three functions share (a
+      # forged service_role JWT is refused without verify_jwt in front of it, and what a
+      # stream of them may cost is bounded). Checked and linted here because nothing else
+      # lints `_shared/` on its own; it is type-checked again through every importer.
+      - run: npx deno lint --config supabase/functions/tmdb-adapter/deno.json supabase/functions/_shared
+
+      - run: npx deno test --config supabase/functions/tmdb-adapter/deno.json supabase/functions/_shared
+
+      # And tmdb-adapter's real handler under a fake network: the five service-role actions,
+      # the bearer header in any case, BG400 (not BG500) for a database without
+      # `similar_title` at the claim or at the write, and the blend's TMDB requests.
+      # Deliberately granted no permissions: a test that reached a real network or a real
+      # environment variable would fail here rather than pass.
+      - run: npx deno test --config supabase/functions/tmdb-adapter/deno.json supabase/functions/tmdb-adapter/index.test.ts
+
+      # letterboxd-import, checked the way push-sender is above and for the same reason: it
+      # was checked by nothing until a deploy. Its caller test runs with no permissions.
+      - run: npx deno check --config supabase/functions/letterboxd-import/deno.json supabase/functions/letterboxd-import/index.ts
+
+      - run: npx deno lint --config supabase/functions/letterboxd-import/deno.json supabase/functions/letterboxd-import
+
+      - run: npx deno test --config supabase/functions/letterboxd-import/deno.json supabase/functions/letterboxd-import
 
       # And no service-role value can reach the web build: planted canaries, real output.
       - run: node scripts/security/client-secret-canary.mjs
 
-      # And the #398 eval harness, offline against a fake TMDB.
+      # And the #398 eval harness, offline against a fake TMDB, including the check that it
+      # sends TMDB the same blend requests `tmdb.ts` does (IQA round 2).
       - run: node --test scripts/rec-eval/similar-eval.test.mjs

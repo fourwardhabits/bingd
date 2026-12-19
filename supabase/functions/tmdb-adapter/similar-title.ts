@@ -169,8 +169,15 @@ function jaccard(a: ReadonlySet<number>, b: readonly number[] | undefined): numb
 export type Scored = {
   id: number;
   score: number;
-  /** For the eval report and the PR's before/after: why this one is where it is. */
-  why: { rrf: number; theme: boolean; genre: number; language: boolean; unrelated: boolean };
+  /**
+   * For the eval report and the PR's before/after: why this one is where it is.
+   *
+   * `legs` names every list that carried the candidate, in `BlendLists` order. It decides
+   * nothing (the score and the tier are computed without it); it is there so the eval can
+   * see a candidate both keyword legs recalled, which earns two list weights on top of the
+   * language bonus (IQA round 2).
+   */
+  why: { rrf: number; theme: boolean; genre: number; language: boolean; unrelated: boolean; legs: (keyof BlendLists)[] };
 };
 
 /**
@@ -183,7 +190,7 @@ export function blendSimilar(source: BlendSource, lists: BlendLists): Scored[] {
   const sourceGenres = new Set(source.genreIds);
   const lang = source.originalLanguage;
 
-  type Acc = { entry: BlendEntry; rrf: number; theme: boolean; best: number };
+  type Acc = { entry: BlendEntry; rrf: number; theme: boolean; best: number; legs: (keyof BlendLists)[] };
   const acc = new Map<number, Acc>();
 
   const legs: [keyof BlendLists, readonly BlendEntry[]][] = [
@@ -209,10 +216,11 @@ export function blendSimilar(source: BlendSource, lists: BlendLists): Scored[] {
         prior.rrf += contribution;
         prior.theme ||= isTheme;
         prior.best = Math.min(prior.best, rank);
+        prior.legs.push(name);
         // The fuller record wins, so genres and language come from whichever list had them.
         if (!prior.entry.genre_ids?.length && entry.genre_ids?.length) prior.entry = entry;
       } else {
-        acc.set(entry.id, { entry, rrf: contribution, theme: isTheme, best: rank });
+        acc.set(entry.id, { entry, rrf: contribution, theme: isTheme, best: rank, legs: [name] });
       }
       rank += 1;
     }
@@ -236,7 +244,7 @@ export function blendSimilar(source: BlendSource, lists: BlendLists): Scored[] {
     scored.push({
       id,
       score: Math.round(score * 10_000) / 10_000,
-      why: { rrf: Math.round(a.rrf * 10_000) / 10_000, theme: a.theme, genre, language, unrelated },
+      why: { rrf: Math.round(a.rrf * 10_000) / 10_000, theme: a.theme, genre, language, unrelated, legs: a.legs },
       best: a.best,
     });
   }
@@ -271,6 +279,24 @@ export type TitleSignals<T extends BlendEntry = BlendEntry> = {
   recommendations?: { results?: T[] };
   similar?: { results?: T[] };
 };
+
+/**
+ * **The query each blend request sends**, in one place (IQA round 2, 2026-12-19).
+ *
+ * The adapter (`tmdb.titleSignals`, `tmdb.discover`) and the eval's own client both build
+ * their requests from these, so the eval cannot judge a list fetched with different
+ * parameters from the one the adapter fetches. Both clients add `language=en-US` first, as
+ * every `tmdb.ts` request does; `similar-eval.test.mjs` runs both clients side by side and
+ * requires identical URLs and headers.
+ */
+export const TITLE_SIGNALS_QUERY: Readonly<Record<string, string>> = Object.freeze({
+  append_to_response: 'keywords,recommendations,similar',
+});
+
+/** A `/discover` leg: never adult, most-voted first, page 1, then the leg's own filters. */
+export function discoverQuery(filters: Record<string, string>): Record<string, string> {
+  return { include_adult: 'false', sort_by: 'vote_count.desc', page: '1', ...filters };
+}
 
 /**
  * The two provider calls, injected. The adapter passes `tmdb.ts` (charged, retried); the
@@ -311,8 +337,8 @@ function keywordsOf(kind: MediaKind, signals: TitleSignals<BlendEntry>): Keyword
  * 3. With none: one `/discover` on the source's genres inside its language, if it has both.
  *
  * The same `/discover` filters serve `movie` and `tv`: `with_keywords`, `with_genres` and
- * `with_original_language` mean the same on both, and `tmdb.ts` adds the shared defaults
- * (no adult titles, most-voted first, page 1).
+ * `with_original_language` mean the same on both, and `discoverQuery` adds the shared
+ * defaults (no adult titles, most-voted first, page 1) in both clients.
  *
  * A failure in any request propagates; see "A failed recall leg" above.
  */
