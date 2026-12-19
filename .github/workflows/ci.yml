@@ -107,5 +107,15 @@ jobs:
       # step does not start gating every adapter test at once.
       - run: npx deno test --config supabase/functions/tmdb-adapter/deno.json supabase/functions/tmdb-adapter/similar-title.test.ts
 
+      # IQA round 1 (2026-12-19): the adapter's service-role decision (a forged service_role
+      # JWT must be refused without verify_jwt in front of it) and the facet-unknown mapping
+      # that lets a rolled-back database fall back to `similar` instead of a BG500.
+      - run: npx deno test --config supabase/functions/tmdb-adapter/deno.json supabase/functions/tmdb-adapter/auth.test.ts
+
+      - run: npx deno test --config supabase/functions/tmdb-adapter/deno.json --allow-net supabase/functions/tmdb-adapter/store.test.ts
+
+      # And no service-role value can reach the web build: planted canaries, real output.
+      - run: node scripts/security/client-secret-canary.mjs
+
       # And the #398 eval harness, offline against a fake TMDB.
       - run: node --test scripts/rec-eval/similar-eval.test.mjs

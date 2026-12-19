@@ -14,12 +14,14 @@ project_id = "bingd"
 # on its own — the anon key is itself a valid JWT — which is why index.ts resolves
 # the caller to a real user or to service_role before doing any work.
 #
-# DO NOT SET THIS TO FALSE without reading resolveCaller in index.ts. The two
-# maintenance actions recognise service_role from the `role` claim, and they trust
-# that claim precisely because this flag means the signature was already verified
-# against the project's JWT secret. Turning it off leaves user search working and
-# makes `enrich` and `refresh` forgeable, which is the worst shape a regression can
-# have: invisible, and only in the privileged path.
+# Keep it true. Since 2026-12-19 (IQA round 1) it is no longer the only thing between
+# a forged token and the service-role actions: `tmdb-adapter/auth.ts` accepts the
+# injected service key (constant-time) or a service_role JWT that PostgREST itself
+# authenticates, and never an unverified `role` claim. This flag is the first gate,
+# and it still keeps an unauthenticated caller off the provider quota.
+#
+# push-sender and letterboxd-import below have NOT had that change yet: for them this
+# flag is still the whole of the service-role check.
 verify_jwt = true
 
 [functions.push-sender]

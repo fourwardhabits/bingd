@@ -74,6 +74,7 @@ import {
   tmdbIdOf,
   upsertSeasons,
   upsertTitles,
+  UnknownFacet,
   type Db,
 } from './store.ts';
 import {
@@ -104,7 +105,13 @@ import {
   type WatchAvailability,
 } from './normalize.ts';
 import * as tmdb from './tmdb.ts';
-import { blendSimilar, thematicKeywords } from './similar-title.ts';
+import { blendedEntries, gatherBlendInputs } from './similar-title.ts';
+import {
+  createServiceRoleResolver,
+  postgrestConfirms,
+  projectRefOf,
+  serviceRoleShapeProblem,
+} from './auth.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -138,36 +145,22 @@ const fail = (code: string, message: string, status: number) =>
 type Caller = { kind: 'user'; id: string } | { kind: 'service' };
 
 /**
- * Reads the `role` claim without verifying the signature, which is safe **only**
- * because `verify_jwt = true` in `supabase/config.toml`: the platform validates
- * every Authorization header against the project's JWT secret before this function
- * is invoked, so a token that reaches here has already been proven genuine.
+ * The service-role decision, in `auth.ts` (IQA round 1, 2026-12-19).
  *
- * That is a real coupling and it is stated in both places. Setting `verify_jwt` to
- * false would not break anything visibly — user search would carry on working,
- * because that path resolves a user through `auth.getUser` — while quietly making
- * the two maintenance actions forgeable by anyone who can write a JSON object. If
- * that flag ever has to change, this function needs a signature check first.
+ * It used to read the `role` claim with `atob` and trust it, which was safe only while
+ * `verify_jwt = true` held on every deploy path. Now a token is the service role when it
+ * **is** the injected `SUPABASE_SERVICE_ROLE_KEY` (constant-time), or when it is a
+ * well-formed, unexpired, same-project JWT claiming `service_role` that **PostgREST itself
+ * accepts**, which checks the signature this function cannot. Turning `verify_jwt` off no
+ * longer makes the service-role actions forgeable. It is still on, as the first gate.
  *
- * A plain equality test against `SUPABASE_SERVICE_ROLE_KEY` was the first attempt
- * and is kept as the fast path, but it cannot be the only one: Supabase now issues
- * `sb_secret_…` keys alongside the legacy JWTs, and which of the two the platform
- * injects is not something this function should have an opinion about.
+ * One per isolate, so a confirmed token is not re-confirmed on every tick.
  */
-function claimsServiceRole(token: string): boolean {
-  const parts = token.split('.');
-  if (parts.length !== 3) return false;
-
-  // base64url to base64: two substitutions and the padding atob insists on.
-  const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-  const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
-
-  try {
-    return JSON.parse(atob(padded))?.role === 'service_role';
-  } catch {
-    return false;
-  }
-}
+const isServiceRole = createServiceRoleResolver({
+  serviceKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'),
+  projectRef: projectRefOf(Deno.env.get('SUPABASE_URL')),
+  confirm: postgrestConfirms(Deno.env.get('SUPABASE_URL'), Deno.env.get('SUPABASE_ANON_KEY')),
+});
 
 async function resolveCaller(db: Db, req: Request): Promise<Caller | null> {
   const header = req.headers.get('Authorization') ?? '';
@@ -176,8 +169,13 @@ async function resolveCaller(db: Db, req: Request): Promise<Caller | null> {
 
   // Recognised before `getUser`, which would resolve a service key to no user and
   // report it as an anonymous caller.
-  if (token === Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')) return { kind: 'service' };
-  if (claimsServiceRole(token)) return { kind: 'service' };
+  if (await isServiceRole(token)) return { kind: 'service' };
+
+  // Said out loud, without the token: an operator whose job starts failing with BG401
+  // after this change needs to know it was the service-role check that refused.
+  if (serviceRoleShapeProblem(token, { projectRef: projectRefOf(Deno.env.get('SUPABASE_URL')) }) === null) {
+    console.warn('tmdb-adapter: a token claiming service_role was not confirmed by the platform');
+  }
 
   const { data, error } = await db.auth.getUser(token);
   if (error || !data.user) return null;
@@ -692,48 +690,22 @@ async function handleSimilarTitle(db: Db, mediaItemId: string, userId: string) {
     return { id: targetId, written: ids.length, source: 'similar' as const };
   }
 
+  // The provider half is `gatherBlendInputs`, shared with the eval script so the two cannot
+  // drift, and bounded there: three logical requests at most, for a film or a series.
   const charge = chargeTo(db, userId);
-  const signals = await tmdb.titleSignals(kind, tmdbId, charge);
-  const keywords = thematicKeywords(signals.keywords?.keywords ?? signals.keywords?.results);
-  const language = signals.original_language ?? null;
-  const genreIds = (signals.genres ?? []).map((g) => g.id).filter(Number.isSafeInteger);
-
-  const legs = {
-    recommendations: signals.recommendations?.results ?? [],
-    similar: signals.similar?.results ?? [],
-    keywordGlobal: [] as tmdb.TmdbSearchResult[],
-    keywordLanguage: [] as tmdb.TmdbSearchResult[],
-    genreLanguage: [] as tmdb.TmdbSearchResult[],
-  };
-  if (keywords.length > 0) {
-    const withKeywords = keywords.join('|');
-    const [global, local] = await Promise.all([
-      tmdb.discover(kind, { with_keywords: withKeywords }, charge),
-      language
-        ? tmdb.discover(kind, { with_keywords: withKeywords, with_original_language: language }, charge)
-        : Promise.resolve({ results: [] }),
-    ]);
-    legs.keywordGlobal = global.results ?? [];
-    legs.keywordLanguage = local.results ?? [];
-  } else if (language && genreIds.length > 0) {
-    const local = await tmdb.discover(
-      kind,
-      { with_genres: genreIds.join('|'), with_original_language: language },
-      charge,
-    );
-    legs.genreLanguage = local.results ?? [];
-  }
-
-  const order = blendSimilar({ id: tmdbId, genreIds, originalLanguage: language }, legs);
-  const byId = new Map<number, tmdb.TmdbSearchResult>();
-  for (const list of Object.values(legs)) {
-    for (const r of list) if (!byId.has(r.id)) byId.set(r.id, r);
-  }
-  const results = order.map((s) => byId.get(s.id)).filter((r): r is tmdb.TmdbSearchResult => Boolean(r));
+  const inputs = await gatherBlendInputs<tmdb.TmdbSearchResult>(kind, tmdbId, {
+    titleSignals: (k, id) => tmdb.titleSignals(k, id, charge),
+    discover: (k, filters) => tmdb.discover(k, filters, charge),
+  });
+  const results = blendedEntries(inputs);
   const genres = await tmdb.genreNames(charge, tmdb.genreIdsOf(results));
   const ids = await storeInOrder(db, normalizeList(results, genres, SIMILAR_SIZE, kind));
 
-  await putFacet(db, targetId, 'similar_title', { ids, source: 'blend', keywords: keywords.length });
+  await putFacet(db, targetId, 'similar_title', {
+    ids,
+    source: 'blend',
+    keywords: inputs.keywords.length,
+  });
   return { id: targetId, written: ids.length, source: 'blend' as const };
 }
 
@@ -1273,7 +1245,18 @@ Deno.serve(async (req) => {
         if (caller.kind !== 'user') return fail('BG403', 'similar-title is a user action', 403);
         const id = String(body.mediaItemId ?? '');
         if (!id) return fail('BG400', 'mediaItemId is required', 400);
-        const result = await handleSimilarTitle(db, id, caller.id);
+        let result: Awaited<ReturnType<typeof handleSimilarTitle>>;
+        try {
+          result = await handleSimilarTitle(db, id, caller.id);
+        } catch (cause) {
+          // A database without the facet: this adapter ahead of 20261212000100, or behind
+          // its rollback. The claim is the first write, so nothing was charged. BG400 is the
+          // answer an adapter without the action gives, and the client reads `similar` on it.
+          if (cause instanceof UnknownFacet && cause.facet === 'similar_title') {
+            return fail('BG400', 'similar-title is not available on this backend', 400);
+          }
+          throw cause;
+        }
         if (result.reason === 'not_found') return fail('BG404', 'No such title', 404);
         return json(result);
       }

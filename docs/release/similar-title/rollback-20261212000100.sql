@@ -1,8 +1,15 @@
 -- Rollback for 20261212000100 (title-page Similar, #398).
 --
--- Run only after the client and adapter that read or write `similar_title` are gone, or
--- with the switch off and the OTA reverted. A client still calling `similar-title` against
--- an adapter without it gets BG400 and falls back to `similar`.
+-- Order: revert the OTA, then the adapter, then run this. Safe out of order too (IQA round 1,
+-- 2026-12-19):
+--   - a client still calling `similar-title` against an adapter without the action gets
+--     BG400 and reads `similar`;
+--   - an adapter that still has the action, against this rolled-back database, has its
+--     `similar_title` claim refused by `media_cache_known_facet` (SQLSTATE 23514). It
+--     answers BG400 too (`UnknownFacet` in store.ts), so the client reads `similar` rather
+--     than showing an error. Before that fix it answered BG500 and emptied the tab for every
+--     reader who had not yet received the reverted OTA.
+-- Re-runnable: a second run deletes nothing and leaves the same constraint.
 --
 -- `similar` (For You) is never touched.
 

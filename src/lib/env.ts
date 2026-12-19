@@ -6,6 +6,35 @@ import { z } from 'zod';
  * first query. A missing Supabase URL is a misconfigured build, not a runtime
  * condition worth handling gracefully.
  */
+/**
+ * Why `key` cannot be the public Supabase key, or null when it can be.
+ *
+ * Whatever sits in `supabaseAnonKey` is inlined into every bundle and readable by anybody
+ * holding the app or the page, so this slot may only ever carry a **public** key: a legacy
+ * JWT whose `role` is `anon`, or an `sb_publishable_` key. A `sb_secret_` key or a
+ * `service_role` JWT here would hand every phone the whole database. `web/build.mjs` has
+ * refused both for the web build since the security audit; this is the same rule for the
+ * native app, so a misplaced key fails at startup in the first preview build somebody
+ * opens rather than shipping quietly. IQA round 1, 2026-12-19.
+ *
+ * A key that is neither (tests, CI's placeholder) is not judged: it cannot be a secret
+ * Supabase issued. The key itself is never put in the message.
+ */
+export function nonPublicKeyProblem(key: string): string | null {
+  if (key.startsWith('sb_secret_')) return 'is a secret key';
+  const parts = key.split('.');
+  if (parts.length !== 3) return null;
+  let claims: { role?: unknown } | null = null;
+  try {
+    const base64 = (parts[1] ?? '').replace(/-/g, '+').replace(/_/g, '/');
+    claims = JSON.parse(atob(base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=')));
+  } catch {
+    return null;
+  }
+  if (!claims || typeof claims !== 'object') return null;
+  return claims.role === 'anon' ? null : `is a ${typeof claims.role === 'string' ? claims.role : 'role-less'} JWT, not the anon key`;
+}
+
 const schema = z.object({
   variant: z.enum(['development', 'preview', 'production']),
 
@@ -23,7 +52,13 @@ const schema = z.object({
   lane: z.enum(['development', 'preview', 'beta', 'production']).optional(),
 
   supabaseUrl: z.string().url(),
-  supabaseAnonKey: z.string().min(1),
+  supabaseAnonKey: z
+    .string()
+    .min(1)
+    .superRefine((key, ctx) => {
+      const problem = nonPublicKeyProblem(key);
+      if (problem) ctx.addIssue({ code: 'custom', message: `supabaseAnonKey ${problem}` });
+    }),
 
   // Optional so the project runs with no Sentry or PostHog account at all.
   // Both integrations become no-ops when absent, which keeps a contributor from
@@ -45,7 +80,10 @@ const schema = z.object({
 const parsed = schema.safeParse(Constants.expoConfig?.extra ?? {});
 
 if (!parsed.success) {
-  const missing = parsed.error.issues.map((i) => i.path.join('.')).join(', ');
+  // A custom issue carries its own reason (never the value); the rest are named by path.
+  const missing = parsed.error.issues
+    .map((i) => (i.code === 'custom' ? i.message : i.path.join('.')))
+    .join(', ');
   throw new Error(
     `Invalid app configuration: ${missing}. Check .env against .env.example and restart the bundler.`,
   );

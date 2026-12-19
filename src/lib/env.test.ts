@@ -117,3 +117,50 @@ describe('a build with no usable backend fails at startup', () => {
     );
   });
 });
+
+/**
+ * The anon key slot may only carry a public key (IQA round 1, 2026-12-19).
+ *
+ * Whatever is configured here is inlined into every bundle. These are synthetic tokens with
+ * junk signatures: what matters is the role the payload names, which is all a leaked key
+ * would need to be dangerous.
+ */
+describe('supabaseAnonKey refuses anything but a public key', () => {
+  const jwtWithRole = (claims: Record<string, unknown>) =>
+    [
+      Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url'),
+      Buffer.from(JSON.stringify({ iss: 'supabase', ref: 'abheeqyjzekiowkztfxv', ...claims })).toString('base64url'),
+      'c2lnbmF0dXJl',
+    ].join('.');
+
+  it('refuses a service_role JWT at startup, without printing it', () => {
+    const key = jwtWithRole({ role: 'service_role' });
+    let message = '';
+    try {
+      loadEnv({ ...BASE, variant: 'preview', supabaseAnonKey: key });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toMatch(/Invalid app configuration: supabaseAnonKey is a service_role JWT, not the anon key/);
+    expect(message).not.toContain(key);
+    expect(message).not.toContain(key.split('.')[1]);
+  });
+
+  it('refuses an sb_secret_ key and a role-less JWT', () => {
+    expect(() => loadEnv({ ...BASE, variant: 'preview', supabaseAnonKey: 'sb_secret_abc123' })).toThrow(
+      /supabaseAnonKey is a secret key/,
+    );
+    expect(() => loadEnv({ ...BASE, variant: 'preview', supabaseAnonKey: jwtWithRole({}) })).toThrow(
+      /role-less JWT/,
+    );
+    expect(() =>
+      loadEnv({ ...BASE, variant: 'preview', supabaseAnonKey: jwtWithRole({ role: 'authenticated' }) }),
+    ).toThrow(/authenticated JWT/);
+  });
+
+  it('accepts the anon JWT, a publishable key, and an opaque test placeholder', () => {
+    for (const key of [jwtWithRole({ role: 'anon' }), 'sb_publishable_abc123', 'anon-key-for-tests', 'ci']) {
+      expect(loadEnv({ ...BASE, variant: 'preview', supabaseAnonKey: key }).env.supabaseAnonKey).toBe(key);
+    }
+  });
+});

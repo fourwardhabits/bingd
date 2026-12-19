@@ -10,7 +10,7 @@ Production until the live eval below has been run and reviewed.
 |---|---|---|---|
 | Title page Similar | `similar` facet: TMDB `/recommendations`, TMDB order | `similar_title` facet, a **copy** of `similar`; identical list | `similar_title` facet: blend of recommendations, similar, keyword recall worldwide and in the source language |
 | For You, group picks | `similar` | `similar`, untouched | `similar`, untouched |
-| Provider requests per cold title page | 1 | 1 (via `similar`; a warm `similar` costs 0) | at most 3 (detail with appended keywords, recommendations and similar, plus up to two `/discover`) |
+| Provider requests per cold title page | 1 | 1 (via `similar`; a warm `similar` costs 0) | at most 3 logical requests (detail with appended keywords, recommendations and similar, plus up to two `/discover`), pinned for films and series by `similar-title.test.ts`. Shared with every action: a 429 retry is a charged attempt, and an unknown genre id fetches the two genre lists once per isolate |
 | Cache | `similar`, 168 h | plus `similar_title`, 168 h | same |
 
 The blend is `supabase/functions/tmdb-adapter/similar-title.ts`:
@@ -40,6 +40,14 @@ SUPABASE_URL=https://fjxhcbowoxuzulwirzyr.supabase.co SUPABASE_SERVICE_ROLE_KEY=
 TMDB_ACCESS_TOKEN=… node scripts/rec-eval/similar-eval.mjs --staging --out similar-398-staging.md
 ```
 
+Every flag and variable is checked before the first request (IQA round 1, 2026-12-19): an
+unknown flag, a missing `--out`/`--json` value, missing TMDB credentials, or a `--staging`
+target that is not exactly the staging project (or a local Supabase) exits 2 having spent
+nothing. Production is refused by its ref in the URL in any letter case, and by the `ref`
+claim of a legacy JWT key whatever the URL says. No secret value is printed, written to the
+report or written to the JSON; a film that fails is reported as that film's row and the run
+carries on.
+
 The report covers the 25 films:
 
 - the identity resolved for each;
@@ -48,8 +56,11 @@ The report covers the 25 films:
 - keyword-, genre- and language-overlap shares;
 - how many of the before nine were kept;
 - adapter requests per title;
-- for every expected title that is missing, whether it is a **recall** miss or a
-  **ranking** miss.
+- for every expected title that is missing, whether it is a **recall** miss (not in the
+  blend's pool; the report adds whether page 2 of recommendations or similar has it) or a
+  **ranking** miss (in the pool, below the nine);
+- each identity's confidence. An identity found outside the film's language is flagged
+  `unverified` and left out of every aggregate, because it is probably another film.
 
 Pass bar to turn it on:
 
@@ -77,7 +88,11 @@ refills the facet, and `similar` is never touched.
 - **Full:** revert the OTA and the adapter, then run
   `docs/release/similar-title/rollback-20261212000100.sql`. It drops the facet and the
   switch and restores the old constraint; `similar` is not touched. It is rehearsed in
-  `supabase/tests/similar-title-facet.test.mjs`.
+  `supabase/tests/similar-title-facet.test.mjs`, including a second run.
+- **Out of order is safe** (IQA round 1, 2026-12-19). An adapter that still has
+  `similar-title` against a database without the facet (rolled back, or not yet migrated)
+  answers BG400, as an adapter without the action does, and the client reads `similar`.
+  Before that fix it answered BG500 and the tab showed its error state.
 
 ## Limitations
 
@@ -90,4 +105,13 @@ refills the facet, and `similar` is never touched.
   reports it as one.
 - The eval's keyword-overlap share favours the blend by construction. Read the expected
   hits and the side-by-side lists first.
-- TV uses the same path (`/discover/tv`), but the eval set is films only.
+- TV uses the same path (`/discover/tv`; a series' keywords arrive as `keywords.results`,
+  a film's as `keywords.keywords`), pinned offline by `similar-title.test.ts`. The eval set
+  is films only, so the series list has not been judged live.
+- A failed `/discover` leg fails the call (BG502, or BG429 at the hourly ceiling) instead of
+  caching a list without its recall for a week for every reader; the two-minute claim
+  expires and the next open asks again.
+- The keyword-in-language leg carries the same list weight as the worldwide leg. Its
+  entries also get the language bonus, so a full in-language leg can crowd the nine; the
+  live eval's same-language share is the check on that, and the weights are not tuned
+  offline.
