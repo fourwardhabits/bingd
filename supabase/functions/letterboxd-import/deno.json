@@ -1,0 +1,8 @@
+{
+  "//": "IQA round 2 (2026-12-19). For `deno check`, `deno lint` and `deno test` here, the same way push-sender and tmdb-adapter have one: without it Deno reads Bingd's package.json three directories up as this function's manifest and cannot resolve the jsr: import in index.ts. 'none' fetches dependencies itself, as the deployed function does. 'lock: false' keeps the deploy resolving `jsr:@supabase/supabase-js@2` exactly as it did before this file existed, rather than pinning it to whatever version the first check happened to see. `@std/assert` is for index.test.ts only.",
+  "nodeModulesDir": "none",
+  "lock": false,
+  "imports": {
+    "@std/assert": "jsr:@std/assert@1"
+  }
+}

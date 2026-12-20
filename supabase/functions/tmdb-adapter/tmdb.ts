@@ -17,6 +17,8 @@
  * hand should work rather than fail with an error about which secret was expected.
  */
 
+import { discoverQuery, TITLE_SIGNALS_QUERY } from './similar-title.ts';
+
 const BASE = 'https://api.themoviedb.org/3';
 
 /**
@@ -30,11 +32,14 @@ const REQUEST_TIMEOUT_MS = 8_000;
 const MAX_RETRIES = 2;
 
 export class TmdbError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
+  // A plain field rather than a constructor parameter property, so this file stays inside
+  // the TypeScript that Node can strip: `similar-eval.test.mjs` imports it to compare this
+  // client's blend requests with the eval's (IQA round 2).
+  readonly status: number;
+
+  constructor(message: string, status: number) {
     super(message);
+    this.status = status;
     this.name = 'TmdbError';
   }
 }
@@ -552,7 +557,7 @@ export function titleSignals(
   charge: Charge | undefined,
   patience: RequestPatience,
 ): Promise<TmdbTitleSignals> {
-  return request(`/${kind}/${id}`, { append_to_response: 'keywords,recommendations,similar' }, charge, patience);
+  return request(`/${kind}/${id}`, { ...TITLE_SIGNALS_QUERY }, charge, patience);
 }
 
 /**
@@ -565,12 +570,8 @@ export function discover(
   charge: Charge | undefined,
   patience: RequestPatience,
 ): Promise<{ results: TmdbSearchResult[] }> {
-  return request(
-    `/discover/${kind}`,
-    { include_adult: 'false', sort_by: 'vote_count.desc', page: '1', ...filters },
-    charge,
-    patience,
-  );
+  // The query is `similar-title.ts`'s, shared with the eval (IQA round 2).
+  return request(`/discover/${kind}`, discoverQuery(filters), charge, patience);
 }
 
 export function movieDetail(id: number, charge?: Charge): Promise<TmdbMovieDetail> {

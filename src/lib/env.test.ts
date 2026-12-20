@@ -117,3 +117,159 @@ describe('a build with no usable backend fails at startup', () => {
     );
   });
 });
+
+/**
+ * The anon key slot may only carry a public key (IQA round 1, 2026-12-19).
+ *
+ * Whatever is configured here is inlined into every bundle. These are synthetic tokens with
+ * junk signatures: what matters is the role the payload names, which is all a leaked key
+ * would need to be dangerous.
+ */
+describe('supabaseAnonKey refuses anything but a public key', () => {
+  const jwtWithRole = (claims: Record<string, unknown>) =>
+    [
+      Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url'),
+      Buffer.from(JSON.stringify({ iss: 'supabase', ref: 'abheeqyjzekiowkztfxv', ...claims })).toString('base64url'),
+      'c2lnbmF0dXJl',
+    ].join('.');
+
+  it('refuses a service_role JWT at startup, without printing it', () => {
+    const key = jwtWithRole({ role: 'service_role' });
+    let message = '';
+    try {
+      loadEnv({ ...BASE, variant: 'preview', supabaseAnonKey: key });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toMatch(/Invalid app configuration: supabaseAnonKey is a service_role JWT, not the anon key/);
+    expect(message).not.toContain(key);
+    expect(message).not.toContain(key.split('.')[1]);
+  });
+
+  it('refuses an sb_secret_ key and a role-less JWT', () => {
+    expect(() => loadEnv({ ...BASE, variant: 'preview', supabaseAnonKey: 'sb_secret_abc123' })).toThrow(
+      /supabaseAnonKey is a secret key/,
+    );
+    expect(() => loadEnv({ ...BASE, variant: 'preview', supabaseAnonKey: jwtWithRole({}) })).toThrow(
+      /role-less JWT/,
+    );
+    expect(() =>
+      loadEnv({ ...BASE, variant: 'preview', supabaseAnonKey: jwtWithRole({ role: 'authenticated' }) }),
+    ).toThrow(/authenticated JWT/);
+  });
+
+  it('accepts the anon JWT, a publishable key, and an opaque test placeholder', () => {
+    for (const key of [jwtWithRole({ role: 'anon' }), 'sb_publishable_abc123', 'anon-key-for-tests', 'ci']) {
+      expect(loadEnv({ ...BASE, variant: 'preview', supabaseAnonKey: key }).env.supabaseAnonKey).toBe(key);
+    }
+  });
+});
+
+/**
+ * Base64url, Hermes, and a key the decoder cannot read (IQA round 2, 2026-12-19).
+ *
+ * A JWT segment is base64url: `-` and `_` where base64 has `+` and `/`, and no padding.
+ * `atob` reads neither, and Hermes, browsers and Node do not agree on what else it
+ * forgives. Round 1 decoded with `atob` inside a `catch` that accepted whatever it could not
+ * read, so the failure the review predicted was silent: a decoder that tripped on a real
+ * service_role key would have let it ship. These pin both directions with tokens whose
+ * payload carries `-` and `_` and no padding, and pin that the decoder needs no `atob`.
+ */
+describe('supabaseAnonKey: base64url JWTs, publishable keys and malformed tokens', () => {
+  const segment = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const HEADER = segment({ alg: 'HS256', typ: 'JWT' });
+
+  /**
+   * A JWT whose payload segment contains both `-` and `_` and is unpadded (its length is
+   * not a multiple of four). Found by varying a filler claim, deterministically, and checked
+   * rather than assumed, so the test cannot quietly stop exercising the case it is for.
+   */
+  function base64UrlJwt(role: string): string {
+    for (let n = 0; n < 10_000; n += 1) {
+      const payload = segment({ iss: 'supabase', ref: 'abheeqyjzekiowkztfxv', role, iat: 1_700_000_000, exp: 2_000_000_000, n: `~${'?'.repeat(n % 7)}>${n}` });
+      if (payload.includes('-') && payload.includes('_') && payload.length % 4 !== 0) {
+        return `${HEADER}.${payload}.c2lnbmF0dXJl`;
+      }
+    }
+    throw new Error('no payload with both - and _ found');
+  }
+
+  const problemOf = (key: string) => {
+    try {
+      loadEnv({ ...BASE, variant: 'preview', supabaseAnonKey: key });
+      return null;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  };
+
+  it('fixtures really are unpadded base64url with - and _, which plain atob rejects', () => {
+    for (const role of ['service_role', 'anon']) {
+      const payload = base64UrlJwt(role).split('.')[1] ?? '';
+      expect(payload).toMatch(/-/);
+      expect(payload).toMatch(/_/);
+      expect(payload).not.toMatch(/=/);
+      expect(payload.length % 4).not.toBe(0);
+      // What the review was worried about: a decoder that does not convert first throws.
+      expect(() => atob(payload)).toThrow();
+    }
+  });
+
+  it('(a) refuses an unpadded base64url service_role JWT containing - and _', () => {
+    const key = base64UrlJwt('service_role');
+    const message = problemOf(key);
+    expect(message).toMatch(/supabaseAnonKey is a service_role JWT, not the anon key/);
+    expect(message).not.toContain(key.split('.')[1]);
+  });
+
+  it('(b) accepts an unpadded base64url anon JWT containing - and _', () => {
+    const key = base64UrlJwt('anon');
+    expect(loadEnv({ ...BASE, variant: 'preview', supabaseAnonKey: key }).env.supabaseAnonKey).toBe(key);
+  });
+
+  it('(c) accepts an sb_publishable_ key, which is not a JWT', () => {
+    const key = 'sb_publishable_Q2-x_9fKp3Lr7Tz_aB-cD1';
+    expect(loadEnv({ ...BASE, variant: 'preview', supabaseAnonKey: key }).env.supabaseAnonKey).toBe(key);
+  });
+
+  it('accepts a padded anon payload and UTF-8 claims, as some encoders produce', () => {
+    const padded = `${HEADER}.${Buffer.from(JSON.stringify({ role: 'anon', iss: 'supabase', x: 1 })).toString('base64')}.sig`;
+    expect(padded.split('.')[1]).toMatch(/=$/);
+    expect(problemOf(padded)).toBeNull();
+    expect(problemOf(`${HEADER}.${segment({ role: 'anon', note: 'Jürgen — 映画' })}.sig`)).toBeNull();
+    expect(problemOf(`${HEADER}.${segment({ role: 'service_role', note: 'Jürgen — 映画' })}.sig`)).toMatch(/service_role JWT/);
+  });
+
+  it('refuses a three-segment key it cannot read, instead of letting it through', () => {
+    const plainBase64 = Buffer.from(JSON.stringify({ role: 'service_role', pad: '>>>???' })).toString('base64');
+    expect(plainBase64).toMatch(/[+/]/); // the case is real: base64's own alphabet, not base64url's
+    for (const key of [
+      `${HEADER}.@@@.sig`, // not base64url at all
+      `${HEADER}..sig`, // an empty payload
+      `${HEADER}.${segment({ role: 'anon' })}A.sig`, // a length no encoder produces
+      `${HEADER}.${Buffer.from('not json').toString('base64url')}.sig`,
+      `${HEADER}.${segment(['anon'])}.sig`, // JSON, but not an object
+      `${HEADER}.${Buffer.from([0xff, 0xfe, 0x7b, 0x7d]).toString('base64url')}.sig`, // not UTF-8
+      `${HEADER}.${plainBase64}.sig`, // base64, not base64url
+    ]) {
+      expect([key, problemOf(key)]).toEqual([key, expect.stringMatching(/supabaseAnonKey is a malformed JWT/)]);
+    }
+  });
+
+  it('decides the same with no atob, Buffer or TextDecoder in the runtime (Hermes needs none of them)', () => {
+    const saved = { atob: globalThis.atob, Buffer: globalThis.Buffer, TextDecoder: globalThis.TextDecoder };
+    const service = base64UrlJwt('service_role');
+    const anon = base64UrlJwt('anon');
+    const g = globalThis as Record<string, unknown>;
+    try {
+      delete g.atob;
+      delete g.Buffer;
+      delete g.TextDecoder;
+      expect(typeof g.atob).toBe('undefined');
+      expect(problemOf(service)).toMatch(/is a service_role JWT/);
+      expect(problemOf(anon)).toBeNull();
+    } finally {
+      Object.assign(g, saved);
+    }
+  });
+});

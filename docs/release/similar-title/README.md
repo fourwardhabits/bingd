@@ -105,6 +105,11 @@ refills the facet, and `similar` is never touched.
   `docs/release/similar-title/rollback-20261212000100.sql`. It drops the facet and the
   switch and restores the old constraint; `similar` is not touched. It is rehearsed in
   `supabase/tests/similar-title-facet.test.mjs`.
+- **Out of order is safe** (IQA round 1, 2026-12-19). An adapter that still has
+  `similar-title` against a database without the facet (rolled back, or not yet migrated)
+  answers BG400, as an adapter without the action does, and the client reads `similar`.
+  Before that fix it answered BG500 and the tab showed its error state. A rollback that
+  lands between the adapter's claim and its write is answered the same way (IQA round 2).
 
 ## Limitations
 

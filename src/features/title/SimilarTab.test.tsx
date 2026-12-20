@@ -711,6 +711,83 @@ describe('the title page\u2019s own facet (#398)', () => {
 
     await waitFor(() => expect(view.getByText('Could not load similar titles')).toBeTruthy());
   });
+
+  // IQA round 1 (2026-12-19). The adapter now also answers BG400 when the database does not
+  // know `similar_title` (rolled back, or not yet migrated). With `similar` cold, the
+  // fallback must fill it through For You's own action, once, and show it.
+  it('falls back to a cold similar by filling it once through For You\u2019s action', async () => {
+    const { AdapterError } = jest.requireActual('@/lib/tmdb-adapter');
+    tableRows.media_items = [film, ...three];
+    tableRows.media_cache = [];
+    mockCacheSimilar.mockRejectedValue(new AdapterError('BG400', 'similar-title is not available on this backend'));
+    mockCacheSimilarForYou.mockImplementation(async () => {
+      tableRows.media_cache!.push(facet('film-1', ['cand-2', 'cand-3'], 'similar'));
+      return { id: 'film-1', written: 2 };
+    });
+
+    const view = await open();
+
+    await waitFor(() => expect(names(view)).toEqual(['Candidate 2', 'Candidate 3']));
+    expect(mockCacheSimilar).toHaveBeenCalledTimes(1);
+    expect(mockCacheSimilarForYou).toHaveBeenCalledTimes(1);
+    expect(mockCacheSimilarForYou).toHaveBeenCalledWith('film-1');
+    // Its own facet first, then For You's on the way back. (Credits and videos are other
+    // tabs' reads of the same table, so they are left out of the comparison.)
+    const facetsRead = reads
+      .filter((r) => r.table === 'media_cache' && String(r.filters.facet).startsWith('similar'))
+      .map((r) => r.filters.facet);
+    expect(facetsRead[0]).toBe('similar_title');
+    expect(new Set(facetsRead)).toEqual(new Set(['similar_title', 'similar']));
+  });
+
+  it.each([
+    ['BG500', 'Something went wrong'],
+    ['BG502', 'The catalogue provider is unavailable'],
+    ['BG404', 'No such title'],
+    ['BG401', 'Sign in to search titles'],
+  ])('does not mask %s as a fallback: the error state shows, For You\u2019s action is never called', async (code, message) => {
+    const { AdapterError } = jest.requireActual('@/lib/tmdb-adapter');
+    tableRows.media_items = [film, ...three];
+    tableRows.media_cache = [facet('film-1', ['cand-1'], 'similar')];
+    mockCacheSimilar.mockRejectedValue(new AdapterError(code, message));
+
+    const view = await open();
+
+    await waitFor(() => expect(view.getByText('Could not load similar titles')).toBeTruthy());
+    expect(mockCacheSimilarForYou).not.toHaveBeenCalled();
+    expect(view.queryByText('Candidate 1')).toBeNull();
+  });
+
+  it('does not mask a failure that is not an adapter error at all', async () => {
+    tableRows.media_items = [film, ...three];
+    tableRows.media_cache = [facet('film-1', ['cand-1'], 'similar')];
+    mockCacheSimilar.mockRejectedValue(new TypeError('Network request failed'));
+
+    const view = await open();
+
+    await waitFor(() => expect(view.getByText('Could not load similar titles')).toBeTruthy());
+    expect(mockCacheSimilarForYou).not.toHaveBeenCalled();
+  });
+
+  it('a BG400 fallback onto a similar somebody is filling is the quiet error, not an empty tab', async () => {
+    const { AdapterError } = jest.requireActual('@/lib/tmdb-adapter');
+    tableRows.media_items = [film, ...three];
+    tableRows.media_cache = [
+      {
+        media_item_id: 'film-1',
+        facet: 'similar',
+        payload: { claimed_at: new Date().toISOString() },
+        expires_at: new Date(Date.now() + 2 * 60_000).toISOString(),
+      },
+    ];
+    mockCacheSimilar.mockRejectedValue(new AdapterError('BG400', 'Unknown action: similar-title'));
+
+    const view = await open();
+
+    await waitFor(() => expect(view.getByText('Could not load similar titles')).toBeTruthy());
+    expect(view.queryByText('No similar titles yet')).toBeNull();
+    expect(mockCacheSimilarForYou).not.toHaveBeenCalled();
+  });
 });
 
 describe('Similar, on television', () => {

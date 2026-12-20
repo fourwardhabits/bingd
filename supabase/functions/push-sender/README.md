@@ -40,6 +40,13 @@ Any signed-in account, or `service_role`. `verify_jwt = true` in
 [`config.toml`](../../config.toml), and `resolveCaller` additionally resolves the token to a
 real user — the anon key is itself a valid JWT.
 
+`service_role` is decided by [`_shared/auth.ts`](../_shared/auth.ts), the check `tmdb-adapter`
+and `letterboxd-import` use (IQA round 2, 2026-12-19): the token is the injected
+`SUPABASE_SERVICE_ROLE_KEY`, which is what the pg_cron drain sends from the vault, or a
+service-role JWT that PostgREST itself authenticates. A token whose payload merely *says*
+`service_role` is not enough, with or without `verify_jwt`. `index.test.ts` pins it through
+the real handler.
+
 The gate is weak **because the caller chooses nothing**. An invocation is a nudge — "there
 may be work" — and the reason an ordinary client is allowed to give one is that the person
 who caused a notification is holding a phone at that moment, which makes their client the
