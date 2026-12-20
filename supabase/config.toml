@@ -14,18 +14,23 @@ project_id = "bingd"
 # on its own — the anon key is itself a valid JWT — which is why index.ts resolves
 # the caller to a real user or to service_role before doing any work.
 #
-# DO NOT SET THIS TO FALSE without reading resolveCaller in index.ts. The two
-# maintenance actions recognise service_role from the `role` claim, and they trust
-# that claim precisely because this flag means the signature was already verified
-# against the project's JWT secret. Turning it off leaves user search working and
-# makes `enrich` and `refresh` forgeable, which is the worst shape a regression can
-# have: invisible, and only in the privileged path.
+# Keep it true. Since 2026-12-19 (IQA round 1) it is no longer the only thing between
+# a forged token and the service-role actions: `_shared/auth.ts` (moved there from
+# `tmdb-adapter/auth.ts` in round 2) accepts the injected service key (constant-time) or a
+# service_role JWT that PostgREST itself authenticates, and never an unverified `role`
+# claim. This flag is the first gate, and it still keeps an unauthenticated caller off the
+# provider quota.
+#
+# push-sender and letterboxd-import below use the same check since IQA round 2.
 verify_jwt = true
 
 [functions.push-sender]
-# Same flag and the same coupling as above, and the same warning: `index.ts` recognises
-# `service_role` from the `role` claim without verifying a signature, and it may only do
-# that because the platform has already verified one.
+# Same flag, and since IQA round 2 (2026-12-19) the same service-role check as above
+# (`_shared/auth.ts`): the injected key or a service_role JWT PostgREST authenticates. It
+# used to read the `role` claim without verifying a signature, which was safe only because
+# the platform had already verified one; turning this flag off no longer makes a hand-made
+# token the operator. Keep it true all the same: it is what keeps a caller with no
+# account away from the drain.
 #
 # The gate is deliberately weak beyond that — any signed-in account may invoke this
 # function, because invoking it chooses nothing. It takes no recipient, no copy and no
@@ -40,9 +45,10 @@ verify_jwt = true
 verify_jwt = true
 
 [functions.letterboxd-import]
-# Same flag and the same coupling as the two above: `index.ts` recognises `service_role`
-# from the `role` claim without verifying a signature, and it may only do that because the
-# platform has already verified one. **Do not set this to false.**
+# Same flag and, since IQA round 2 (2026-12-19), the same service-role check as the two
+# above (`_shared/auth.ts`). It used to recognise `service_role` from the `role` claim
+# without verifying a signature, which only this flag made safe. **Do not set this to
+# false** all the same: it is the first gate, and the shared check is the second.
 #
 # Unlike `push-sender`, the gate here is NOT deliberately weak. An invocation chooses
 # real work — it claims rows from `import_rows`, spends provider requests against them and

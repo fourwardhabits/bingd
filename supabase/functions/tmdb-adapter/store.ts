@@ -105,12 +105,49 @@ export async function readPeopleIndex(db: Db) {
  * ceiling is no help at all because they are different users — which is precisely the
  * population that shares an anchor.
  */
+/**
+ * The database does not know this facet: `media_cache_known_facet` refused it.
+ *
+ * Its own class because it is a deployment state rather than a fault. An adapter that
+ * writes `similar_title` (#398) can meet a database without it: deployed ahead of
+ * 20261212000100, or left running after `rollback-20261212000100.sql`. The `similar-title`
+ * action answers that with BG400, which the client already treats as "this backend has no
+ * title-page facet" and reads `similar` instead, rather than with a BG500 that empties the tab.
+ */
+export class UnknownFacet extends Error {
+  constructor(readonly facet: string) {
+    super(`media_cache does not accept the facet "${facet}"`);
+    this.name = 'UnknownFacet';
+  }
+}
+
+/**
+ * Postgres `check_violation`, on the one check constraint `media_cache` has.
+ *
+ * **Why `message`** (verified in IQA round 2, 2026-12-19). PostgREST forwards a Postgres
+ * error as `{code, message, details, hint}`: the SQLSTATE, the primary message, DETAIL and
+ * HINT. The supabase-js this function pins (2.58.0, postgrest-js 1.21.4) hands that body
+ * back as `error` unchanged on any non-2xx answer. For this violation real Postgres puts the
+ * constraint's name in the primary message (`new row for relation "media_cache" violates
+ * check constraint "media_cache_known_facet"`); DETAIL is the failing row and HINT is empty,
+ * and the separate `constraint` field is not forwarded at all. Pinned at both ends:
+ * `supabase/tests/similar-title-facet.test.mjs` against Postgres for the claim and the
+ * write, and `index.test.ts` through the real client with that body
+ * (`testdata/postgrest-check-violation.json`).
+ */
+function isUnknownFacet(error: { code?: string; message?: string }): boolean {
+  return error.code === '23514' && String(error.message ?? '').includes('media_cache_known_facet');
+}
+
 export async function claimFacet(db: Db, mediaItemId: string, facet: string) {
   const { data, error } = await db.rpc('tmdb_claim_facet', {
     p_media_item_id: mediaItemId,
     p_facet: facet,
   });
-  if (error) throw new Error(`tmdb_claim_facet: ${error.message}`);
+  if (error) {
+    if (isUnknownFacet(error)) throw new UnknownFacet(facet);
+    throw new Error(`tmdb_claim_facet: ${error.message}`);
+  }
   return data === true;
 }
 
@@ -120,7 +157,10 @@ export async function putFacet(db: Db, mediaItemId: string, facet: string, paylo
     p_facet: facet,
     p_payload: payload,
   });
-  if (error) throw new Error(`tmdb_put_facet: ${error.message}`);
+  if (error) {
+    if (isUnknownFacet(error)) throw new UnknownFacet(facet);
+    throw new Error(`tmdb_put_facet: ${error.message}`);
+  }
 }
 
 /**

@@ -6,6 +6,75 @@ import { z } from 'zod';
  * first query. A missing Supabase URL is a misconfigured build, not a runtime
  * condition worth handling gracefully.
  */
+/**
+ * Why `key` cannot be the public Supabase key, or null when it can be.
+ *
+ * Whatever sits in `supabaseAnonKey` is inlined into every bundle and readable by anybody
+ * holding the app or the page, so this slot may only ever carry a **public** key: a legacy
+ * JWT whose `role` is `anon`, or an `sb_publishable_` key. A `sb_secret_` key or a
+ * `service_role` JWT here would hand every phone the whole database. `web/build.mjs` has
+ * refused both for the web build since the security audit; this is the same rule for the
+ * native app, so a misplaced key fails at startup in the first preview build somebody
+ * opens rather than shipping quietly. IQA round 1, 2026-12-19.
+ *
+ * A key that is neither (tests, CI's placeholder) is not judged: it cannot be a secret
+ * Supabase issued. The key itself is never put in the message.
+ *
+ * **A three-segment key must be a readable JWT** (IQA round 2, 2026-12-19). It used to be
+ * decoded with `atob` inside a `catch` that accepted anything it could not read, so a
+ * decoder that tripped on a real key would have waved a service_role JWT through without a
+ * word. Now the payload is decoded by `jwtPayload` below, which owns the base64url rules and
+ * needs no `atob`, and a payload that still cannot be read is refused at startup, loudly.
+ */
+export function nonPublicKeyProblem(key: string): string | null {
+  if (key.startsWith('sb_secret_')) return 'is a secret key';
+  const parts = key.split('.');
+  if (parts.length !== 3) return null;
+  const claims = jwtPayload(parts[1] ?? '');
+  if (!claims) return 'is a malformed JWT';
+  return claims.role === 'anon' ? null : `is a ${typeof claims.role === 'string' ? claims.role : 'role-less'} JWT, not the anon key`;
+}
+
+const BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+/**
+ * A JWT segment's JSON object, or null when it is not one.
+ *
+ * Written out rather than handed to `atob`, because a JWT is **base64url** (`-` and `_`
+ * where base64 has `+` and `/`, and no `=` padding) and this runs on Hermes as well as in
+ * a browser and in Node: nothing here depends on which of them provides `atob`, `Buffer`
+ * or `TextDecoder`, or on how strictly it treats padding. The bytes are read as UTF-8
+ * through `decodeURIComponent`, which every JavaScript engine has.
+ *
+ * Strict: a character outside the base64url alphabet, a length no encoder produces, bytes
+ * that are not UTF-8 or text that is not a JSON object all answer null. Trailing `=` is
+ * tolerated, because some encoders pad.
+ */
+export function jwtPayload(segment: string): Record<string, unknown> | null {
+  const body = segment.replace(/=+$/, '');
+  if (body.length === 0 || body.length % 4 === 1) return null;
+  let bits = 0;
+  let buffered = 0;
+  let escaped = '';
+  for (const char of body) {
+    const value = BASE64URL.indexOf(char);
+    if (value < 0) return null;
+    // Sixteen bits are plenty: at most thirteen are ever waiting to be read.
+    buffered = ((buffered << 6) | value) & 0xffff;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      escaped += `%${((buffered >> bits) & 0xff).toString(16).padStart(2, '0')}`;
+    }
+  }
+  try {
+    const value: unknown = JSON.parse(decodeURIComponent(escaped));
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 const schema = z.object({
   variant: z.enum(['development', 'preview', 'production']),
 
@@ -23,7 +92,13 @@ const schema = z.object({
   lane: z.enum(['development', 'preview', 'beta', 'production']).optional(),
 
   supabaseUrl: z.string().url(),
-  supabaseAnonKey: z.string().min(1),
+  supabaseAnonKey: z
+    .string()
+    .min(1)
+    .superRefine((key, ctx) => {
+      const problem = nonPublicKeyProblem(key);
+      if (problem) ctx.addIssue({ code: 'custom', message: `supabaseAnonKey ${problem}` });
+    }),
 
   // Optional so the project runs with no Sentry or PostHog account at all.
   // Both integrations become no-ops when absent, which keeps a contributor from
@@ -45,7 +120,10 @@ const schema = z.object({
 const parsed = schema.safeParse(Constants.expoConfig?.extra ?? {});
 
 if (!parsed.success) {
-  const missing = parsed.error.issues.map((i) => i.path.join('.')).join(', ');
+  // A custom issue carries its own reason (never the value); the rest are named by path.
+  const missing = parsed.error.issues
+    .map((i) => (i.code === 'custom' ? i.message : i.path.join('.')))
+    .join(', ');
   throw new Error(
     `Invalid app configuration: ${missing}. Check .env against .env.example and restart the bundler.`,
   );

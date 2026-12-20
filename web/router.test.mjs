@@ -2974,7 +2974,20 @@ describe('the public build, in a sandbox', () => {
  * has to be deliberate.
  */
 describe('_headers', () => {
-  const headers = readFileSync(join(dist, '_headers'), 'utf8');
+  /**
+   * Read in `before`, after a build of its own, and never at collection time.
+   *
+   * It used to be `readFileSync` in this describe's body, which node:test runs while it is
+   * still *collecting* the file, before any `before` hook has built `dist/`. On a clean
+   * checkout (CI, a fresh clone) the read threw ENOENT, the whole suite failed and its five
+   * tests were never registered: the run ended `pass 223, fail 0` and exit 1. It passed
+   * locally only because an earlier run had left `dist/` behind. IQA round 1, 2026-12-19.
+   */
+  let headers = '';
+  before(() => {
+    execFileSync(process.execPath, [join(here, 'build.mjs')], { stdio: 'pipe' });
+    headers = readFileSync(join(dist, '_headers'), 'utf8');
+  });
 
   /** The directives under one `_headers` rule, as a map. */
   const rule = (pattern) => {

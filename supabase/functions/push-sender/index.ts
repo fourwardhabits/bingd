@@ -34,8 +34,13 @@
  * output about anybody, no way to cause a send that was not already due. Deliberately not
  * defended against beyond the batch ceiling.
  *
- * `verify_jwt = true` in `supabase/config.toml` is what makes `claimsServiceRole` below
- * safe to trust, exactly as it is for `tmdb-adapter`.
+ * Which of the two a caller is decides one thing: whether the answer carries the queue's
+ * counts (see `counts`). Since IQA round 2 (2026-12-19) `service_role` is decided by
+ * `_shared/auth.ts`, as it is for `tmdb-adapter`: the injected key, or a service-role JWT
+ * PostgREST itself authenticates. It used to be any token whose payload *said*
+ * `service_role`, which was safe only while `verify_jwt = true` held; with that flag off, a
+ * hand-made token would have been an operator, and a caller with no account at all could
+ * have started the drain.
  *
  * ===========================================================================
  * DELIVERY GUARANTEE
@@ -66,6 +71,7 @@ import {
 } from './batch.ts';
 import type { PushJob } from './copy.ts';
 import { chunk, isDeadToken, isRetryable, redactTokens, sendChunk } from './expo.ts';
+import { bearerToken, projectRefOf, serviceRoleResolverFromEnv, serviceRoleShapeProblem } from '../_shared/auth.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -98,24 +104,17 @@ function adminClient(): SupabaseClient {
 }
 
 /**
- * Reads the `role` claim without verifying the signature, which is safe **only** because
- * `verify_jwt = true` in `supabase/config.toml`. Lifted from `tmdb-adapter`'s
- * `resolveCaller`, with the same warning attached: turning that flag off would make this
- * forgeable, and the symptom would be nothing at all.
+ * The service-role decision, shared with `tmdb-adapter` and `letterboxd-import`
+ * (`_shared/auth.ts`, IQA round 2, 2026-12-19).
+ *
+ * It replaced `claimsServiceRole`, which read the `role` claim without verifying a
+ * signature and was safe **only** while `verify_jwt = true`. Now the token must be the
+ * injected `SUPABASE_SERVICE_ROLE_KEY` (constant-time), which is what the pg_cron drain
+ * sends from the vault, or a service-role JWT that PostgREST authenticates.
+ *
+ * One per isolate, so a confirmed token is not re-confirmed on every tick.
  */
-function claimsServiceRole(token: string): boolean {
-  const parts = token.split('.');
-  if (parts.length !== 3) return false;
-
-  const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-  const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
-
-  try {
-    return JSON.parse(atob(padded))?.role === 'service_role';
-  } catch {
-    return false;
-  }
-}
+const isServiceRole = serviceRoleResolverFromEnv();
 
 /**
  * What an invocation answers with.
@@ -149,11 +148,15 @@ function counts(
 type Caller = 'service_role' | 'user';
 
 async function resolveCaller(db: SupabaseClient, req: Request): Promise<Caller | null> {
-  const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
+  const token = bearerToken(req.headers.get('Authorization'));
   if (!token) return null;
 
-  if (token === Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')) return 'service_role';
-  if (claimsServiceRole(token)) return 'service_role';
+  if (await isServiceRole(token)) return 'service_role';
+  // Said out loud, without the token: a drain tick that starts answering 401 after this
+  // change needs an operator to know it was the service-role check that refused.
+  if (serviceRoleShapeProblem(token, { projectRef: projectRefOf(Deno.env.get('SUPABASE_URL')) }) === null) {
+    console.warn('push-sender: a token claiming service_role was not confirmed by the platform');
+  }
 
   // The anon key is itself a valid JWT and resolves to no user, which is what this
   // rejects. `verify_jwt` alone would have let it through.

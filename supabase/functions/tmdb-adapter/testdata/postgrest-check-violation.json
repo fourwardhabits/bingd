@@ -1,0 +1,10 @@
+{
+  "//": "What PostgREST answers when tmdb_claim_facet or tmdb_put_facet meets a database that does not know the facet (after rollback-20261212000100.sql, or before 20261212000100). PostgREST serialises a Postgres error as {code, message, details, hint} from SQLSTATE, the primary message, DETAIL and HINT, and answers 23514 with HTTP 400 (any status other than 2xx makes supabase-js return the body as `error`). supabase/tests/similar-title-facet.test.mjs pins every field below against real Postgres; tmdb-adapter/index.test.ts feeds this body through the real supabase-js client. The constraint name is in `message` and nowhere else PostgREST forwards, which is the field store.ts reads. IQA round 2, 2026-12-19.",
+  "status": 400,
+  "body": {
+    "code": "23514",
+    "details": "Failing row contains (6dac6a2b-83de-48c6-b82e-a3c809aadd51, similar_title, {\"ids\": []}, 2026-12-19 12:12:55.62-06, 2026-12-20 12:12:55.62-06).",
+    "hint": null,
+    "message": "new row for relation \"media_cache\" violates check constraint \"media_cache_known_facet\""
+  }
+}

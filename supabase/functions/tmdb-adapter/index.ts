@@ -77,6 +77,7 @@ import {
   upsertSeasons,
   upsertTitles,
   type CatalogueKin,
+  UnknownFacet,
   type Db,
 } from './store.ts';
 import {
@@ -106,6 +107,7 @@ import * as tmdb from './tmdb.ts';
 import { MAX_SEARCH_PAGE, normalizeList, qualifierCues, searchTitlePage, type MatchCue } from './search.ts';
 import { fillTitleBlend } from './similar-title.ts';
 import { pageOneCastSearch, peopleFromSearch, withinDeadline, withKnownLanguages, type TitleCastMatch } from './title-cast.ts';
+import { bearerToken, projectRefOf, serviceRoleResolverFromEnv, serviceRoleShapeProblem } from '../_shared/auth.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -139,46 +141,34 @@ const fail = (code: string, message: string, status: number) =>
 type Caller = { kind: 'user'; id: string } | { kind: 'service' };
 
 /**
- * Reads the `role` claim without verifying the signature, which is safe **only**
- * because `verify_jwt = true` in `supabase/config.toml`: the platform validates
- * every Authorization header against the project's JWT secret before this function
- * is invoked, so a token that reaches here has already been proven genuine.
+ * The service-role decision, in `_shared/auth.ts` (IQA round 1, 2026-12-19; shared with
+ * `push-sender` and `letterboxd-import` since round 2).
  *
- * That is a real coupling and it is stated in both places. Setting `verify_jwt` to
- * false would not break anything visibly — user search would carry on working,
- * because that path resolves a user through `auth.getUser` — while quietly making
- * the two maintenance actions forgeable by anyone who can write a JSON object. If
- * that flag ever has to change, this function needs a signature check first.
+ * It used to read the `role` claim with `atob` and trust it, which was safe only while
+ * `verify_jwt = true` held on every deploy path. Now a token is the service role when it
+ * **is** the injected `SUPABASE_SERVICE_ROLE_KEY` (constant-time), or when it is a
+ * well-formed, unexpired, same-project JWT claiming `service_role` that **PostgREST itself
+ * accepts**, which checks the signature this function cannot. Turning `verify_jwt` off no
+ * longer makes the service-role actions forgeable. It is still on, as the first gate.
  *
- * A plain equality test against `SUPABASE_SERVICE_ROLE_KEY` was the first attempt
- * and is kept as the fast path, but it cannot be the only one: Supabase now issues
- * `sb_secret_…` keys alongside the legacy JWTs, and which of the two the platform
- * injects is not something this function should have an opinion about.
+ * One per isolate, so a confirmed token is not re-confirmed on every tick, and a refused one
+ * is not re-asked about on every replay.
  */
-function claimsServiceRole(token: string): boolean {
-  const parts = token.split('.');
-  if (parts.length !== 3) return false;
-
-  // base64url to base64: two substitutions and the padding atob insists on.
-  const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-  const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
-
-  try {
-    return JSON.parse(atob(padded))?.role === 'service_role';
-  } catch {
-    return false;
-  }
-}
+const isServiceRole = serviceRoleResolverFromEnv();
 
 async function resolveCaller(db: Db, req: Request): Promise<Caller | null> {
-  const header = req.headers.get('Authorization') ?? '';
-  const token = header.replace(/^Bearer\s+/i, '').trim();
+  const token = bearerToken(req.headers.get('Authorization'));
   if (!token) return null;
 
   // Recognised before `getUser`, which would resolve a service key to no user and
   // report it as an anonymous caller.
-  if (token === Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')) return { kind: 'service' };
-  if (claimsServiceRole(token)) return { kind: 'service' };
+  if (await isServiceRole(token)) return { kind: 'service' };
+
+  // Said out loud, without the token: an operator whose job starts failing with BG401
+  // after this change needs to know it was the service-role check that refused.
+  if (serviceRoleShapeProblem(token, { projectRef: projectRefOf(Deno.env.get('SUPABASE_URL')) }) === null) {
+    console.warn('tmdb-adapter: a token claiming service_role was not confirmed by the platform');
+  }
 
   const { data, error } = await db.auth.getUser(token);
   if (error || !data.user) return null;
@@ -1265,7 +1255,24 @@ Deno.serve(async (req) => {
         if (caller.kind !== 'user') return fail('BG403', 'similar-title is a user action', 403);
         const id = String(body.mediaItemId ?? '');
         if (!id) return fail('BG400', 'mediaItemId is required', 400);
-        const result = await handleSimilarTitle(db, id, caller.id);
+        let result: Awaited<ReturnType<typeof handleSimilarTitle>>;
+        try {
+          result = await handleSimilarTitle(db, id, caller.id);
+        } catch (cause) {
+          // A database without the facet: this adapter ahead of 20261212000100, or behind
+          // its rollback. BG400 is the answer an adapter without the action gives, and the
+          // client reads `similar` on it.
+          //
+          // Usually the claim is what refuses, and as the first write nothing has been
+          // charged yet. If the rollback lands between the claim and the write (IQA round 2,
+          // 2026-12-19), it is `putFacet` that refuses instead: the provider requests were
+          // made and charged, nothing was cached, and the answer is the same BG400 rather
+          // than a BG500 that would empty the tab. `index.test.ts` pins both.
+          if (cause instanceof UnknownFacet && cause.facet === 'similar_title') {
+            return fail('BG400', 'similar-title is not available on this backend', 400);
+          }
+          throw cause;
+        }
         if (result.reason === 'not_found') return fail('BG404', 'No such title', 404);
         return json(result);
       }

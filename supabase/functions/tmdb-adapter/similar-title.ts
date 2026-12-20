@@ -50,6 +50,26 @@
  *   The facet lasts 168 hours. Warm reads require no provider requests.
  */
 
+// ---------------------------------------------------------------------------
+// The provider query, shared by the adapter and the eval
+// ---------------------------------------------------------------------------
+
+/**
+ * **The query each blend request sends**, in one place (IQA round 2, 2026-12-19).
+ *
+ * `tmdb.ts` builds its blend requests from these, so a harness can check that what it sends
+ * TMDB is what the adapter sends. Both clients add `language=en-US` first, as every
+ * `tmdb.ts` request does.
+ */
+export const TITLE_SIGNALS_QUERY: Readonly<Record<string, string>> = Object.freeze({
+  append_to_response: 'keywords,recommendations,similar',
+});
+
+/** A `/discover` leg: never adult, most-voted first, page 1, then the leg's own filters. */
+export function discoverQuery(filters: Record<string, string>): Record<string, string> {
+  return { include_adult: 'false', sort_by: 'vote_count.desc', page: '1', ...filters };
+}
+
 /** What the blend needs to know about one list entry, which every TMDB list carries. */
 export type BlendEntry = {
   id: number;
@@ -392,7 +412,12 @@ export function blendSimilar(source: BlendSource, lists: BlendLists): Scored[] {
     const theme = a.theme || (realPlot && overlap.words >= BLEND.plotThemeTerms);
     // Related by genre, by a theme, or by a real part of the synopsis. A sparse source asks one
     // more thing of a candidate: its language, when nothing else but genre ties them.
-    const unrelated = !theme && !realPlot && (genre === 0 || (sparse && Boolean(lang) && !language));
+    // Unrelated is a claim about two known genre sets (IQA round 1, S2). A source or
+    // candidate the provider sent without genre ids has an unknown overlap, and is not
+    // demoted for it: otherwise a source with no genres would push every provider entry down.
+    const genresKnown = sourceGenres.size > 0 && (a.entry.genre_ids?.length ?? 0) > 0;
+    const unrelated =
+      genresKnown && !theme && !realPlot && (genre === 0 || (sparse && Boolean(lang) && !language));
     const score =
       a.rrf +
       (theme ? themeCredit : 0) +
@@ -409,7 +434,17 @@ export function blendSimilar(source: BlendSource, lists: BlendLists): Scored[] {
     });
   }
 
-  scored.sort((x, y) => y.score - x.score || x.best - y.best || x.id - y.id);
+  // Unrelated is a tier, then the score (IQA round 1, S1). The penalty alone did not keep
+  // the documented promise: an unrelated film first in both provider lists and in the
+  // source's language outscored a related one near the end of one list. `BLEND.retain`
+  // then runs on this order, as it ran on the scored order before.
+  scored.sort(
+    (x, y) =>
+      Number(x.why.unrelated) - Number(y.why.unrelated) ||
+      y.score - x.score ||
+      x.best - y.best ||
+      x.id - y.id,
+  );
   const held = holdBaseline(scored, lists.recommendations, lang, source.id);
   return held.slice(0, BLEND.size).map(({ best: _best, lang: _lang, ...rest }) => rest);
 }
