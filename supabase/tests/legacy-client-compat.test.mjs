@@ -321,25 +321,40 @@ describe('installed clients against the merged schema', () => {
     );
   });
 
-  it('every RPC main calls but the live schema lacks is one the pending migrations add', async () => {
-    /**
-     * The deployment gap, stated rather than left to be discovered.
-     *
-     * `main` may run ahead of the live database — it does between a merge and its
-     * cutover — but only ever by functions **these migrations create**. A name that is
-     * in neither is a call to something that exists nowhere, which is a defect whichever
-     * way round the deployment is.
-     */
-    const { calls } = rpcCalls(legacyClientSources());
-    const [was, now] = [await signatures(before_), await signatures(merged)];
-    const missing = [...new Set(calls.filter((c) => !was.has(c.name)).map((c) => c.name))];
-    const nowhere = missing.filter((name) => !now.has(name));
-    assert.deepEqual(
-      nowhere,
-      [],
-      `main calls RPCs that exist neither in the live schema nor after the migrations:\n  ` +
-        nowhere.join('\n  '),
+  it('every RPC the candidate calls but the live schema lacks is added by the migrations', async () => {
+    // Check the proposed merge now. Looking only at origin/main detects a new orphan
+    // one merge too late and then blocks the PR that removes it.
+    const main = rpcCalls(legacyClientSources()).calls;
+    const candidate = rpcCalls(clientSourcesAt('HEAD')).calls;
+    assert.ok(
+      candidate.length > 40,
+      `expected the candidate's RPC surface, found ${candidate.length}`,
     );
+    const [was, now] = [await signatures(before_), await signatures(merged)];
+    const nowhere = (calls) => [
+      ...new Set(calls.map((c) => c.name).filter((name) => !was.has(name) && !now.has(name))),
+    ];
+    assert.deepEqual(nowhere(candidate), [], 'candidate calls RPCs absent from both schemas');
+
+    // A missing name on main must now be gone from the candidate (above), AND
+    // the schema must be unchanged. A PR dropping a function and its caller
+    // together must still fail, even for functions newer than FIRST_NEW.
+    const missingOnMain = nowhere(main);
+    if (missingOnMain.length) {
+      const changes = execFileSync(
+        'git',
+        ['diff', '--name-only', 'origin/main', '--', 'supabase/migrations'],
+        {
+          cwd: root,
+          encoding: 'utf8',
+        },
+      );
+      assert.equal(
+        changes,
+        '',
+        `main calls missing RPCs during a schema change: ${missingOnMain.join(', ')}`,
+      );
+    }
   });
 
   /**
