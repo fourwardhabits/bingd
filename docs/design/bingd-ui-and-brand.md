@@ -1,5 +1,20 @@
 # bingd. UI and brand guide
 
+## Current baseline · 2026-12-30
+
+Use the [screen map](screens.md#current-route-map) and [theme source](../../src/ui/tokens/wine.ts) for the refreshed interface. Keep a maroon header, cream canvas and white activity surfaces. Use the actual graphic mark. In prose write bingd, reserving the dot for the graphic wordmark. Preserve poster contrast and title-derived accents with a readable fallback. Never copy an earlier mock's appearance picker into the live flow.
+
+| Surface | Acceptance check |
+| --- | --- |
+| Production and preview | Cream artwork on maroon for production. Reversed treatment for the Honey preview. Store listing art has a separate workflow. |
+| Inbox | Top-align leading image, initial or award art with the first line of text. Keep the same alignment for wrapped names and multi-line descriptions. |
+| Write a review | Spoilers and Save review share a row. Fit the label on one line without losing the checkbox, action or readable tap targets. Keep the privacy explanation and keyboard clearance. |
+| Progress | Leave room below the flame glyph in the streak celebration. Preserve visible focus and readable labels on earned and locked awards. |
+| Recommendations | Keep headline art legible and bookmark and dismiss separately tappable. Hide a personal score for unranked Group Picks. |
+| Store captures | Apply the [store guide](../maintenance/store-screenshots.md). Historical templates retain their own fonts until an approved redesign. |
+
+Check Android and iOS, large system text, keyboard-open layouts and return paths. The remaining December 29 measurements describe the design specification. Check actual component constraints before applying them to a different device.
+
 **Mobile · December 29, 2026 · Preview 29 · Design specification**
 
 A viewer should recognize the film, see where it ranks and know what to do next. Let the artwork carry the mood. Use the same type, spacing, controls and navigation on iPhone and Android so someone switching devices can act from memory.

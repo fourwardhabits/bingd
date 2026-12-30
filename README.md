@@ -8,20 +8,7 @@ A social collection and discovery app for movies and TV seasons. Log what you wa
 
 ## Status
 
-**Phase 0.** Specification, architecture, and design are written. The application scaffold builds, typechecks, lints, and tests clean; no product feature is implemented yet.
-
-| Milestone | State |
-|---|---|
-| PRD finalized (v0.6) | Complete |
-| Architecture | Complete, in review |
-| Design system and screens | Complete, in review |
-| Phase 0 scaffold | Complete, in review |
-| Database schema, RLS, ranking engine | Complete, in review |
-| Reporting, suspension, operator views | Complete, awaiting review |
-| Phase 0 exit (Supabase projects, dev build on device, Sentry, analytics) | Blocked on account setup |
-| Phase 1 onward (auth, catalog, import, social) | Not started |
-
----
+bingd is a released iOS and Android app for ranking movies and TV, building a collection and deciding what to watch with friends. Check [delivery state](docs/release/production-state.md) for the recorded baseline and [maintenance](docs/README.md) for current operating instructions. A branch name alone does not establish the installed version.
 
 ## Documentation
 
@@ -38,11 +25,13 @@ Read these in order.
 | [`docs/design/screens.md`](docs/design/screens.md) | What each screen is for and which states it must handle |
 | [`docs/design/reference-notes.md`](docs/design/reference-notes.md) | What the design archives taught, and what was refused |
 
-**Precedence:** the decision log outranks the PRD, the PRD outranks architecture and design, and all of them outrank anything in `docs/reference/`.
+[Document authority](docs/README.md#authority) separates owner intent, implementation and delivery evidence.
 
 ---
 
 ## For implementation agents
+
+Begin at the [maintenance index](docs/README.md). Verify the affected lane, current screens, acceptance tests and open questions. Check the [working agreement](#working-agreement) before action. Do not merge without explicit owner approval. Draft store metadata and stop for inspection before sending for review. Publication needs separate approval. A change to package scripts can affect the runtime fingerprint even if no native module changes.
 
 Before writing code:
 
@@ -52,8 +41,8 @@ Before writing code:
 
 Hard constraints that are easy to violate by accident:
 
-- The displayed number is a 0–10 score with one decimal, derived from the title's position within its bucket band (PRD §10). No 0–100 score, no percentile, and no score aggregated across users into an average.
-- No score is ever stored. It is computed from `rankings.position` and the band sizes at render time. The single exception is the snapshot written into `feed_events.payload` at rank finalize.
+- The displayed number is a 0–10 score with one decimal, derived from the title's position within its bucket band (PRD §10). No 0–100 score, no percentile, and never show another viewer’s or aggregate score as the personal score. Distinct community and following values on title detail must be labeled.
+- For the personal ranking score, the ranking order is authoritative. It is computed from `rankings.position` and the band sizes at render time. The single exception is the snapshot written into `feed_events.payload` at rank finalize.
 - No ranking position is ever derived from an imported rating.
 - No ranking mutation is ever queued offline.
 - No billing code, store product, price, or "Pro" indicator exists in v1.
@@ -62,7 +51,7 @@ Hard constraints that are easy to violate by accident:
 - No provider credential ships in the client bundle.
 - No recommendation explanation is generated rather than derived from stored signals.
 - No text is ever set in Antique Amber or Muted Sage. Both measure below 2.2:1 on any light surface in the system and fail at every size. They are fills, and the ink on them comes from the certified pairs in `docs/design/design-system.md` §3.
-- Screen backgrounds are Paper `#FBF8F4`. Parchment `#F5EBDD` is the warm accent above it — wells, inputs, chips, selected tabs, poster placeholders — not a page color.
+- For the legacy theme, screen backgrounds are Paper `#FBF8F4`. Parchment `#F5EBDD` is the warm accent above it — wells, inputs, chips, selected tabs, poster placeholders — not a page color. For the refreshed theme use the [Honey guide](docs/design/bingd-ui-and-brand.md).
 
 Agents may not deploy, run a production migration, delete production data, configure payment products, or access production secrets. Merge authority is set out under [Working agreement](#working-agreement).
 
@@ -70,7 +59,7 @@ Agents may not deploy, run a production migration, delete production data, confi
 
 ## Stack
 
-Expo SDK 57 · React Native 0.86 · React 19 · TypeScript · Expo Router · TanStack Query · Supabase · TMDB (behind a Bingd-owned adapter) · EAS Build and Update · Sentry · PostHog · RevenueCat (paid beta only)
+Expo SDK 57 · React Native 0.86 · React 19 · TypeScript · Expo Router · TanStack Query · Supabase · TMDB (behind a Bingd-owned adapter) · EAS Build and Update · Sentry · PostHog
 
 ### Crash reporting and analytics
 
@@ -84,11 +73,7 @@ Two decisions in there are load-bearing rather than incidental.
 
 Source map upload needs `SENTRY_AUTH_TOKEN`, which is an **EAS secret and never committed**. Without it a crash report shows minified output instead of a filename and a line number.
 
-The Sentry Gradle step does not treat a missing token as optional — it fails the build outright, with `Auth token is required for this request`, four minutes in. So the `development` and `preview` profiles set `SENTRY_DISABLE_AUTO_UPLOAD=true`: an internal build reports crashes but names them in minified code. `production` deliberately does not, so a store build fails loudly rather than shipping without source maps. Create the secret before the first production build:
-
-```bash
-eas env:create --environment production --name SENTRY_AUTH_TOKEN --type sensitive --value <token>
-```
+Use the [build profiles](eas.json) to check automatic source map upload settings. Protect the upload credential in the managed environment. Before retrying an upload failure, check whether delivery already took place.
 
 See PRD §23 and §24.
 
@@ -97,8 +82,9 @@ See PRD §23 and §24.
 ## Running it
 
 ```bash
-npm install
-cp .env.example .env    # fill in the Supabase URL and anon key
+npm ci
+cp -n .env.example .env
+# Fill in the designated development settings locally. Verify the staging backend before starting.
 npm start
 ```
 
@@ -174,50 +160,25 @@ The allow-list test remains the real guard, but for a stated reason rather than 
 
 ## Builds and native identities
 
-`eas.json` defines one profile per app variant, so the profile name and the `APP_VARIANT` it sets never drift apart. The EAS project is `@fourward/bingd` (`d10f76cc-…`), and its id lives in `app.config.ts` under `extra.eas.projectId` — `eas init` could not put it there itself, because it writes to `app.json` and this project needs a TypeScript config for the variant logic. That warning is expected, not a failure.
+[Profiles and backends](docs/README.md#environments-and-terms) distinguish development, preview, beta and production. The first two use staging. Beta and production have the same native identity and **both use production data**. Use the [lane guide](docs/release/release-lanes.md) to choose a build.
 
-| Profile | Distribution | Android artifact | Purpose |
-|---|---|---|---|
-| `development` | internal | APK | Dev client, for running unpublished JS on a device |
-| `preview` | internal | APK | Release-mode build for TestFlight and internal testers |
-| `production` | store | AAB | Store submissions |
-
-**Sign in with Apple is iOS-only, deliberately.** Apple requires the button wherever a third-party sign-in is offered (App Review 4.8), and Google sign-in triggers that. The requirement is Apple's, so it applies to Apple's platform. Offering it on Android would mean the OAuth redirect flow, which needs a Services ID and a client secret that is a JWT signed with a `.p8` key — **and Apple caps that JWT at six months**. It does not warn, it does not degrade: sign-in works for half a year and then stops. Android already has Google and email, so that maintenance trap buys nothing. `ios.usesAppleSignIn` adds the entitlement and EAS enables the capability on the App ID during the first build, so there is nothing to click in the Apple portal.
+Sign in with Apple is offered on iOS. Review [authentication](docs/architecture/auth.md) and the current sign-in screens before changing providers. Never send test mail to an invented recipient.
 
 ### Shipping a change to testers without redistributing a build
 
-```bash
-eas update --branch preview --message "what changed"
-```
+Use the [gated cloud path](docs/release/cloud-ota.md) for either preview or production. Both validate two platform runtimes. Stop on mismatch.
 
-Testers get it the next time the app returns to the foreground, because `src/lib/updates.ts` checks then and reloads. Without that, `expo-updates` applies an update on the *next cold start*, which for an app opened a few times a week means days.
+[Foreground checks](src/lib/updates.ts) can fetch and reload an eligible update. Sign-in and onboarding must be protected from interruptions. Verify the actual installed update on a phone before confirming adoption.
 
-**What cannot be updated this way is the thing to understand.** An over-the-air update replaces JavaScript and assets. It cannot add native code. So a new native dependency, a change to a native field in `app.config.ts`, an Expo SDK upgrade, or a new permission all require a fresh build that testers install by hand.
+An OTA replaces JavaScript and compatible assets. Re-evaluate the native fingerprint after SDK, dependency, permission, native configuration or package script changes. The project gate checks compatibility before publishing. A successful command alone cannot establish device uptake.
 
-The dangerous version of that boundary is being on the wrong side of it silently: publishing JavaScript that calls into a native module the installed build does not contain crashes the app on launch, every launch, unrecoverably from the user's side. `runtimeVersion: { policy: 'fingerprint' }` prevents it. EAS hashes everything native and offers an update only to builds whose hash matches, so an older build sees no update rather than a broken one — and `eas update` reports the mismatch instead of leaving it to be discovered by a tester.
+### Android App Links
 
-The practical rule: if `npx expo install` added a package, or `app.config.ts` changed outside `extra`, expect to rebuild.
+[The link configuration](web/deep-links.config.json) records both production certificate fingerprints, covering direct installs and Play re-signing. Preview uses a separate identity. Check the hosted association and device resolution per variant after a signing change. Source configuration alone cannot prove domain verification.
 
-### Android App Links are half-configured, and the missing half is the invisible one
+### Build environments
 
-`web/deep-links.config.json` carries the EAS upload keystore fingerprint for `app.bingd`, so `assetlinks.json` is no longer an empty array. That covers an APK installed directly.
-
-It does **not** cover a build installed from Play. Play App Signing strips the upload signature and re-signs with a key Google holds, so a device verifying the link computes a fingerprint that is not in the file, and App Links fail — with no error, on exactly the distribution channel real users come through. The Play app-signing fingerprint has to be added alongside it, from Play Console → Test and release → Setup → App signing. Both belong in the list; a package may declare several.
-
-`preview` and `development` have no fingerprints because EAS creates a keystore per application identifier and those identifiers have none yet. Android links will not verify in those variants until they do, which is worth knowing before concluding that deep linking is broken.
-
-### Build environment variables, and why `production` is deliberately empty
-
-`.env` is gitignored and EAS uploads only tracked files, so a build reads nothing from it. The four publishable values are set as EAS environment variables instead, scoped to the `development` and `preview` environments:
-
-```
-EXPO_PUBLIC_SUPABASE_URL          EXPO_PUBLIC_SENTRY_DSN
-EXPO_PUBLIC_SUPABASE_ANON_KEY     EXPO_PUBLIC_POSTHOG_KEY
-```
-
-`production` has **none**, on purpose, and that is the load-bearing part. `bingd-production` does not exist yet, so the only Supabase project available is the alpha one. Setting these at account scope instead would make a production build talk to `bingd-nonprod` while telling nobody — production is exactly where the environment badge is suppressed. Leaving `production` empty converts that silent mistake into `src/lib/env.ts` throwing on launch. Fill it in when the production project exists, not before.
-
-Note the failure is at **app start**, not build time: a misconfigured build still succeeds and then dies on open. Loud, but late.
+Use [the profile table](docs/README.md#environments-and-terms) with [backend routing](config/backends.cjs). Production exists. Its scoped configuration is required for store builds and compatible updates. The published client variables in [.env.example](.env.example) describe local inputs. Keep managed file inputs and private service credentials outside the checkout. Verify the selected environment, identity and backend before starting work. Stop if the mapping is missing or unexpected.
 
 ---
 
@@ -226,8 +187,9 @@ Note the failure is at **app start**, not build time: a misconfigured build stil
 ```
 app/                Expo Router routes. File-based, so a deep link and the
                     in-app screen are one definition and cannot drift
-  (auth)/           Sign-in and onboarding
-  (tabs)/           Feed · Collection · + · Recommendations · Profile
+  (auth)/           Sign-in and profile creation
+  onboarding/       Taste, people, imports and permissions
+  (tabs)/           Feed · Collection · Search · For You · Profile
   title/ u/ lists/  Public deep-link destinations
   i/[token].tsx     Invitation acceptance
 src/
@@ -243,7 +205,10 @@ docs/
   design/           Design system, screen specification, reference notes
     references/     The specific third-party screens cited, resized
   reference/        Source documents, provider correspondence
-Brand SVGs/         Wordmark and film-frame explorations (see PRD §5 — not yet production-ready)
+  maintenance/      Categories, awards, screenshot workflows and inventory
+  ops/              Jobs, incidents and recovery
+  release/          Delivery state, acceptance and records
+00 Brand SVGs/      Original visual explorations
 ```
 
 Source is organised by **feature** rather than by technical layer. A `components/` directory holding every component forces each change to touch several distant folders; grouping a screen with its hooks and its data access keeps a change local.

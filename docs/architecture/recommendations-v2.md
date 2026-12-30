@@ -1,5 +1,9 @@
 # Recommendation Engine V2
 
+## Ranker versus presentation · 2026-12-30
+
+The November activation record below is historical. Confirm the actual gate in the target environment before attributing a result to a ranker. Both the [featured selection helper](../../src/features/recommendations/featured-rotation.ts) and [Group Picks rows](../../src/features/recommendations/GroupPicksSheet.tsx) affect what users see independently of model quality. Evaluate recall against the slate, repetition against the featured history and score ownership against a viewer’s own rank. See [product expectations](../product/recommendations.md).
+
 > **Status (2026-11-19): shipped dark.** The V2 code is on `main` and in the production OTA
 > since release 1115 (2026-11-15, #307, which integrated the #301 head; #301 itself is still
 > an open draft). Its two migrations (`20261122000100`, `20261122000200`) are applied in

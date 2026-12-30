@@ -1,5 +1,13 @@
 # Recommendations — what For You does, and why it repeated itself
 
+## Featured title and Group Picks · 2026-12-30
+
+On the refreshed Recommended wall with more than one title, [the screen](../../app/%28tabs%29/recommendations.tsx) considers up to the first 20 candidates. On refresh, [the selector](../../src/features/recommendations/featured-rotation.ts) remembers the previous eight distinct leads for that viewer and medium. Pick the highest eligible candidate outside that history. If all are recent, choose the least recently featured one. Poster appearances use no featured turns. The title keeps its own explanation. A short pool can legitimately repeat. Top Rated follows a separate path.
+
+In [Group Picks](../../src/features/recommendations/GroupPicksSheet.tsx) two saves can explain the suggestion. Only the reader’s own ranking supplies a score. A title seen solely by another member has no personal number. Verify with two synthetic viewers, swap accounts and check again. A community average on title detail is a distinct labeled value. See [rotation examples](../../src/features/recommendations/featured-rotation.test.ts) and [row tests](../../src/features/recommendations/GroupPicksSheet.test.tsx).
+
+Earlier investigations below explain prior repetition.
+
 **Status:** written 2026-09-06, after the founder's physical pass reported *Jobs* and
 *Creed III* recurring across weeks and an external high-history reader reported the same.
 Canonical for the recommendation product.

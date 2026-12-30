@@ -1,5 +1,9 @@
 # Bingd — Design System
 
+## Current implementation
+
+The palette discussion below records the August design. For production use [the refreshed mobile guide](bingd-ui-and-brand.md), [theme variants](../../src/ui/tokens/wine.ts) and [contrast checks](../../src/ui/tokens/contrast.test.ts). Confirm the surface actually rendered before selecting foreground tokens. Keep the primary action legible against a title-derived accent, and avoid using the accent alone to distinguish an earned state.
+
 **Version:** v2
 **Status:** Draft for review
 **Date:** 2026-08-15 (v1 was 2026-08-13)

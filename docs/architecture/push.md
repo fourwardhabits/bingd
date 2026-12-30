@@ -1,5 +1,11 @@
 # Push notifications
 
+## Conversation routing · 2026-12-30
+
+Read the [delivery snapshot](../release/production-state.md) for sender evidence. Check [operations](../release/push-operations.md) independently for token registration, dispatch and provider receipts. The initial deployment note below is historical.
+
+For a watchlist social tap, [the hook](../../src/features/notifications/use-watchlist-post.ts) validates the notification ID. [The server](../../supabase/migrations/20261230023126_watchlist_conversations.sql) joins the authenticated recipient, notification, subject and candidate, checks actor eligibility and permits only a visible event that can stand alone. Actor order follows the inbox. Within an actor, prefer a ranking over a log. Open the returned activity for discussion. A stale target or failed read can still open the title. Account changes and superseding requests cancel pending navigation. Never accept a post ID from a push as proof of access. Check [routing tests](../../src/features/notifications/routing.test.ts) for safe fallbacks.
+
 **Status:** built, not deployed, not credentialed. Added 2026-08-24 on `public/push-v1`.
 
 > **Current state (2026-11-19): live in production.** `push-sender` is deployed (v6, read

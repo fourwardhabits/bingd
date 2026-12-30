@@ -1,5 +1,9 @@
 # Notifications — the doctrine, the matrix, and what is deliberately not sent
 
+## Current tap contract · 2026-12-30
+
+When a mutual friend watches an eligible saved title, invite the recipient to ask what they thought. A grouped notification has one destination, chosen from the currently visible qualifying posts in inbox order. Resolve it when the person taps the notification. The expected destination is the conversation, where a comment is possible. If the activity is unavailable, use the ordinary title fallback when valid. [Eligibility](proactive-notifications.md) and [technical routing](../architecture/push.md) supersede earlier title-only instructions for this type. Test from both inbox and push. Other notification types keep their own destinations.
+
 **Status:** written 2026-09-06. Canonical. This is the source of truth for what bingd
 sends, what it will not send, and why.
 

@@ -19,10 +19,10 @@ what may go over the air at all.
 | **EAS environment** | `preview` | `production` |
 | **EAS branch** | `preview` | `production` |
 | **`APP_VARIANT` / `BINGD_LANE`** | `preview` / `preview` | `production` / `production` |
-| **Publish platform** | `android` | `all` (Android and iOS) |
+| **Publish platform** | `all` (Android and iOS) | `all` (Android and iOS) |
 | **Started by** | `eas workflow:run` only | `eas workflow:run` only |
 | **Release checks** | reported | **refuse** |
-| **Runtime held to the live binary** | Android | **Android and iOS** |
+| **Runtime held to the live binary** | Android and iOS | **Android and iOS** |
 
 Each runs the same four jobs in order: `preflight`, `fingerprint`, `runtimes`, `publish`. **Nothing
 reads a production variable until `preflight` has admitted the commit**, because the fingerprint
@@ -33,16 +33,11 @@ still publishes it, so check what is live first.
 **Neither has a push trigger, so merging to `main` publishes nothing.** The branch, environment,
 lane and platform are written into each file, not taken as inputs. `config/ota-workflows.test.mjs`
 runs in the pull request gate and fails if a trigger is added, if the files stop agreeing with
-`eas.json`, or if the two stop being the same workflow apart from the lane and the publish platform.
+`eas.json`, or if the two stop being the same workflow apart from the lane and source-map policy.
 
-**Production publishes Android and iOS together.** Earlier on 2026-11-07 production published
-`ios` only, while the Android hotfix waited on Preview QA. That QA has passed, so production's
-platform is `all`, written out and fixed in the file. EAS Update only exports Android and iOS
-bundles, so `all` means exactly those two. One `publish` job sends both, so they land as one
-update group or not at all, and nothing typed at dispatch can narrow or widen the platform.
-Preview stays `android`: `config/live-runtimes.json` lists no iOS Preview binary. The production
-`runtimes` job is unchanged. It receives both fingerprint hashes and refuses unless each one is the
-live store binary, so neither platform ships when the other's check fails.
+**Two platforms in both lanes.** [Preview](../../.eas/workflows/ota-preview.yml) and [production](../../.eas/workflows/ota-production.yml) each require both platform fingerprints to match their own installed binary records before their single `platform: all` job. Each lane publishes separately. Verify both platforms independently. The production workflow uploads source maps. On a late failure check live receipts before any retry.
+
+See [current state](production-state.md) for why reusing a preview commit in production, or the reverse, can fail even with identical client code. Compare `eas.json`, line endings, profile and package scripts. Never hand-edit a target runtime to bypass the check.
 
 ### Running one
 
@@ -72,7 +67,7 @@ only the checkout and public GitHub data. Anything they cannot prove on Producti
 | `preflight` | `ci.yml` passed on this exact commit | **new** | refuse | note |
 | `preflight` | `release-gate.yml` passed on this exact commit | `release.mjs` | refuse | note |
 | `preflight` | Every file in `supabase/migrations/` is in `config/production-migrations.json` | **new** | refuse | not checked |
-| `runtimes` | The fingerprint is the live binary's runtime | **new** | refuse, both platforms | refuse, Android only |
+| `runtimes` | The fingerprint is the live binary's runtime | **new** | refuse, both platforms | refuse, both platforms |
 
 `ota-production-check.yml` runs both stages too, with two differences: the commit need not be on
 `main`, because it reads a reviewed pull request head before the founder decides, and a migration

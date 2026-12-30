@@ -1,5 +1,11 @@
 # Analytics — what Bingd measures before the friend beta, and what it deliberately does not
 
+## Identity and alert diagnostics · 2026-12-30
+
+[The analytics client](../../src/lib/analytics.ts) can associate an authenticated user ID with PostHog. Sign-out and account changes require isolation. Check consent and configuration before expecting events. For `notification_opened`, inspect kind, channel and proactive status. Never attach the comment, user name, watchlist or notification payload. A provider receipt, a server open record and a client event mean different things. Count a conversion only after specifying the event, denominator, observation window and duplicate policy.
+
+Review [the current disclosure record](../release/store-privacy-inventory.md) when changing an identifier, processor, personalization input or retention rule. The beta scope below is historical.
+
 **Status:** current as of 2026-08-19. Implemented in [`src/lib/analytics.ts`](../../src/lib/analytics.ts),
 [`src/lib/release.ts`](../../src/lib/release.ts) and [`src/lib/monitoring.ts`](../../src/lib/monitoring.ts).
 

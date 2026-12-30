@@ -1,5 +1,9 @@
 # Privacy disclosure decision matrix
 
+## Decision update · 2026-12-30
+
+The [December disclosure record](store-privacy-inventory.md) supersedes rows below for Google User IDs and purposes for other user-generated content. Review both identifier collection and personalization when adding a new recommendation input. Inspect deletion, retention, consent and the actual recipient of each field. Record the release, platform, evidence, decision owner and effective status. A draft, a submitted edit and a publicly effective form are distinct. The original matrix follows.
+
 **Last updated:** 9 November 2026  
 **Branch:** cursor/privacy-matrix-trailer-production-6b14  
 **Evidence base:** Nov 8 2026 privacy investigation package (attached to the PR run), repo code audit, public Apple App Store nutrition label, public Google Play Data safety page.  

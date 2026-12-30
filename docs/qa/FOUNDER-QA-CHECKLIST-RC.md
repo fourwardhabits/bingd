@@ -1,5 +1,22 @@
 # bingd founder QA checklist: release candidate (#263 + #265), Android + iPhone, one sitting
 
+## Current targeted checks · 2026-12-30
+
+Use approved staging fixtures. Record platform, build, runtime, update, backend and outcome. Mark untested cases explicitly. Choose rows affected by the change and use both platforms before claiming platform parity. The November PR checklist below remains specific to that candidate.
+
+| Exercise | Expected result |
+| --- | --- |
+| Upgrade and sign in | Existing session and collection survive. Compare actual variant with [lane map](../README.md#environments-and-terms). Avoid unsolicited test mail. |
+| Search with a missing curated reference, thin activity shelf and failed network read | Available curated posters remain ordered. A thin activity shelf is omitted. A failed read offers retry. |
+| Refresh Recommended with ample then limited choice | Fresh leads win until the available set is exhausted. Poster repeats do not consume a lead. Change medium and viewer to check isolation. |
+| Open the same group with ranked and unranked viewers | Only the viewer who ranked the title sees their score. A save count or a group member’s score cannot fill it in. |
+| Rank, review and rewatch | With the keyboard visible, check Spoilers and Save review at narrow widths and larger text. Confirm each review attaches to the intended watch. |
+| Inspect an existing award and a new qualifying example | Preserve prior tier, pins and historical copy. Check the complete flame, avatar alignment, screen reader labels, pending and empty states. No replay of historic alerts. |
+| Tap a grouped saved-title alert then revoke visibility in a fixture | The eligible conversation opens first. The inaccessible post stays private on repeat. Switch accounts during lookup and check no delayed route opens. |
+| Retry from offline and check account controls | Avoid duplicate writes, lost edits and cached data from another account. Use a disposable fixture for destructive flows only with separate authorization. |
+
+For failures, attach sanitized steps and expected versus actual behavior. Use [incident triage](../ops/maintenance.md) and the [release boundary](../release/next-binary-checklist.md).
+
 **This is the single authoritative checklist for draft PR #266** (`qa/founder-rc-2026-11-11`). It merges the earlier #263 checklist (head `a039368`, founder copy) with the RC's TV Rankings checks. **Every earlier item is kept.** Items that overlapped are merged into one row, and items the RC changed are marked *(changed)*.
 
 **What is being tested**

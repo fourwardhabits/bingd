@@ -1,5 +1,20 @@
 # Store privacy disclosures — Apple and Google
 
+## December 30 handoff · build 18
+
+Use the following correction when reconciling the November worksheet with the next owner-approved form. The source is the owner’s filing handoff and the [analytics implementation](../../src/lib/analytics.ts). The actual console state and effective date were not independently checked in this documentation pass.
+
+| Google Play field | Reported correction | Recheck when |
+| --- | --- | --- |
+| Personal info → User IDs | Required, collected, retained beyond ephemeral processing, not shared. App functionality, analytics, personalization and account management. | A new identifier, optional account access, processor, purpose or retention model is introduced. |
+| Other user-generated content | Add personalization to existing purposes because rankings inform For You. | Inputs to recommendations or visibility change. |
+
+The owner confirmed Supabase, PostHog and Sentry process IDs on the app’s behalf. Revisit the service-provider assumption if a vendor uses data independently. Keep Apple’s purpose, linkage and tracking questions separate. Compare the precise binary, enabled integrations and actual processing with each form and the public policy before submission. Record changes, approval and effective status separately.
+
+**Trader declaration.** The owner approved non-trader treatment for personal projects without a commercial operation or concrete monetization plan. This account-level decision is separate from app data disclosures. Reopen it with the owner if monetization, sponsorship, business activity, distribution or applicable requirements change. Obtain approval for any new declaration or public contact consent. Keep verification material private.
+
+## Earlier working inventory
+
 What to enter into **App Store Connect → App Privacy** and **Play Console → Data safety**,
 derived from what Bingd actually does rather than from what an app like Bingd usually does.
 

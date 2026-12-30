@@ -1,5 +1,9 @@
 # Bingd — Open Questions
 
+## Owner decisions to revisit · 2026-12-30
+
+The [current PRD](PRD.md#current-behavior) and [decision log](decision-log.md) resolve the shipped interface, personal scores, grouped notifications and award tiers. Keep the older list as history. Open choices are when to evaluate predicted-score accuracy, what audience and capacity controls a watch broadcast would require, and which replacement captures have permission for public use. None is a release instruction. Ask the product owner before promoting any of them.
+
 **Version:** v0.6
 **Last updated:** 2026-08-13
 **Companion documents:** [`PRD.md`](./PRD.md) · [`decision-log.md`](./decision-log.md) · [`change-log-v0.6.md`](./change-log-v0.6.md)
