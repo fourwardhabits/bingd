@@ -117,8 +117,16 @@ export default function suite() {
       return r;
     };
 
-    /** An eligible two-friend cluster for (r, m), built with the clock in 2031. */
-    const eligibleCluster = async (r, m) => {
+    // PA8 and PA10 mix real-time feed triggers with a simulated evening.
+    // Keep both inside the same save window so the claim tests contention
+    // while the alert is still eligible. Other races keep their fixed clock.
+    const now = new Date();
+    const nextEvening = new Date(now);
+    nextEvening.setUTCDate(now.getUTCDate() + 1);
+    nextEvening.setUTCHours(17, 30, 0, 0);
+
+    /** An eligible two-friend cluster for (r, m). */
+    const eligibleCluster = async (r, m, at = '2031-03-03T09:00:00Z') => {
       const { db, fx } = ctx;
       await db.sql(`update app_config set value = 'false'::jsonb where key = 'proactive.generation_enabled'`);
       try {
@@ -129,7 +137,7 @@ export default function suite() {
             `insert into feed_events (actor_id, type, media_item_id) values ($1, 'title_ranked', $2) returning id`,
             [f, m],
           );
-          await db.sql(`select _proactive_social_add($1, $2, $3, $4, '2031-03-03T09:00:00Z')`, [r, f, m, ev.id]);
+          await db.sql(`select _proactive_social_add($1, $2, $3, $4, $5::timestamptz)`, [r, f, m, ev.id, at]);
         }
       } finally {
         await db.sql(`update app_config set value = 'true'::jsonb where key = 'proactive.generation_enabled'`);
@@ -737,9 +745,9 @@ export default function suite() {
         const m = await fx.createMovie(name);
         const a = await reader(m);
         const b = await reader(m);
-        await eligibleCluster(a, m);
-        await eligibleCluster(b, m);
-        await db.sql(`select _proactive_arbitrate($1::timestamptz)`, [EVENING]);
+        await eligibleCluster(a, m, now);
+        await eligibleCluster(b, m, now);
+        await db.sql(`select _proactive_arbitrate($1::timestamptz)`, [nextEvening]);
         const rows = await db.rows(
           `select id, notification_id, recipient_id, state from proactive_candidates
             where recipient_id = any ($1::uuid[]) order by recipient_id`,
@@ -773,7 +781,7 @@ export default function suite() {
 
           // The claim finishes while the activity is open: it skips, it does not wait.
           const [{ r: during }] = [await within(
-            sender.one(`select claim_push_batch(100, $1::timestamptz) as r`, [EVENING]),
+            sender.one(`select claim_push_batch(100, $1::timestamptz) as r`, [nextEvening]),
             5000, `PA8 ${name} claim during the activity`)];
           assert.equal(during.filter((j) => notes(w).has(j.notification_id)).length, 0,
             'PA8: neither locked candidate is sent');
@@ -799,7 +807,7 @@ export default function suite() {
         }
 
         // The next drain judges both afresh and sends each once, counting the new friend.
-        const [{ r: next }] = await db.rows(`select claim_push_batch(100, $1::timestamptz) as r`, [EVENING]);
+        const [{ r: next }] = await db.rows(`select claim_push_batch(100, $1::timestamptz) as r`, [nextEvening]);
         const mine = next.filter((j) => notes(w).has(j.notification_id));
         assert.equal(mine.length, 2, 'PA8: each sent by the next drain');
         assert.equal(new Set(mine.map((j) => j.notification_id)).size, 2, 'PA8: once each');
@@ -818,7 +826,7 @@ export default function suite() {
           `update push_outbox set claimed_at = now() - interval '6 minutes' where notification_id = any ($1::uuid[])`,
           [[...notes(w)]],
         );
-        const [{ r: again }] = await db.rows(`select claim_push_batch(100, $1::timestamptz) as r`, [EVENING]);
+        const [{ r: again }] = await db.rows(`select claim_push_batch(100, $1::timestamptz) as r`, [nextEvening]);
         assert.equal(again.filter((j) => notes(w).has(j.notification_id)).length, 0, 'PA8: no second push');
         const [{ n_left: remaining }] = await db.rows(
           `select count(*)::int n_left from push_outbox where notification_id = any ($1::uuid[])`,
@@ -1088,7 +1096,7 @@ export default function suite() {
         const m1 = await fx.createMovie('PA10 second');
         const r = await reader(m0);
         await db.sql(`insert into watchlist (user_id, media_item_id) values ($1, $2)`, [r, m1]);
-        await eligibleCluster(r, m0);
+        await eligibleCluster(r, m0, now);
         const a = await fx.createUser();
         await friends(r, a);
         const writer = await db.session('writer');
@@ -1097,7 +1105,7 @@ export default function suite() {
           await writer.q('begin');
           await writer.q(`insert into feed_events (actor_id, type, media_item_id) values ($1, 'title_ranked', $2)`, [a, m0]);
           await writer.q(`insert into feed_events (actor_id, type, media_item_id) values ($1, 'title_ranked', $2)`, [a, m1]);
-          const pending = arbiter.start(`select _proactive_arbitrate($1::timestamptz)`, [EVENING]);
+          const pending = arbiter.start(`select _proactive_arbitrate($1::timestamptz)`, [nextEvening]);
           await arbiter.awaitBlocked();
           await writer.q('commit');
           await settle9('PA10', within(pending, 5000, 'PA10 arbiter'));
