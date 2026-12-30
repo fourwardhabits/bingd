@@ -416,6 +416,7 @@ async function readInbox(): Promise<Notification[]> {
         tier?: string;
         award_name?: string;
         tier_label?: string;
+        goal_version?: number;
         // `goal_completed` (20260829000200).
         year?: number;
         category?: 'movies' | 'tv_seasons';
@@ -488,6 +489,7 @@ async function readInbox(): Promise<Notification[]> {
                 // does not have. Never drawn when the track is known.
                 name: row.payload.award_name ?? null,
                 tierLabel: row.payload.tier_label ?? null,
+                goalVersion: row.payload.goal_version ?? 2,
               }),
             }
           : null,
@@ -1290,20 +1292,12 @@ export function canRankFromRow(row: Notification): boolean {
   return row.kind === 'watch_tag' && Boolean(row.mediaItemId) && !row.viewerRanked;
 }
 
-/**
- * Marks the whole inbox read.
- *
- * All at once, from one control the reader presses. There is no per-row marking and no
- * mark-on-open: the first would be six taps to clear six rows, and the second is what
- * this replaced — it made `read_at` a column whose value nobody could ever observe as
- * anything but "read".
- */
 export function useMarkNotificationsRead(viewerId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async () => {
-      const { error } = await supabase.rpc('mark_notifications_read');
+    mutationFn: async (ids:string[]) => {
+      const { error } = await supabase.rpc('read_inbox_rows',{p_ids:ids});
       if (error) throw error;
     },
     // `onSettled` rather than `onSuccess`: a mark-read that commits and loses its reply

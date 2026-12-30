@@ -7,6 +7,8 @@ import { CommentSheet } from './CommentSheet';
 import { forgetHeldDrafts } from './CommentThread';
 import { DEFAULT_REACTION, REACTIONS, REACTION_GLYPH } from './use-reactions';
 
+const HONEY_COMMENTS = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
+
 /**
  * Comments V1 — the surface.
  *
@@ -211,7 +213,9 @@ describe('spoilers', () => {
   });
 
   it('reveals on tap, locally', async () => {
-    mockCommentRows = [comment({ has_spoilers: true })];
+    // A comment of its own: a reveal is remembered for this reader now (B1225), and the
+    // cases around this one expect the shared fixture masked.
+    mockCommentRows = [comment({ id: 'c-revealed-here', has_spoilers: true })];
 
     const view = await open({ watched: new Set() });
     expect(view.getAllByText('Contains spoilers')).toHaveLength(2);
@@ -219,22 +223,20 @@ describe('spoilers', () => {
     await fireEvent.press(view.getByText('Show'));
 
     expect(view.getByText(/recontextualises/)).toBeTruthy();
-    // Nothing was written to reveal it.
+    // Nothing was written to the server to reveal it.
     expect(mockRpcCalls).toHaveLength(0);
   });
 
-  it('shows it normally, with a marker, to somebody who has watched the exact title', async () => {
+  it('masks it for somebody who has watched the exact title too', async () => {
+    // B1225: having seen the film is not having asked to read somebody else's spoiler,
+    // so the comment is behind its tap like any other. Two matches: the mask on the
+    // comment, and the composer's own toggle, which is always present.
     mockCommentRows = [comment({ has_spoilers: true })];
 
     const view = await open({ watched: new Set([FILM]) });
 
-    await waitFor(() => expect(view.getByText(/recontextualises/)).toBeTruthy());
-    // The founder's "subtle spoiler indication" — the claim is still part of what the
-    // comment says about itself, and somebody who has seen the film reads the words
-    // rather than tapping through to them. Two matches: the marker on the comment, and
-    // the composer's own toggle, which is always present. Both now say the same three
-    // words the ranking sheet and the note control say.
-    expect(view.getAllByText('Contains spoilers')).toHaveLength(2);
+    await waitFor(() => expect(view.getAllByText('Contains spoilers')).toHaveLength(2));
+    expect(view.queryByText(/recontextualises/)).toBeNull();
   });
 
   it('masks a season comment for somebody who has only watched another season', async () => {
@@ -267,6 +269,36 @@ describe('spoilers', () => {
     expect(view.getAllByText('Contains spoilers')).toHaveLength(2);
     expect(view.queryByText(/recontextualises/)).toBeNull();
   });
+
+  it('keeps a comment open once its reader has asked, the next time it is drawn', async () => {
+    // B1225: the tap is remembered for this reader and this comment — the sheet opened
+    // again, the dedicated page — rather than for one mount of one row.
+    mockCommentRows = [comment({ id: 'c-asked-once', has_spoilers: true })];
+    const first = await open({ watched: new Set() });
+    await fireEvent.press(first.getByText('Show'));
+    expect(first.getByText(/recontextualises/)).toBeTruthy();
+
+    const again = await open({ watched: new Set() });
+
+    await waitFor(() => expect(again.getByText(/recontextualises/)).toBeTruthy());
+    // It still says what it is: the author's marker, beside the composer's own toggle.
+    expect(again.getAllByText('Contains spoilers')).toHaveLength(2);
+  });
+
+  it('masks a comment again once it has been edited', async () => {
+    mockCommentRows = [comment({ id: 'c-edited', has_spoilers: true })];
+    const first = await open({ watched: new Set() });
+    await fireEvent.press(first.getByText('Show'));
+    expect(first.getByText(/recontextualises/)).toBeTruthy();
+
+    mockCommentRows = [
+      comment({ id: 'c-edited', has_spoilers: true, body: 'Edited: the dog was the narrator.' }),
+    ];
+    const again = await open({ watched: new Set() });
+
+    await waitFor(() => expect(again.getAllByText('Contains spoilers')).toHaveLength(2));
+    expect(again.queryByText(/the dog was the narrator/)).toBeNull();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -296,7 +328,7 @@ describe('the Feed interaction, unchanged', () => {
    * **An obvious way out** (founder iPhone QA, 2026-11-24): iOS has no Back button, so the
    * sheet carries a titled header with a Close, and its top edge is the swipe area.
    */
-  it('has a title and a Close in the swipe area, and Close closes it', async () => {
+  (HONEY_COMMENTS ? it.skip : it)('has a title and a Close in the swipe area, and Close closes it', async () => {
     const onClose = jest.fn();
     const view = await open({ onClose });
 
@@ -307,6 +339,24 @@ describe('the Feed interaction, unchanged', () => {
     // Closing sends nothing.
     expect(mockRpcCalls).toHaveLength(0);
   });
+
+  (HONEY_COMMENTS ? it : it.skip)(
+    'is a full page with a compact back bar and no second Close (P17), and Back leaves it',
+    async () => {
+      const onClose = jest.fn();
+      const view = await open({ onClose });
+      expect(view.getByTestId('comment-page')).toBeTruthy();
+      expect(view.getByRole('header', { name: 'Comments' })).toBeTruthy();
+      // A page, not a sheet: no handle to drag, no scrim to tap, no ✕.
+      expect(view.queryByTestId('sheet-grab')).toBeNull();
+      expect(view.queryByLabelText('Close comments')).toBeNull();
+      const back = view.getByLabelText('Back to the feed');
+      expect(StyleSheet.flatten(back.props.style).minWidth ?? 44).toBeGreaterThanOrEqual(44);
+      await fireEvent.press(back);
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(mockRpcCalls).toHaveLength(0);
+    },
+  );
 
   it('draws nothing at all when no activity is open', async () => {
     const view = await renderWithProviders(
@@ -1494,9 +1544,11 @@ describe('the conversation and the composer share the sheet', () => {
 
     const list = conversation(view);
     // The cap stays — a long thread must not push the composer off a tall screen
-    // either — but it is a maximum now rather than a claim on the space.
-    expect(list?.maxHeight).toBe(360);
+    // either — but it is a maximum now rather than a claim on the space. On the new
+    // layout's full page (P17) the conversation fills the page above the composer.
+    expect(list?.maxHeight).toBe(HONEY_COMMENTS ? '100%' : 360);
     expect(list?.flexShrink).toBe(1);
+    if (HONEY_COMMENTS) expect(list?.flexGrow).toBe(1);
   });
 
   it('keeps a tap on Reply working while the composer has focus', async () => {

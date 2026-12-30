@@ -1,3 +1,4 @@
+import { HONEY } from '@/ui/tokens/wine';
 import { fireEvent, within } from '@testing-library/react-native';
 import { PixelRatio, StyleSheet } from 'react-native';
 
@@ -37,15 +38,15 @@ describe('ScoreCircle (FU1113-B)', () => {
     expect(circle.queryByText(/AVG|Season/)).toBeNull();
   });
 
-  it.each([1, 2])('stays a circle (width == height) at font scale %i, in either layout', async (scale) => {
+  it.each([1, 2])('matches the score badge dimensions at font scale %i, in either layout', async (scale) => {
     jest.spyOn(PixelRatio, 'getFontScale').mockReturnValue(scale);
     for (const layout of ['column', 'row'] as const) {
       const view = await render(
         <ScoreCircle score={10} variant="filled" label="Your score" layout={layout} testID="unit" />,
       );
       const circle = circleOf(view, '10.0');
-      expect(circle.width).toBe(circle.height);
-      expect(circle.borderRadius).toBe(theme.radius.full);
+      expect(circle.width).toBe(HONEY ? Math.round(circle.height * 1.35) : circle.height);
+      expect(circle.borderRadius).toBe(HONEY ? 10 : theme.radius.full);
       // The slot is the circle's size and may not shrink, so no row can squeeze it oval.
       const slot = StyleSheet.flatten(view.getByTestId('unit-circle-slot').props.style);
       expect(slot.width).toBe(circle.width);

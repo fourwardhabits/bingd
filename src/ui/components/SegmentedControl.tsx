@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { theme } from '../tokens';
+import { createThemedStyles } from '../tokens';
 import { Text } from './Text';
 
 export type SegmentedControlOption<T extends string> = {
@@ -50,6 +50,7 @@ export function SegmentedControl<T extends string>({
   disabled = false,
   testID,
 }: SegmentedControlProps<T>) {
+  const styles = useStyles();
   return (
     <View
       style={[styles.group, disabled && styles.disabled]}
@@ -93,7 +94,7 @@ export function SegmentedControl<T extends string>({
 const TRACK_PADDING = 2;
 const OPTION_SLOP = { top: TRACK_PADDING, bottom: TRACK_PADDING };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   group: {
     flexDirection: 'row',
     borderRadius: theme.radius.control,
@@ -122,4 +123,4 @@ const styles = StyleSheet.create({
   },
   pressed: { opacity: 0.85 },
   disabled: { opacity: 0.4 },
-});
+}));

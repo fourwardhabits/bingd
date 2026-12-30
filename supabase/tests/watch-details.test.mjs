@@ -519,3 +519,236 @@ describe('a historical feed post keeps its own viewing’s score', () => {
     await assert.rejects(() => scores(ids), /at most 50/);
   });
 });
+
+// ---------------------------------------------------------------------------
+// B401 R (2026-12-15): another viewing beside a reviewed, discussed original.
+//
+// Expected GREEN on f71b42c: it pins the server contract the client change relies on (one
+// private viewing per operation, its own post, the original untouched). A TARGET red is a
+// finding; a SETUP red is a fixture or harness problem, not the behaviour under test.
+// Fictional users and titles only.
+
+describe('B401 R: another viewing beside a reviewed, discussed original', () => {
+  const REVIEW = 'B401 fixture review: the twist at the end.';
+  const PRIVATE_NOTE = 'B401 fixture private note: better the second time.';
+  const COMMENT = 'B401 fixture comment.';
+
+  const rows = async (sql, params) => (await t.sql(sql, params)).rows;
+  const byId = (list) => [...list].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const flat = (discussion) => Object.values(discussion).flat();
+
+  const feedEvents = async (film) =>
+    byId(
+      (
+        await rows(
+          `select to_jsonb(fe) as r from feed_events fe where fe.actor_id = $1 and fe.media_item_id = $2`,
+          [user, film],
+        )
+      ).map((x) => x.r),
+    );
+
+  const viewings = async (film) =>
+    byId(
+      await rows(
+        `select id, note, watched_on::text as watched_on from watch_events where user_id = $1 and media_item_id = $2`,
+        [user, film],
+      ),
+    );
+
+  const companionsOf = async (watchId) =>
+    (
+      await rows(
+        `select companion_id from watch_event_companions where watch_event_id = $1 order by 1`,
+        [watchId],
+      )
+    ).map((x) => x.companion_id);
+
+  /** The review as readers get it, through `public_notes`. */
+  const review = async (film) =>
+    (await rows(`select * from public_notes($1::uuid[], $2::uuid[], 50)`, [[user], [film]])).map((r) => ({
+      user_id: r.user_id,
+      media_item_id: r.media_item_id,
+      note: r.note,
+      has_spoilers: r.has_spoilers,
+    }));
+
+  /** Every readable row tied to a post by `feed_event_id`: reactions, comments and the like. */
+  const discussion = async (eventId) => {
+    const tables = (
+      await rows(
+        `select distinct table_name::text as name from information_schema.columns
+          where table_schema = 'public' and column_name = 'feed_event_id'
+            and has_table_privilege(format('%I.%I', table_schema, table_name), 'SELECT')
+          order by 1`,
+      )
+    ).map((x) => x.name);
+    const out = {};
+    for (const name of tables) {
+      const found = await rows(
+        `select to_jsonb(x) as r from public."${name.replaceAll('"', '""')}" x where x.feed_event_id = $1`,
+        [eventId],
+      );
+      out[name] = found.map((x) => JSON.stringify(x.r)).sort();
+    }
+    return out;
+  };
+
+  it('saves one private viewing with its own post, and leaves the original post, review, score and discussion as they were', async () => {
+    // SETUP: watch 1 logged with a public spoiler review and ranked; a friend loves it and replies.
+    await anchors(3, 'loved');
+    await anchors(3, 'fine');
+    const film = await movie('B401 Fixture Film');
+    await call(`log_watched($1, $2, null, $3, 'public'::note_visibility, true)`, [await op(), film, REVIEW]);
+    await t.rankToCompletion(film, 'fine', async (pivot) => pivot);
+
+    const firstViewings = await viewings(film);
+    assert.equal(firstViewings.length, 1, 'SETUP: the original is not exactly one viewing');
+    const [firstWatch] = firstViewings;
+    const originalPosts = (await feedEvents(film)).filter((e) => e.type === 'title_ranked');
+    assert.equal(originalPosts.length, 1, 'SETUP: the original viewing has no single ranked post');
+    const [original] = originalPosts;
+    assert.deepEqual(
+      (await review(film)).map((r) => [r.note, r.has_spoilers]),
+      [[REVIEW, true]],
+      'SETUP: the title has no public spoiler review',
+    );
+
+    await t.actAs(friend);
+    try {
+      await call(`set_reaction($1, $2, 'love')`, [await op(), original.id]);
+      await call(`add_comment($1, $2, $3, false)`, [await op(), original.id, COMMENT]);
+    } finally {
+      await t.actAs(user);
+    }
+
+    const before = {
+      events: await feedEvents(film),
+      review: await review(film),
+      discussion: await discussion(original.id),
+      firstCompanions: await companionsOf(firstWatch.id),
+    };
+    const said = flat(before.discussion).join('\n');
+    assert.ok(
+      said.includes('"love"') && said.includes(COMMENT),
+      'SETUP: the reaction and comment are not readable by the author',
+    );
+
+    // ACT: one band press, retried with the same operation (double submit or network retry),
+    // then the comparisons for that viewing.
+    const operation = await op();
+    const press = () =>
+      call(`log_rewatch_with_details($1, $2, current_date, 'today_default', $3, $4)`, [
+        operation,
+        film,
+        PRIVATE_NOTE,
+        [friend],
+      ]);
+    const first = await press();
+    let retried;
+    try {
+      retried = await press();
+    } catch (error) {
+      assert.fail(`TARGET: retrying the same operation failed: ${error.message}`);
+    }
+    assert.equal(retried?.watch_event_id, first?.watch_event_id, 'TARGET: the retry saved another viewing');
+
+    const afterLog = await viewings(film);
+    assert.equal(afterLog.length, 2, 'TARGET: not exactly one new viewing');
+    const second = afterLog.find((w) => w.id !== firstWatch.id);
+    assert.equal(second.id, first.watch_event_id, 'TARGET: the new viewing is not the one returned');
+    assert.equal(second.note, PRIVATE_NOTE, 'TARGET: the new viewing lost its own note');
+    assert.deepEqual(await companionsOf(second.id), [friend], 'TARGET: the new viewing lost its companion');
+
+    await finish(
+      await one(t.db, `select rank_again($1, 'loved', $2, true, $3) as r`, [film, await op(), second.id]),
+      film,
+    );
+
+    // TARGET: the original post, review, score and discussion are exactly as they were.
+    const events = await feedEvents(film);
+    const known = new Set(before.events.map((e) => e.id));
+    assert.deepEqual(events.filter((e) => known.has(e.id)), before.events, 'TARGET: an original post changed');
+    const added = events.filter((e) => !known.has(e.id));
+    const newPosts = added.filter((e) => e.type === 'title_ranked');
+    assert.equal(
+      newPosts.length,
+      1,
+      `TARGET: expected one new ranked post; new events: ${added.map((e) => e.type).join(', ') || 'none'}`,
+    );
+    const [post] = newPosts;
+    assert.equal(post.payload?.watch_event_id, second.id, 'TARGET: the new post does not name the new viewing');
+    assert.equal(post.payload?.again, true, 'TARGET: the new post is not marked as a rewatch');
+    for (const e of added) {
+      const text = JSON.stringify(e);
+      assert.ok(
+        !text.includes(REVIEW) && !text.includes(PRIVATE_NOTE),
+        `TARGET: a new ${e.type} event carries the review or the private note`,
+      );
+    }
+    assert.deepEqual(await review(film), before.review, 'TARGET: the title review changed');
+    assert.deepEqual(await discussion(original.id), before.discussion, 'TARGET: the original discussion changed');
+    assert.deepEqual(
+      flat(await discussion(post.id)).filter((r) => r.includes(COMMENT) || r.includes('"love"')),
+      [],
+      'TARGET: the original discussion was copied to the new post',
+    );
+    assert.deepEqual(
+      (await viewings(film)).find((w) => w.id === firstWatch.id),
+      firstWatch,
+      'TARGET: the original viewing changed',
+    );
+    assert.deepEqual(
+      await companionsOf(firstWatch.id),
+      before.firstCompanions,
+      'TARGET: the original viewing gained or lost companions',
+    );
+
+    // TARGET: under RLS (t.asUser; t.actAs only sets claims, with owner bypass) the owner reads
+    // the private note and no other reader does, the tagged friend included.
+    const noteAs = async (viewer) => {
+      let notes = [];
+      await t.asUser(viewer, async () => {
+        try {
+          notes = (await rows(`select note from watch_events where id = $1`, [second.id])).map((r) => r.note);
+        } catch (error) {
+          if (!/permission denied/i.test(String(error?.message))) throw error;
+        }
+      });
+      return notes;
+    };
+    assert.deepEqual(await noteAs(user), [PRIVATE_NOTE], 'TARGET: the owner cannot read their own note');
+    for (const viewer of [friend, stranger]) {
+      assert.ok(!(await noteAs(viewer)).includes(PRIVATE_NOTE), 'TARGET: another reader can read the private note');
+    }
+
+    // TARGET: under RLS the friend still sees the original review and each post's own score.
+    await t.asUser(friend, async () => {
+      assert.deepEqual(await review(film), before.review, 'TARGET: the friend no longer sees the review as it was');
+      const scored = new Map(
+        (await rows(`select * from feed_watch_scores($1::uuid[])`, [[original.id, post.id]])).map((r) => [
+          r.event_id,
+          r,
+        ]),
+      );
+      assert.equal(
+        Number(scored.get(original.id)?.score),
+        Number(original.payload.score),
+        'TARGET: the original post lost its frozen score',
+      );
+      assert.equal(scored.get(post.id)?.watch_number, 2, 'TARGET: the new post is not the 2nd watch');
+      assert.notEqual(
+        Number(scored.get(post.id)?.score),
+        Number(original.payload.score),
+        'SETUP: the fixture did not move the score',
+      );
+    });
+
+    await t.actAs(user);
+    await call('set_watch_details($1, $2, $3, $4)', [await op(), second.id, 'Edited later', []]);
+    assert.deepEqual(await companionsOf(second.id), []);
+    const replay = await press();
+    assert.equal(replay.watch_event_id, second.id);
+    assert.equal((await viewings(film)).find((w) => w.id === second.id)?.note, 'Edited later');
+    assert.deepEqual(await companionsOf(second.id), [], 'retry restored a removed companion');
+  });
+});

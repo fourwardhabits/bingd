@@ -68,7 +68,7 @@ export function ScoreCircle({
   accessibilityHint,
   style,
 }: ScoreCircleProps) {
-  const { diameter } = scoreBadgeMetrics('md');
+  const { diameter, width } = scoreBadgeMetrics('md');
   const row = layout === 'row';
   const value = score != null ? formatScore(score) : null;
   const spoken =
@@ -81,7 +81,7 @@ export function ScoreCircle({
     <>
       <View
         testID={testID ? `${testID}-circle-slot` : undefined}
-        style={[styles.slot, { width: diameter, height: diameter }]}
+        style={[styles.slot, { width, height: diameter }]}
       >
         {score != null ? (
           <ScoreBadge score={score} bucket={null} size="md" variant={variant} />

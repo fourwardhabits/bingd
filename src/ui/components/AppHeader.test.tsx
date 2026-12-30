@@ -1,10 +1,14 @@
 import { render } from '@testing-library/react-native';
-import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
-import { theme } from '../tokens';
+import { theme, wineSurfaceTheme } from '../tokens';
+import { HONEY } from '../tokens/wine';
 import { AppHeader } from './AppHeader';
 import { LOCKUP_TOP_MARGIN } from './BrandLockup';
 import { Text } from './Text';
+
+const HONEY_ANDROID_HEADER =
+  process.env.EXPO_PUBLIC_BINGD_HONEY === '1' && Platform.OS === 'android';
 
 /**
  * **The unread badge, after the founder's correction.**
@@ -27,16 +31,17 @@ const badgeOf = (view: Awaited<ReturnType<typeof render>>) => {
 };
 
 describe('the notification badge', () => {
-  it('is Parchment behind a Maroon number, ringed in Maroon', async () => {
+  it('uses the local header surface and action for the count and ring', async () => {
     const view = await render(<AppHeader notifications={{ count: 1, onPress: () => {} }} />);
 
     const badge = badgeOf(view);
-    expect(badge.backgroundColor).toBe(theme.surface.sunken);
-    expect(badge.borderColor).toBe(theme.semantic.action);
+    const local = HONEY ? wineSurfaceTheme('masthead', 'light') : theme;
+    expect(badge.backgroundColor).toBe(local.surface.sunken);
+    expect(badge.borderColor).toBe(local.semantic.action);
     expect(badge.borderWidth).toBeGreaterThan(0);
 
     const number = StyleSheet.flatten(view.getByText('1').props.style);
-    expect(number.color).toBe(theme.semantic.action);
+    expect(number.color).toBe(local.semantic.action);
   });
 
   it('stays a circle at one digit', async () => {
@@ -87,9 +92,14 @@ describe('the header bar', () => {
     };
   };
 
-  it('breathes below the logo and keeps the inset above it', async () => {
+  it('keeps internal padding without a seam below the masthead', async () => {
     const { bar } = barOf(await render(<AppHeader />));
 
+    if (HONEY) {
+      expect(bar.paddingVertical).toBe(10);
+      expect(bar.marginBottom ?? 0).toBe(0);
+      return;
+    }
     expect(bar.paddingTop).toBe(theme.space[2]);
     expect(bar.paddingBottom).toBe(theme.space[2] + 4);
   });
@@ -129,8 +139,9 @@ describe('the header bar', () => {
   it('gives the right side a 44pt box that still lays out at 34pt', async () => {
     const { right } = barOf(await render(<AppHeader right={<></>} />));
 
-    expect(right.minHeight).toBe(44);
-    expect(right.marginVertical).toBe(-5);
+    const [box, bleed] = HONEY_ANDROID_HEADER ? [48, -7] : [44, -5];
+    expect(right.minHeight).toBe(box);
+    expect(right.marginVertical).toBe(bleed);
     expect((right.minHeight as number) + 2 * (right.marginVertical as number)).toBe(34);
   });
 });
@@ -143,10 +154,14 @@ describe('the header bar', () => {
  * gear, which have their own boxes, are not moved.
  */
 describe('the right-hand control', () => {
-  it('sits on the logo’s centre line, moved by half the lockup’s top margin', async () => {
+  it('aligns the switch with the logo without translating the refreshed target', async () => {
     const view = await render(<AppHeader right={<Text testID="slot-content">Movies</Text>} />);
 
     const slot = view.getByTestId('slot-content').parent!;
+    if (HONEY) {
+      expect(StyleSheet.flatten(slot.props.style)?.transform).toBeUndefined();
+      return;
+    }
     expect(StyleSheet.flatten(slot.props.style)).toEqual({
       transform: [{ translateY: LOCKUP_TOP_MARGIN / 2 }],
     });

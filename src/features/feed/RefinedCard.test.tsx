@@ -1,9 +1,15 @@
-import { render, within } from '@testing-library/react-native';
+import { fireEvent, render, within } from '@testing-library/react-native';
 import { StyleSheet, type ViewStyle } from 'react-native';
 
-import { theme } from '@/ui/tokens';
+import { ENGAGEMENT_EDGE } from '@/ui/components/EngagementRow';
+import { theme, ThemeContext, themeNamed } from '@/ui/tokens';
 
-import { ACTION_DIVIDER, FeedCard, type FeedCardProps } from './FeedCard';
+import {
+  ACTION_DIVIDER,
+  COMPACT_NO_ARTWORK_HEIGHT,
+  FeedCard,
+  type FeedCardProps,
+} from './FeedCard';
 import { artworkHeight } from './feed-artwork';
 import {
   avatarCapOffset,
@@ -13,6 +19,7 @@ import {
   splitCountTail,
 } from './FeedHeadline';
 import { FEED_CARD, feedCardContentWidth, feedCardInnerWidth } from './FeedPostSurface';
+const HONEY_REFINED = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
 
 /**
  * **The refined card feed** (founder spec 2026-11-22, "Refined Subtle Card Feed", Concept B).
@@ -123,22 +130,42 @@ describe('the single title hero, 3:2', () => {
       const view = await render(<FeedCard {...base} />);
       const hero = view.getByTestId('feed-card-hero');
       const height = style(hero).height as number;
-      const save = view.getByTestId('feed-card-save');
-      const box = style(save);
-      // The whole 44pt target, its glyph 4pt into its own top-right corner.
-      expect(box.width).toBe(44);
-      expect(box.height).toBe(44);
-      expect(box.paddingTop).toBe(theme.space[1]);
-      expect(box.paddingRight).toBe(theme.space[1]);
-      // The holder sits 8pt in, so the glyph is 12pt in: the score's inset, mirrored.
-      const slot = findPositioned(hero, 'feed-card-save');
-      expect(slot.top).toBe(8);
-      expect(slot.right).toBe(8);
-      expect((slot.top as number) + 44).toBeLessThanOrEqual(height);
+      if (HONEY_REFINED) {
+        expect(within(hero).queryByTestId('feed-card-save')).toBeNull();
+        const save = within(view.getByTestId('feed-card-actions')).getByTestId('feed-card-save');
+        const box = style(save);
+        expect(box.minWidth).toBeGreaterThanOrEqual(44);
+        expect(box.minHeight).toBeGreaterThanOrEqual(44);
+        expect(box.position).toBeUndefined();
+      } else {
+        const save = view.getByTestId('feed-card-save');
+        const box = style(save);
+        // The whole 44pt target, its glyph 4pt into its own top-right corner.
+        expect(box.width).toBe(44);
+        expect(box.height).toBe(44);
+        expect(box.paddingTop).toBe(theme.space[1]);
+        expect(box.paddingRight).toBe(theme.space[1]);
+        // The holder sits 8pt in, so the glyph is 12pt in: the score's inset, mirrored.
+        const slot = findPositioned(hero, 'feed-card-save');
+        expect(slot.top).toBe(8);
+        expect(slot.right).toBe(8);
+        expect((slot.top as number) + 44).toBeLessThanOrEqual(height);
+      }
       const score = style(view.getByTestId('feed-card-score'));
-      expect(score).toMatchObject({ position: 'absolute', right: 12, bottom: 12 });
-      // The bookmark's box and the score's 52pt disc never meet.
-      expect(8 + 44).toBeLessThan(height - 12 - 52);
+      if (HONEY_REFINED) {
+        // P17: the one score is on the still, at its top right, the filled circle; nothing
+        // in the head row beside the byline.
+        expect(within(hero).getByTestId('feed-card-score')).toBeTruthy();
+        expect(score).toMatchObject({ position: 'absolute', top: 12, right: 12 });
+        expect(
+          within(view.getByTestId('feed-card-head')).queryByTestId('feed-card-score'),
+        ).toBeNull();
+        expect(within(view.getByTestId('feed-card-score')).getByLabelText(/^9\.2 out of 10/)).toBeTruthy();
+      } else {
+        expect(score).toMatchObject({ position: 'absolute', right: 12, bottom: 12 });
+        // The bookmark's box and the score's 52pt disc never meet.
+        expect(8 + 44).toBeLessThan(height - 12 - 52);
+      }
     },
   );
 });
@@ -150,6 +177,67 @@ function findPositioned(root: Parameters<typeof within>[0], testID: string) {
   if (!node) throw new Error(`no positioned holder for ${testID}`);
   return style(node);
 }
+
+describe('the published review and its cover', () => {
+  it.each(['light', 'dark'] as const)('keeps the same reading order through reveal in %s', async (name) => {
+    mockWindow = { ...mockWindow, width: 320, fontScale: 1.6 };
+    const post = (text: string) => (
+      <ThemeContext.Provider value={themeNamed(name)}>
+        <FeedCard
+          {...base}
+          watchLabel="2nd watch"
+          metadata="181m · Drama"
+          review={{ text, masked: true, hasSpoilers: true }}
+        />
+      </ThemeContext.Provider>
+    );
+    const view = await render(post('The reveal is here.'));
+    const cover = /Contains spoilers for Oppenheimer/;
+    const checkOrder = () => {
+      if (!HONEY_REFINED) return;
+      const lines = view
+        .getAllByText(/^(Contains spoilers|2023 · 181m · Drama)$/)
+        .map((line) => line.props.children);
+      const lightOrder = ['Contains spoilers', '2023 · 181m · Drama'];
+      expect(lines).toEqual(name === 'light' ? lightOrder : lightOrder.reverse());
+    };
+    expect(view.queryByText('The reveal is here.', { includeHiddenElements: true })).toBeNull();
+    checkOrder();
+    await fireEvent.press(view.getByLabelText(cover));
+    expect(view.getByText('The reveal is here.')).toBeTruthy();
+    checkOrder();
+    await view.rerender(post('Another watch, another review.'));
+    expect(view.queryByText('Another watch, another review.', { includeHiddenElements: true })).toBeNull();
+    expect(view.getByLabelText(cover)).toBeTruthy();
+    checkOrder();
+  });
+
+  it('reads an unscored public review before its metadata in light', async () => {
+    const view = await render(
+      <ThemeContext.Provider value={themeNamed('light')}>
+        <FeedCard
+          {...base}
+          score={null}
+          metadata="181m · Drama"
+          review={{ text: 'A second look.', hasSpoilers: false, masked: false }}
+        />
+      </ThemeContext.Provider>,
+    );
+    expect(view.getByText('A second look.')).toBeTruthy();
+    if (HONEY_REFINED) {
+      expect(view.getByTestId('feed-card-artwork').props.accessibilityLabel).toBe('Oppenheimer, 2023');
+      const lines = view.getAllByText(/^(A second look\.|2023 · 181m · Drama)$/);
+      expect(lines.map(sentenceOf)).toEqual(['A second look.', '2023 · 181m · Drama']);
+    }
+  });
+
+  it('leaves a rating-only post without a review slot', async () => {
+    const view = await render(<FeedCard {...base} metadata="181m · Drama" />);
+    expect(view.queryByText('Contains spoilers')).toBeNull();
+    expect(view.getByText(/181m · Drama/)).toBeTruthy();
+    expect(view.getByTestId('feed-card-score')).toBeTruthy();
+  });
+});
 
 describe('grouped posts keep their rail', () => {
   const tiles = ['Dune', 'Arrival', 'Sicario', 'Enemy', 'Prisoners'].map((title, index) => ({
@@ -167,6 +255,20 @@ describe('grouped posts keep their rail', () => {
     onPressAll: jest.fn(),
     onToggleSave: jest.fn(),
   };
+
+  it('omits a representative title’s review and details from the group', async () => {
+    const view = await render(
+      <FeedCard
+        {...base}
+        rail={rail}
+        metadata="181m · Drama"
+        review={{ text: 'Single title review', masked: false, hasSpoilers: false }}
+      />,
+    );
+    expect(view.queryByText('Single title review')).toBeNull();
+    expect(view.queryByText(/181m · Drama/)).toBeNull();
+    expect(view.getByTestId('feed-card-rail')).toBeTruthy();
+  });
 
   it.each(WIDTHS)(
     'at %ipt scrolls inside the card, every poster the same size',
@@ -232,8 +334,11 @@ describe('grouped posts keep their rail', () => {
     const single = await render(<FeedCard {...base} />);
     const railInset = style(group.getByTestId('feed-card-rail-scroll')).marginHorizontal;
     const heroInset = style(single.getByTestId('feed-card-hero')).marginHorizontal;
+    // The head row carries the inset; in the new layout it also holds the large score
+    // beside the headline (§68 A5), so the headline's own column sits inside it.
+    const headlineInset = style(single.getByTestId('feed-card-head')).paddingHorizontal;
     const avatar = single.getByTestId('feed-card-avatar', { includeHiddenElements: true });
-    const headlineInset = style(avatar.parent!.parent!).paddingHorizontal;
+    expect(avatar).toBeTruthy();
     expect(railInset).toBe(FEED_CARD.inset);
     expect(heroInset).toBe(FEED_CARD.inset);
     expect(headlineInset).toBe(FEED_CARD.inset);
@@ -254,13 +359,27 @@ describe('the actions', () => {
   it('are Like · Comment · Share, labelled, with the bookmark only on the artwork', async () => {
     const view = await render(<FeedCard {...base} />);
     const row = view.getByTestId('feed-card-actions');
-    expect(within(row).getByText('Like')).toBeTruthy();
-    expect(within(row).getByText('Comment')).toBeTruthy();
-    expect(within(row).getByText('Share')).toBeTruthy();
-    expect(within(row).queryByTestId('feed-card-save')).toBeNull();
-    expect(
-      within(view.getByTestId('feed-card-hero')).getByTestId('feed-card-save'),
-    ).toBeTruthy();
+    if (HONEY_REFINED) {
+      expect(within(row).getAllByRole('button').map((button) => button.props.testID)).toEqual([
+        'feed-card-like',
+        'feed-card-comment',
+        'feed-card-save',
+        'feed-card-share',
+      ]);
+      for (const word of ['Like', 'Comment', 'Save', 'Share', 'Recommend']) {
+        expect(within(row).queryByText(word)).toBeNull();
+      }
+      expect(within(row).getByLabelText('Recommend Oppenheimer to a friend')).toBeTruthy();
+      expect(within(view.getByTestId('feed-card-hero')).queryByTestId('feed-card-save')).toBeNull();
+    } else {
+      expect(within(row).getByText('Like')).toBeTruthy();
+      expect(within(row).getByText('Comment')).toBeTruthy();
+      expect(within(row).getByText('Share')).toBeTruthy();
+      expect(within(row).queryByTestId('feed-card-save')).toBeNull();
+      expect(
+        within(view.getByTestId('feed-card-hero')).getByTestId('feed-card-save'),
+      ).toBeTruthy();
+    }
     expect(view.getAllByLabelText(/your watchlist/)).toHaveLength(1);
   });
 
@@ -268,8 +387,19 @@ describe('the actions', () => {
     const view = await render(
       <FeedCard {...base} reaction={reaction({ count: 4 })} commentCount={2} />,
     );
-    expect(within(view.getByTestId('feed-card-like')).getByText('Like (4)')).toBeTruthy();
-    expect(within(view.getByTestId('feed-card-comment')).getByText('Comment (2)')).toBeTruthy();
+    if (HONEY_REFINED) {
+      const like = view.getByTestId('feed-card-like');
+      const comment = view.getByTestId('feed-card-comment');
+      expect(within(like).getAllByText('(4)').length).toBeGreaterThan(0);
+      expect(within(comment).getAllByText('(2)').length).toBeGreaterThan(0);
+      expect(within(like).queryByText(/Like/)).toBeNull();
+      expect(within(comment).queryByText(/Comment/)).toBeNull();
+      expect(like.props.accessibilityLabel).toContain('Oppenheimer. 4 reactions.');
+      expect(comment.props.accessibilityLabel).toMatch(/^2 comments on /);
+    } else {
+      expect(within(view.getByTestId('feed-card-like')).getByText('Like (4)')).toBeTruthy();
+      expect(within(view.getByTestId('feed-card-comment')).getByText('Comment (2)')).toBeTruthy();
+    }
 
     const quiet = await render(<FeedCard {...base} />);
     expect(quiet.queryByText(/\b0\b/)).toBeNull();
@@ -284,17 +414,39 @@ describe('the actions', () => {
         commentCount={1234}
       />,
     );
-    const like = within(view.getByTestId('feed-card-like')).getByText('Liked (12K)');
-    const comment = within(view.getByTestId('feed-card-comment')).getByText('Comment (1.2K)');
-    const share = within(view.getByTestId('feed-card-share')).getByText('Share');
-    for (const label of [like, comment, share]) {
-      expect(label.props.numberOfLines).toBeUndefined();
-      expect(label.props.ellipsizeMode).toBeUndefined();
-      expect(label.props.adjustsFontSizeToFit).toBeFalsy();
+    if (HONEY_REFINED) {
+      const like = within(view.getByTestId('feed-card-like')).getAllByText('(12K)')[0]!;
+      const comment = within(view.getByTestId('feed-card-comment')).getAllByText('(1.2K)')[0]!;
+      expect(within(view.getByTestId('feed-card-like')).queryByText(/Liked/)).toBeNull();
+      expect(within(view.getByTestId('feed-card-share')).queryByText(/Share|Recommend/)).toBeNull();
+      expect(view.getByTestId('feed-card-like').props.accessibilityLabel).toMatch(
+        /^Liked\. You reacted to Oppenheimer\. 12345 reactions\./,
+      );
+      expect(view.getByTestId('feed-card-share').props.accessibilityLabel).toBe(
+        'Recommend Oppenheimer to a friend',
+      );
+      expect((StyleSheet.flatten(like.props.style as never) as { color?: string }).color).toBe(
+        theme.semantic.action,
+      );
+      for (const label of [like, comment]) {
+        expect(label.props.numberOfLines).toBeUndefined();
+        expect(label.props.ellipsizeMode).toBeUndefined();
+        expect(label.props.adjustsFontSizeToFit).toBeFalsy();
+      }
+    } else {
+      const like = within(view.getByTestId('feed-card-like')).getByText('Liked (12K)');
+      const comment = within(view.getByTestId('feed-card-comment')).getByText('Comment (1.2K)');
+      const share = within(view.getByTestId('feed-card-share')).getByText('Share');
+      for (const label of [like, comment, share]) {
+        expect(label.props.numberOfLines).toBeUndefined();
+        expect(label.props.ellipsizeMode).toBeUndefined();
+        expect(label.props.adjustsFontSizeToFit).toBeFalsy();
+      }
     }
-    // Spread across the same content inset as the avatar and the artwork.
+    // Spread across the same content inset as the avatar and the artwork; the new layout's
+    // four icons are four equal cells instead, 4pt in from the card's edge (P17).
     expect(style(view.getByTestId('feed-card-actions')).paddingHorizontal).toBe(
-      FEED_CARD.inset,
+      HONEY_REFINED ? ENGAGEMENT_EDGE : FEED_CARD.inset,
     );
   });
 
@@ -472,7 +624,13 @@ describe('the headline', () => {
         />,
       );
       const sentence = view.getByTestId('feed-card-headline');
-      expect(sentenceOf(sentence)).toContain(`${title} (1964)`);
+      // §68 A5: a single title's year moves under the art in the new layout; a group keeps it.
+      const yearBelow = HONEY_REFINED && !extra.rail;
+      expect(sentenceOf(sentence)).toContain(yearBelow ? title : `${title} (1964)`);
+      if (yearBelow) {
+        expect(sentenceOf(sentence)).not.toContain('(1964)');
+        expect(within(view.getByTestId('feed-card-details')).getByText(/^1964/)).toBeTruthy();
+      }
       expect(sentenceOf(sentence)).not.toContain('…');
       type Node = { props: Record<string, unknown>; children: (Node | string)[] };
       const runs: Node[] = [];
@@ -481,7 +639,8 @@ describe('the headline', () => {
         for (const child of node.children) if (typeof child !== 'string') walk(child);
       };
       walk(sentence as unknown as Node);
-      expect(runs.length).toBeGreaterThan(3);
+      // Name, verb, title (and the year, where it stays in the headline).
+      expect(runs.length).toBeGreaterThan(yearBelow ? 2 : 3);
       for (const run of runs) {
         expect(run.props.numberOfLines).toBeUndefined();
         expect(run.props.ellipsizeMode).toBeUndefined();
@@ -503,5 +662,116 @@ describe('bindPhrase', () => {
     });
     expect(splitCountTail('and 1 other')).toEqual({ phrase: 'and 1 other', rest: '' });
     expect(splitCountTail('to their watchlist')).toBeNull();
+  });
+});
+
+const honeyIt = process.env.EXPO_PUBLIC_BINGD_HONEY === '1' ? it : it.skip;
+describe('Honey feed actions', () => {
+  honeyIt('are Like · Comment · Save · Recommend, icon-only, one save, off the art', async () => {
+    mockWindow = { ...mockWindow, width: 320, fontScale: 1.3 };
+    const onPressSave = jest.fn();
+    const view = await render(<FeedCard {...base} onPressSave={onPressSave} commentCount={2} />);
+    const row = view.getByTestId('feed-card-actions');
+    expect(within(row).getAllByRole('button').map((b) => b.props.testID)).toEqual([
+      'feed-card-like',
+      'feed-card-comment',
+      'feed-card-save',
+      'feed-card-share',
+    ]);
+    expect(within(view.getByTestId('feed-card-hero')).queryByTestId('feed-card-save')).toBeNull();
+    expect(view.getAllByLabelText(/your watchlist/)).toHaveLength(1);
+    expect(within(row).getByLabelText('Recommend Oppenheimer to a friend')).toBeTruthy();
+    expect(within(row).queryByText('Like')).toBeNull();
+    expect(within(row).getAllByText('(2)').length).toBeGreaterThan(0);
+    await fireEvent.press(within(row).getByTestId('feed-card-save'));
+    expect(onPressSave).toHaveBeenCalledTimes(1);
+  });
+  honeyIt('name the row save Remove and selected once saved', async () => {
+    const view = await render(<FeedCard {...base} saved />);
+    const row = view.getByTestId('feed-card-actions');
+    const save = within(row).getByLabelText('Remove Oppenheimer from your watchlist');
+    expect(save.props.accessibilityState).toMatchObject({ selected: true });
+    expect(save.props.testID).toBe('feed-card-save');
+  });
+  honeyIt('still say Recommend, in words, when a slot is absent', async () => {
+    const view = await render(<FeedCard {...base} onPressComments={undefined} />);
+    const row = view.getByTestId('feed-card-actions');
+    expect(within(row).getByLabelText('Recommend Oppenheimer to a friend')).toBeTruthy();
+    expect(within(row).getByText('Recommend')).toBeTruthy();
+  });
+  honeyIt('keep the art save on reaction-only cards', async () => {
+    const view = await render(<FeedCard {...base} actions="reaction" />);
+    expect(within(view.getByTestId('feed-card-hero')).getByTestId('feed-card-save')).toBeTruthy();
+  });
+});
+
+/**
+ * **The byline has the card's whole width; the score is on the hero** (P17, owner review).
+ * At 320pt with 1.6x text a long name and its watch number keep every word and the whole
+ * subline, because nothing shares their row; `10.0` is drawn once, in the hero's top right
+ * corner. A post with no artwork is the compact panel, its score in the same corner.
+ */
+const describe68 = HONEY_REFINED ? describe : describe.skip;
+describe68('the score on the hero and the full-width byline', () => {
+  const longName: FeedCardProps = {
+    ...base,
+    actorName: 'QA Refine G3 with a much longer display name',
+    title: 'Marty Supreme',
+    year: 2025,
+    score: 10,
+    timeLabel: '8d ago',
+    watchLabel: '2nd watch',
+  };
+  const head = (view: Awaited<ReturnType<typeof render>>) => view.getByTestId('feed-card-head');
+
+  it.each([
+    [390, 1],
+    [320, 1.6],
+  ])('at %ipt and %sx text the byline is the whole row and 10.0 sits on the hero', async (width, fontScale) => {
+    mockWindow = { width, height: 844, scale: 3, fontScale };
+    const view = await render(<FeedCard {...longName} />);
+    expect(style(head(view)).flexDirection).not.toBe('row');
+    expect(within(head(view)).queryByTestId('feed-card-score')).toBeNull();
+    const subline = view.getByTestId('feed-card-subline');
+    expect(subline.props.children).toBe('8d ago · 2nd watch');
+    // It may take a second line rather than end in an ellipsis.
+    expect(subline.props.numberOfLines).toBeUndefined();
+    const scores = view.getAllByTestId('feed-card-score');
+    expect(scores).toHaveLength(1);
+    const hero = view.getByTestId('feed-card-hero');
+    expect(within(hero).getByTestId('feed-card-score')).toBe(scores[0]);
+    expect(within(scores[0]!).getByText('10.0', { includeHiddenElements: true })).toBeTruthy();
+    expect(style(scores[0]!)).toMatchObject({ position: 'absolute', top: 12, right: 12 });
+  });
+
+  it('draws a post with no artwork as the compact panel, its score in the same corner', async () => {
+    const view = await render(<FeedCard {...longName} artwork={{ treatment: 'none', uri: null }} />);
+    const hero = view.getByTestId('feed-card-hero');
+    expect(style(hero).height).toBe(COMPACT_NO_ARTWORK_HEIGHT);
+    expect(COMPACT_NO_ARTWORK_HEIGHT).toBeLessThan(120);
+    expect(within(hero).getByTestId('feed-card-poster-fallback')).toBeTruthy();
+    expect(style(within(hero).getByTestId('feed-card-score'))).toMatchObject({ top: 12, right: 12 });
+  });
+
+  it('moves a bookmark that is not in the row under the corner score', async () => {
+    const view = await render(<FeedCard {...longName} actions="reaction" />);
+    const hero = view.getByTestId('feed-card-hero');
+    const save = findPositioned(hero, 'feed-card-save');
+    expect(save.top).toBeUndefined();
+    expect(save.bottom).toBe(8);
+    expect(style(within(hero).getByTestId('feed-card-score')).top).toBe(12);
+  });
+
+  it('lays the four icon actions out as four equal cells', async () => {
+    const view = await render(<FeedCard {...longName} />);
+    const row = view.getByTestId('feed-card-actions');
+    expect(style(row).justifyContent).not.toBe('space-between');
+    const cells = ['feed-card-like', 'feed-card-comment', 'feed-card-save', 'feed-card-share'].map(
+      (id) => style(within(row).getByTestId(id)),
+    );
+    for (const cell of cells) {
+      expect(cell).toMatchObject({ flexGrow: 1, flexShrink: 1, flexBasis: 0 });
+      expect(cell.minWidth).toBeGreaterThanOrEqual(44);
+    }
   });
 });

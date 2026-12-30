@@ -2,6 +2,7 @@ import { fireEvent, waitFor, within } from '@testing-library/react-native';
 
 import { prefStore } from '@/test-utils/prefs-store';
 import { renderWithProviders } from '@/test-utils/render';
+import { HONEY } from '@/ui/tokens/wine';
 
 // Not colocated with the screen: everything under app/ is pulled into the bundle by
 // expo-router's require.context, which has no exclusion for test files. See
@@ -334,6 +335,7 @@ describe('crossing between the two categories', () => {
     const view = await open();
 
     await fireEvent.press(view.getByRole('button', { name: 'Filters' }));
+    if (HONEY) await fireEvent.press(view.getByLabelText('Genre, 0 selected'));
     await waitFor(() => expect(view.getByText('Comedy')).toBeTruthy());
     await fireEvent.press(view.getByText('Comedy'));
     await fireEvent.press(view.getByText('Apply'));
@@ -378,7 +380,13 @@ describe('Find for a Group', () => {
     expect(within(view.getByTestId('for-you-shortcuts')).getByText('Find for a Group')).toBeTruthy();
 
     await fireEvent.press(view.getByText('Find for a Group'));
-    await waitFor(() => expect(view.getByText("Who's watching?")).toBeTruthy());
+    if (HONEY) {
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(view.getByTestId('for-you-toolbar')).toBeTruthy();
+      expect(view.getByTestId('group-choosing')).toBeTruthy();
+    } else {
+      await waitFor(() => expect(view.getByText("Who's watching?")).toBeTruthy());
+    }
   });
 
 });

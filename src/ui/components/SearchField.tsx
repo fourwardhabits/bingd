@@ -2,10 +2,15 @@ import { Ionicons } from '@expo/vector-icons';
 import { forwardRef } from 'react';
 import { Pressable, StyleSheet, TextInput, View, type TextInputProps } from 'react-native';
 
-import { inputText, theme } from '../tokens';
+import { inputText, theme, createThemedStyles, useTheme } from '../tokens';
 
 export type SearchFieldProps = Omit<TextInputProps, 'style'> & {
   onClear?: () => void;
+  /**
+   * **Search's own find box** (§68 site v9, new layout): drawn 48 tall with a 14 radius, so
+   * it is its own touch box and needs no outer inset. Every other field is unchanged.
+   */
+  find?: boolean;
 };
 
 /**
@@ -15,14 +20,16 @@ export type SearchFieldProps = Omit<TextInputProps, 'style'> & {
  * itself. Nothing else uses the ref, and the component is otherwise unchanged.
  */
 export const SearchField = forwardRef<TextInput, SearchFieldProps>(function SearchField(
-  { value, onClear, ...rest },
+  { value, onClear, find = false, ...rest },
   ref,
 ) {
+  const theme = useTheme();
+  const styles = useStyles();
   const hasValue = Boolean(value && String(value).length);
 
   return (
-    <View style={styles.hit}>
-      <View style={styles.row}>
+    <View style={find ? undefined : styles.hit}>
+      <View style={[styles.row, find && styles.findRow]}>
         <Ionicons name="search" size={theme.layout.icon.md} color={theme.text.tertiary} />
         <TextInput
           ref={ref}
@@ -30,6 +37,10 @@ export const SearchField = forwardRef<TextInput, SearchFieldProps>(function Sear
           placeholderTextColor={theme.text.tertiary}
           style={styles.input}
           {...rest}
+          // One line at every text size (BI3): a query never wraps the field taller, so the
+          // chips and results below keep their places on a narrow phone at large text.
+          multiline={false}
+          numberOfLines={1}
         />
         {/* The glyph's room in the row, so the input is exactly as wide as it was. */}
         {hasValue ? <View style={styles.clearRoom} /> : null}
@@ -75,8 +86,10 @@ const BORDER = StyleSheet.hairlineWidth * 2;
  * from space that was already around the field, so nothing on screen moves.
  */
 const HIT_INSET = (theme.layout.minTapTarget - theme.layout.control.searchFieldHeight) / 2;
+/** Search's find box (site v9): taller than a tap target, so it is its own. */
+export const FIND_HEIGHT = 48;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   hit: { paddingVertical: HIT_INSET },
   row: {
     minHeight: theme.layout.control.searchFieldHeight,
@@ -96,6 +109,7 @@ const styles = StyleSheet.create({
     color: theme.text.primary,
     ...inputText,
   },
+  findRow: { minHeight: FIND_HEIGHT, borderRadius: 14 },
   clearRoom: { width: theme.layout.icon.md },
   clear: {
     position: 'absolute',
@@ -107,4 +121,4 @@ const styles = StyleSheet.create({
     paddingRight: theme.space[3] + BORDER,
     justifyContent: 'center',
   },
-});
+}));

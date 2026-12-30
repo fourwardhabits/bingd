@@ -1,5 +1,5 @@
-import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
-import { AppState, StyleSheet } from 'react-native';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { Alert,AppState, StyleSheet } from 'react-native';
 
 import { queryKeys } from '@/lib/query';
 import { controlRowSite, type Host } from '@/test-utils/hit-rect';
@@ -30,6 +30,8 @@ const mockPrefs = new Map<string, unknown>();
 
 /** Resolves the local store's reads. Replaced by a test that needs to hold one open. */
 let mockPrefGate: Promise<void> = Promise.resolve();
+
+const HONEY_LOG = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
 
 jest.mock('@/lib/prefs', () => ({
   readPref: async (name: string) => {
@@ -222,7 +224,11 @@ const failing = (fn: string, error: { code?: string; message: string }) => {
  * state so a published note says so before the composer is even opened. There is no
  * confirmation dialog anywhere in this sheet any more.
  */
-const WRITING = 'Note';
+const WRITING = HONEY_LOG?'Private note':'Note';
+// The inline editor commits on blur. Its full contract runs in the classic
+// build. Preview has explicit Save, with first-watch writes after log_title.
+const inlineComposer=HONEY_LOG?describe.skip:describe;
+const inlineFirstWrite=HONEY_LOG?it.skip:it;
 
 const open = async (title: LoggableTitle | null, props: Partial<LogSheetProps> = {}) => {
   const view = await renderWithProviders(
@@ -288,6 +294,14 @@ describe('a second title', () => {
     await fireEvent.changeText(sheet.note(), 'a private note about Film A');
     await sheet.show(filmB);
 
+    if(HONEY_LOG){
+      await settle();
+      expect(callsTo('log_watched')).toHaveLength(0);
+      expect(callsTo('save_note')).toHaveLength(0);
+      await sheet.openNotes();
+      expect(sheet.note().props.value??'').toBe('');
+      return;
+    }
     // The swap unmounts Film A's body, and unmount is an autosave flush point: the
     // typed text is saved rather than discarded — against the title whose sheet it
     // was typed into, because the flush was armed by the old body. Film B gets
@@ -438,7 +452,7 @@ describe('the rating control', () => {
       : row.props.style;
     expect(style.flexDirection).toBe('row');
     expect(row.props.accessibilityRole).toBe('radiogroup');
-    expect(sheet.getAllByRole('radio')).toHaveLength(3);
+    expect(within(sheet.getByTestId('bucket-choices')).getAllByRole('radio')).toHaveLength(3);
   });
 });
 
@@ -715,7 +729,7 @@ describe('a title that is already ranked', () => {
 
     await sheet.openNotes();
     await fireEvent.changeText(sheet.note(), 'still holds up');
-    await fireEvent(sheet.note(), 'blur');
+    if(HONEY_LOG)await fireEvent.press(sheet.getByText('Save private note'));else     await fireEvent(sheet.note(), 'blur');
 
     // A row already exists, so the note is an update — save_note, not log_watched.
     await waitFor(() => expect(callsTo('save_note')).toHaveLength(1));
@@ -725,7 +739,7 @@ describe('a title that is already ranked', () => {
   });
 });
 
-describe('notes', () => {
+inlineComposer('notes', () => {
   it('populates an existing note when the sheet is re-opened', async () => {
     stubReads({ bucket: 'loved', watched_on: null, note: 'watched it on 35mm' }, null);
     const sheet = await open(filmA);
@@ -938,7 +952,7 @@ describe('notes', () => {
  * about, plus the one thing hiding a status could have broken, which is a failure the
  * reader can no longer see.
  */
-describe('a successful autosave says nothing', () => {
+inlineComposer('a successful autosave says nothing', () => {
   it('mounts no status at all before anything is being saved', async () => {
     const sheet = await open(filmA);
     await sheet.openNotes();
@@ -1025,7 +1039,7 @@ describe('a successful autosave says nothing', () => {
     expect(sheet.queryByTestId('log-status-slot')).toBeTruthy();
   });
 });
-describe('the autosave lane', () => {
+inlineComposer('the autosave lane', () => {
   it('saves once when typing rests, not once per keystroke', async () => {
     // Real timers, deliberately. Faking the clock here poisons the process: React
     // Native's Promise polyfill flushes on `setImmediate` and React's scheduler
@@ -1287,7 +1301,7 @@ describe('the autosave lane', () => {
  * stay there, and the sheet must send the state it is displaying rather than let the
  * server infer one.
  */
-describe('what a note says about itself', () => {
+inlineComposer('what a note says about itself', () => {
   const spoilerToggle = (sheet: Awaited<ReturnType<typeof open>>) =>
     sheet.getByLabelText('This note contains spoilers');
   /**
@@ -1296,7 +1310,7 @@ describe('what a note says about itself', () => {
    * keeping a note to yourself the thing you had to notice.
    */
   const reviewToggle = (sheet: Awaited<ReturnType<typeof open>>) =>
-    sheet.getByLabelText('Share this note as a public review');
+    (HONEY_LOG ? sheet.getByRole('radio',{name:'Review'}) : sheet.getByLabelText('Share this note as a public review'));
 
   /**
    * **Both claims answer 44pt in the composer, and nothing in it moves** (A11Y-44,
@@ -1304,12 +1318,13 @@ describe('what a note says about itself', () => {
    * gap) at 360pt, where the two chips wrap, and at a width where they share a line; the
    * chips stay `space[2]` from the field above and the caption below (`hit-rect.ts`).
    */
-  it('gives both claims a 44pt target without moving the chips or the gaps', async () => {
+  // The fallback's claims are one chip row in the note; the new layout's are rows (P17, below).
+  (HONEY_LOG ? it.skip : it)('gives both claims a 44pt target without moving the chips or the gaps', async () => {
     const sheet = await open(filmA);
     await sheet.openNotes();
     const chips = [
       sheet.getByLabelText('This note contains spoilers'),
-      sheet.getByLabelText('Share this note as a public review'),
+      (HONEY_LOG ? sheet.getByRole('radio',{name:'Review'}) : sheet.getByLabelText('Share this note as a public review')),
     ] as unknown as Host[];
     for (const width of [360, 1000]) {
       const site = controlRowSite(chips, width);
@@ -1336,9 +1351,9 @@ describe('what a note says about itself', () => {
     await waitFor(() =>
       expect(reviewToggle(sheet).props.accessibilityState.checked).toBe(false),
     );
-    expect(sheet.getByText('Only you can read this.')).toBeTruthy();
+    expect(HONEY_LOG ? !sheet.getByRole('radio',{name:'Review'}).props.accessibilityState.checked : sheet.getByText('Only you can read this.')).toBeTruthy();
     // Spoilers stay independent and stay off.
-    expect(spoilerToggle(sheet).props.accessibilityState.checked).toBe(false);
+    if(HONEY_LOG)expect(sheet.queryByLabelText('This note contains spoilers')).toBeNull();else expect(spoilerToggle(sheet).props.accessibilityState.checked).toBe(false);
   });
 
   it('writes a first note private when the reader was only logging', async () => {
@@ -1374,7 +1389,7 @@ describe('what a note says about itself', () => {
     await sheet.openNotes();
 
     expect(reviewToggle(sheet).props.accessibilityState.checked).toBe(true);
-    expect(sheet.getByText(/Shown with your rating/)).toBeTruthy();
+    expect(HONEY_LOG ? sheet.getByRole('radio',{name:'Review'}).props.accessibilityState.checked : sheet.getByText(/Shown with your rating/)).toBeTruthy();
   });
 
   /**
@@ -1399,7 +1414,7 @@ describe('what a note says about itself', () => {
 
     await waitFor(() => expect(sheet.note().props.value).toBe('kept back'));
     expect(reviewToggle(sheet).props.accessibilityState.checked).toBe(false);
-    expect(sheet.getByText('Only you can read this.')).toBeTruthy();
+    expect(HONEY_LOG ? !sheet.getByRole('radio',{name:'Review'}).props.accessibilityState.checked : sheet.getByText('Only you can read this.')).toBeTruthy();
   });
 
   it('opens a note written before notes were social on private, and leaves it there', async () => {
@@ -1419,7 +1434,7 @@ describe('what a note says about itself', () => {
     await waitFor(() =>
       expect(reviewToggle(sheet).props.accessibilityState.checked).toBe(false),
     );
-    expect(sheet.getByText('Only you can read this.')).toBeTruthy();
+    expect(HONEY_LOG ? !sheet.getByRole('radio',{name:'Review'}).props.accessibilityState.checked : sheet.getByText('Only you can read this.')).toBeTruthy();
 
     // Editing the text must carry the stored visibility rather than the default.
     await fireEvent.changeText(sheet.note(), 'edited, still mine');
@@ -1435,7 +1450,8 @@ describe('what a note says about itself', () => {
     const sheet = await open(filmA, { noteIntent: 'review' });
     await sheet.openNotes();
     await fireEvent.changeText(sheet.note(), 'he was dead the whole time');
-    await fireEvent.press(spoilerToggle(sheet));
+    if (HONEY_LOG) await fireEvent(spoilerToggle(sheet),'valueChange',true);
+    else await fireEvent.press(spoilerToggle(sheet));
 
     await waitFor(() => expect(callsTo('log_watched')).toHaveLength(1));
     expect(callsTo('log_watched')[0][1]).toMatchObject({
@@ -1466,7 +1482,7 @@ describe('what a note says about itself', () => {
     await waitFor(() =>
       expect(reviewToggle(sheet).props.accessibilityState.checked).toBe(true),
     );
-    await fireEvent.press(reviewToggle(sheet));
+    await fireEvent.press(HONEY_LOG ? sheet.getByRole('radio',{name:'Private note'}) : reviewToggle(sheet));
 
     await waitFor(() => expect(callsTo('save_note')).toHaveLength(1));
     expect(callsTo('save_note')[0][1]).toMatchObject({
@@ -1478,10 +1494,10 @@ describe('what a note says about itself', () => {
   it('does not write anything when a toggle is flipped against an empty field', async () => {
     const sheet = await open(filmA);
     await sheet.openNotes();
-    await fireEvent.press(spoilerToggle(sheet));
-
+    if(HONEY_LOG){await fireEvent.press(reviewToggle(sheet));await fireEvent(spoilerToggle(sheet),'valueChange',true)}
+    else await fireEvent.press(spoilerToggle(sheet));
     await waitFor(() =>
-      expect(spoilerToggle(sheet).props.accessibilityState.checked).toBe(true),
+      expect(HONEY_LOG ? spoilerToggle(sheet).props.value : spoilerToggle(sheet).props.accessibilityState.checked).toBe(true),
     );
     expect(callsTo('log_watched')).toHaveLength(0);
     expect(callsTo('save_note')).toHaveLength(0);
@@ -1522,7 +1538,7 @@ describe('what a note says about itself', () => {
     await waitFor(() => expect(sheet.note().props.value).toBe('written when this was private'));
     // The stored visibility, not the default the sheet was showing a moment ago.
     expect(reviewToggle(sheet).props.accessibilityState.checked).toBe(false);
-    expect(sheet.getByText('Only you can read this.')).toBeTruthy();
+    expect(HONEY_LOG ? !sheet.getByRole('radio',{name:'Review'}).props.accessibilityState.checked : sheet.getByText('Only you can read this.')).toBeTruthy();
     expect(callsTo('log_watched')).toHaveLength(0);
     expect(callsTo('save_note')).toHaveLength(0);
   });
@@ -1707,7 +1723,7 @@ describe('ranking a title that was already seen', () => {
 
     await sheet.openNotes();
     await fireEvent.changeText(sheet.note(), 'better than I remembered');
-    await fireEvent(sheet.note(), 'blur');
+    if(HONEY_LOG)await fireEvent.press(sheet.getByText('Save private note'));else     await fireEvent(sheet.note(), 'blur');
 
     await waitFor(() => expect(callsTo('save_note')).toHaveLength(1));
     expect(callsTo('log_watched')).toHaveLength(0);
@@ -2407,9 +2423,9 @@ describe('who I watched with', () => {
  * control left anywhere on this sheet — is an act the reader takes on writing they are
  * looking at.
  */
-describe('the one Note row', () => {
+inlineComposer('the one Note row', () => {
   const shareChip = (sheet: Awaited<ReturnType<typeof open>>) =>
-    sheet.getByLabelText('Share this note as a public review');
+    (HONEY_LOG ? sheet.getByRole('radio',{name:'Review'}) : sheet.getByLabelText('Share this note as a public review'));
 
   it('offers exactly one writing row, and it reads Add while empty', async () => {
     const sheet = await open(filmA);
@@ -2469,14 +2485,14 @@ describe('the one Note row', () => {
     // contradicting itself, and so is the reverse.
     const sheet = await open(filmA);
     await sheet.openNotes();
-    await waitFor(() => expect(sheet.getByText('Only you can read this.')).toBeTruthy());
+    await waitFor(() => expect(HONEY_LOG ? !sheet.getByRole('radio',{name:'Review'}).props.accessibilityState.checked : sheet.getByText('Only you can read this.')).toBeTruthy());
     await fireEvent.press(shareChip(sheet));
     await waitFor(() => expect(sheet.queryByText('Only you can read this.')).toBeNull());
 
-    await fireEvent.press(shareChip(sheet));
+    await fireEvent.press(HONEY_LOG ? sheet.getByRole('radio',{name:'Private note'}) : shareChip(sheet));
 
     expect(sheet.notesRow().props.accessibilityState.expanded).toBe(true);
-    await waitFor(() => expect(sheet.getByText('Only you can read this.')).toBeTruthy());
+    await waitFor(() => expect(HONEY_LOG ? !sheet.getByRole('radio',{name:'Review'}).props.accessibilityState.checked : sheet.getByText('Only you can read this.')).toBeTruthy());
   });
 
   it('says Shared on the row while new writing is shared', async () => {
@@ -2492,7 +2508,7 @@ describe('the one Note row', () => {
     );
 
     // And stops saying so the moment it is turned off.
-    await fireEvent.press(shareChip(sheet));
+    await fireEvent.press(HONEY_LOG ? sheet.getByRole('radio',{name:'Private note'}) : shareChip(sheet));
     await waitFor(() => expect(sheet.notesRow().props.accessibilityValue.text).toBe('3 words'));
   });
 
@@ -2530,7 +2546,7 @@ describe('the one Note row', () => {
       p_note_visibility: 'public',
     });
     expect(shareChip(sheet).props.accessibilityState.checked).toBe(true);
-    expect(sheet.getByText(/Shown with your rating/)).toBeTruthy();
+    expect(HONEY_LOG ? sheet.getByRole('radio',{name:'Review'}).props.accessibilityState.checked : sheet.getByText(/Shown with your rating/)).toBeTruthy();
   });
 
   /**
@@ -2642,7 +2658,7 @@ describe('the one Note row', () => {
       }),
     );
 
-    await fireEvent.press(shareChip(sheet));
+    await fireEvent.press(HONEY_LOG ? sheet.getByRole('radio',{name:'Private note'}) : shareChip(sheet));
 
     await waitFor(() => expect(callsTo('save_note')).toHaveLength(2));
     // Unsharing changes who may read it and nothing else: the text travels intact.
@@ -2684,7 +2700,7 @@ describe('the one Note row', () => {
  * must name the series row (never one of its seasons) and must refresh that series'
  * Reviews list and count, by the same prefix keys a film's do.
  */
-describe('a review of a whole show', () => {
+inlineComposer('a review of a whole show', () => {
   const show: LoggableTitle = {
     id: 'series-zb',
     title: 'Zatch Bell!',
@@ -2693,7 +2709,7 @@ describe('a review of a whole show', () => {
     kind: 'series',
   };
   const shareChip = (sheet: Awaited<ReturnType<typeof open>>) =>
-    sheet.getByLabelText('Share this note as a public review');
+    (HONEY_LOG ? sheet.getByRole('radio',{name:'Review'}) : sheet.getByLabelText('Share this note as a public review'));
   const invalidatedFor = (spy: jest.SpyInstance, id: string) => {
     const keys = spy.mock.calls.map(([filters]) =>
       JSON.stringify((filters as { queryKey?: unknown })?.queryKey),
@@ -2784,7 +2800,7 @@ describe('a review of a whole show', () => {
  * no `log_rewatch`, no date write, no bucket or ranking call — so the watch date, the watch
  * count and the score stay exactly as they were. A private note it opens stays private.
  */
-describe('writing a review on a ranked title', () => {
+inlineComposer('writing a review on a ranked title', () => {
   const ranked = (note: string | null, visibility: 'public' | 'private' = 'private') =>
     stubReads(
       {
@@ -2856,11 +2872,11 @@ describe('writing a review on a ranked title', () => {
       p_base_updated_at: 'v1',
     });
 
-    await fireEvent.press(sheet.getByLabelText('Share this note as a public review'));
+    await fireEvent.press(HONEY_LOG ? sheet.getByRole('radio',{name:'Private note'}) : (HONEY_LOG ? sheet.getByRole('radio',{name:'Review'}) : sheet.getByLabelText('Share this note as a public review')));
     await waitFor(() => expect(callsTo('save_note')).toHaveLength(2));
     expect(callsTo('save_note')[1][1]).toMatchObject({ p_note_visibility: 'private' });
 
-    await fireEvent.press(sheet.getByLabelText('Share this note as a public review'));
+    await fireEvent.press((HONEY_LOG ? sheet.getByRole('radio',{name:'Review'}) : sheet.getByLabelText('Share this note as a public review')));
     await waitFor(() => expect(callsTo('save_note')).toHaveLength(3));
     expect(callsTo('save_note')[2][1]).toMatchObject({ p_note_visibility: 'public' });
 
@@ -2872,7 +2888,7 @@ describe('writing a review on a ranked title', () => {
     ranked('Just for me.', 'private');
     const sheet = await open(filmA, reviewDoor);
     await waitFor(() => expect(sheet.note().props.value).toBe('Just for me.'));
-    expect(sheet.getByTestId('note-claims-caption').props.children).toBe(
+    if(HONEY_LOG) expect(sheet.getByRole('radio',{name:'Review'}).props.accessibilityState.checked).toBe(false);else expect(sheet.getByTestId('note-claims-caption').props.children).toBe(
       'Only you can read this.',
     );
 
@@ -2897,7 +2913,7 @@ describe('writing a review on a ranked title', () => {
  * reader who asked to write before they ranked: with `noteIntent: 'review'` and
  * `openWriting`, it opens on the Note row, focused, a new note starting shared.
  */
-describe('the post-rank sheet after Write a review', () => {
+inlineComposer('the post-rank sheet after Write a review', () => {
   const placed = { score: 9.4, position: 1, category: 'tv_shows' };
   const show: LoggableTitle = {
     id: 'series-zb',
@@ -2919,7 +2935,7 @@ describe('the post-rank sheet after Write a review', () => {
     });
     await waitFor(() => expect(sheet.note()).toBeTruthy());
     expect(sheet.note().props.autoFocus).toBe(true);
-    expect(sheet.getByTestId('note-claims-caption').props.children).not.toBe(
+    if(HONEY_LOG) expect(sheet.getByRole('radio',{name:'Review'}).props.accessibilityState.checked).toBe(true);else expect(sheet.getByTestId('note-claims-caption').props.children).not.toBe(
       'Only you can read this.',
     );
 
@@ -2965,7 +2981,7 @@ describe('the post-rank sheet after Write a review', () => {
       openWriting: 'public',
     });
     await waitFor(() => expect(sheet.note().props.value).toBe('Mine alone.'));
-    expect(sheet.getByTestId('note-claims-caption').props.children).toBe(
+    if(HONEY_LOG) expect(sheet.getByRole('radio',{name:'Review'}).props.accessibilityState.checked).toBe(false);else expect(sheet.getByTestId('note-claims-caption').props.children).toBe(
       'Only you can read this.',
     );
     await fireEvent.changeText(sheet.note(), 'Mine alone, edited.');
@@ -2993,10 +3009,28 @@ describe('the post-rank sheet after Write a review', () => {
 describe('the state after a ranking', () => {
   const placed = { score: 8.7, position: 3, category: 'movies' };
 
+  (HONEY_LOG ? it : it.skip)('Preview 20 keeps the score and private editor together, then finishes once', async()=>{
+    const onDone = jest.fn();
+    const sheet = await open(filmA, {postRank:placed,onDone});
+    expect(await sheet.findByLabelText('8.7 out of 10')).toBeTruthy();
+    expect(sheet.getByText('#3 in Movies')).toBeTruthy();
+    expect(sheet.queryByText('Add details')).toBeNull();
+    expect(await sheet.findByRole('button',{name:'Private note'})).toBeTruthy();
+    expect(sheet.queryByLabelText('Contains spoilers')).toBeNull();
+    await fireEvent.press(sheet.getByRole('button',{name:'bingd review'}));
+    expect(sheet.getByLabelText('Contains spoilers')).toBeTruthy();
+    await fireEvent.press(sheet.getByLabelText('Close editor'));
+    const done = sheet.getByRole('button',{name:'Done'});
+    await fireEvent.press(done);
+    await fireEvent.press(done);
+    await waitFor(()=>expect(onDone).toHaveBeenCalledTimes(1));
+    expect(callsTo('log_watched')).toHaveLength(0);
+  });
+
   it('restates the score instead of asking the question again', async () => {
     const sheet = await open(filmA, { postRank: placed });
 
-    await waitFor(() => expect(sheet.getByText('Ranked')).toBeTruthy());
+    await waitFor(() => expect(HONEY_LOG ? sheet.getByLabelText(/out of 10/) : sheet.getByText('Ranked')).toBeTruthy());
     expect(sheet.getByText('#3 in Movies')).toBeTruthy();
     // Re-asking "How was it?" with a bucket already chosen would be the sheet
     // pretending the last minute did not happen — and worse, offering a control whose
@@ -3008,7 +3042,7 @@ describe('the state after a ranking', () => {
   it('offers the writing and the details', async () => {
     const sheet = await open(filmA, { postRank: placed });
 
-    await waitFor(() => expect(sheet.getByText('Ranked')).toBeTruthy());
+    await waitFor(() => expect(HONEY_LOG ? sheet.getByLabelText(/out of 10/) : sheet.getByText('Ranked')).toBeTruthy());
     expect(sheet.getByRole('button', { name: WRITING })).toBeTruthy();
     expect(sheet.getByRole('button', { name: 'Who I watched with' })).toBeTruthy();
     expect(sheet.getByRole('button', { name: 'Watch date' })).toBeTruthy();
@@ -3018,7 +3052,7 @@ describe('the state after a ranking', () => {
     const onDone = jest.fn();
     const sheet = await open(filmA, { postRank: placed, onDone });
 
-    await waitFor(() => expect(sheet.getByText('Ranked')).toBeTruthy());
+    await waitFor(() => expect(HONEY_LOG ? sheet.getByLabelText(/out of 10/) : sheet.getByText('Ranked')).toBeTruthy());
     await fireEvent.press(sheet.getByRole('button', { name: 'Done' }));
 
     expect(onDone).toHaveBeenCalled();
@@ -3031,7 +3065,7 @@ describe('the state after a ranking', () => {
   it('does not open a composer by itself', async () => {
     const sheet = await open(filmA, { postRank: placed });
 
-    await waitFor(() => expect(sheet.getByText('Ranked')).toBeTruthy());
+    await waitFor(() => expect(HONEY_LOG ? sheet.getByLabelText(/out of 10/) : sheet.getByText('Ranked')).toBeTruthy());
     // A form that opens itself is a form that has to be dismissed. Writing is offered,
     // never required.
     expect(sheet.queryByPlaceholderText('What did you think?')).toBeNull();
@@ -3039,14 +3073,12 @@ describe('the state after a ranking', () => {
 
   it('is a review that gets written, if the reader shares it', async () => {
     const sheet = await open(filmA, { postRank: placed });
-    await waitFor(() => expect(sheet.getByText('Ranked')).toBeTruthy());
+    await waitFor(() => expect(HONEY_LOG ? sheet.getByLabelText(/out of 10/) : sheet.getByText('Ranked')).toBeTruthy());
 
-    await sheet.openNotes();
-    // Private by default since 2026-11-04, so sharing is pressed: that press is the act
-    // that makes this a review.
-    await fireEvent.press(sheet.getByLabelText('Share this note as a public review'));
+    if(HONEY_LOG) await fireEvent.press(await sheet.findByRole('button',{name:'bingd review'}));
+    else {await sheet.openNotes();await fireEvent.press(sheet.getByLabelText('Share this note as a public review'));}
     await fireEvent.changeText(sheet.note(), 'The last twenty minutes are the whole film.');
-    await fireEvent(sheet.note(), 'blur');
+    if(HONEY_LOG) await fireEvent.press(sheet.getByText('Save review'));else await fireEvent(sheet.note(),'blur');
 
     await waitFor(() => expect(callsTo('log_watched')).toHaveLength(1));
     expect(callsTo('log_watched')[0][1]).toMatchObject({
@@ -3057,13 +3089,13 @@ describe('the state after a ranking', () => {
 
   it('is a private note that stays private, if that is what gets written', async () => {
     const sheet = await open(filmA, { postRank: placed });
-    await waitFor(() => expect(sheet.getByText('Ranked')).toBeTruthy());
+    await waitFor(() => expect(HONEY_LOG ? sheet.getByLabelText(/out of 10/) : sheet.getByText('Ranked')).toBeTruthy());
 
     await sheet.openNotes();
     // Nothing pressed: a new note is private until the reader shares it, and finishing
     // the ranking that brought them here does not share it either.
     await fireEvent.changeText(sheet.note(), 'must rewatch');
-    await fireEvent(sheet.note(), 'blur');
+    if(HONEY_LOG) await fireEvent.press(sheet.getByText('Save private note'));else await fireEvent(sheet.note(),'blur');
 
     await waitFor(() => expect(callsTo('log_watched')).toHaveLength(1));
     expect(callsTo('log_watched')[0][1]).toMatchObject({
@@ -3125,13 +3157,13 @@ describe('add more details opens the whole log', () => {
   it('does not land in the note composer, even carrying a writing intent', async () => {
     const sheet = await open(filmA, { postRank: placed, openWriting: 'private' });
 
-    await waitFor(() => expect(sheet.getByText('Ranked')).toBeTruthy());
+    await waitFor(() => expect(HONEY_LOG ? sheet.getByLabelText(/out of 10/) : sheet.getByText('Ranked')).toBeTruthy());
     expect(sheet.queryByPlaceholderText('What did you think?')).toBeNull();
   });
 
   it('offers all four of them, and each one opens', async () => {
     const sheet = await open(filmA, { postRank: placed, openWriting: 'private' });
-    await waitFor(() => expect(sheet.getByText('Ranked')).toBeTruthy());
+    await waitFor(() => expect(HONEY_LOG ? sheet.getByLabelText(/out of 10/) : sheet.getByText('Ranked')).toBeTruthy());
 
     // Who I watched with.
     await waitFor(() =>
@@ -3145,11 +3177,14 @@ describe('add more details opens the whole log', () => {
     // own section above.
     await waitFor(() => expect(sheet.getByText('Nobody to tag yet')).toBeTruthy());
 
-    // The note, and the spoiler claim that lives beside it.
-    await sheet.openNotes();
-    expect(sheet.note()).toBeTruthy();
-    expect(sheet.getByLabelText('This note contains spoilers')).toBeTruthy();
-
+    if(HONEY_LOG) {
+      await fireEvent.press(await sheet.findByRole('button',{name:'bingd review'}));
+      expect(sheet.getByLabelText('Contains spoilers')).toBeTruthy();
+      await fireEvent.press(sheet.getByLabelText('Close editor'));
+    }else{
+      await sheet.openNotes();
+      expect(sheet.getByLabelText('This note contains spoilers')).toBeTruthy();
+    }
     // And the watch date.
     await sheet.openDate();
     expect(sheet.getByText('Watch date')).toBeTruthy();
@@ -3177,11 +3212,11 @@ describe('add more details opens the whole log', () => {
    */
   it('writes details without touching the ranking', async () => {
     const sheet = await open(filmA, { postRank: placed });
-    await waitFor(() => expect(sheet.getByText('Ranked')).toBeTruthy());
+    await waitFor(() => expect(HONEY_LOG ? sheet.getByLabelText(/out of 10/) : sheet.getByText('Ranked')).toBeTruthy());
 
     await sheet.openNotes();
     await fireEvent.changeText(sheet.note(), 'the third act earns it');
-    await fireEvent(sheet.note(), 'blur');
+    if(HONEY_LOG) await fireEvent.press(sheet.getByText('Save private note'));else await fireEvent(sheet.note(),'blur');
 
     await waitFor(() => expect(callsTo('log_watched')).toHaveLength(1));
     expect(callsTo('log_title')).toHaveLength(0);
@@ -3211,12 +3246,12 @@ describe('add more details opens the whole log', () => {
  * is remembered for the next new one; nothing else moves that memory, and a note that
  * already exists always opens on its own stored visibility.
  */
-describe('the remembered share choice', () => {
+inlineComposer('the remembered share choice', () => {
   const KEY = 'user-1.notes.share-choice';
   const shareOn = (sheet: Awaited<ReturnType<typeof open>>) =>
-    sheet.getByLabelText('Share this note as a public review').props.accessibilityState.checked;
+    (HONEY_LOG ? sheet.getByRole('radio',{name:'Review'}) : sheet.getByLabelText('Share this note as a public review')).props.accessibilityState.checked;
   const share = (sheet: Awaited<ReturnType<typeof open>>) =>
-    fireEvent.press(sheet.getByLabelText('Share this note as a public review'));
+    fireEvent.press((HONEY_LOG ? sheet.getByRole('radio',{name:shareOn(sheet)?'Private note':'Review'}) : sheet.getByLabelText('Share this note as a public review')));
   const publicWrites = () =>
     mockRpc.mock.calls.filter(
       ([, args]) => (args as { p_note_visibility?: string })?.p_note_visibility === 'public',
@@ -3226,7 +3261,7 @@ describe('the remembered share choice', () => {
     const sheet = await open(filmA);
     await sheet.openNotes();
     await waitFor(() => expect(shareOn(sheet)).toBe(false));
-    expect(sheet.getByText('Only you can read this.')).toBeTruthy();
+    expect(HONEY_LOG ? !sheet.getByRole('radio',{name:'Review'}).props.accessibilityState.checked : sheet.getByText('Only you can read this.')).toBeTruthy();
   });
 
   it('ignores the habit earlier builds stored, which recorded saves rather than choices', async () => {
@@ -3247,7 +3282,7 @@ describe('the remembered share choice', () => {
     await next.openNotes();
     await waitFor(() => expect(shareOn(next)).toBe(true));
     // On screen before a word is typed, which is before any autosave can carry it.
-    expect(next.getByText(/Shown with your rating/)).toBeTruthy();
+    expect(HONEY_LOG ? next.getByRole('radio',{name:'Review'}).props.accessibilityState.checked : next.getByText(/Shown with your rating/)).toBeTruthy();
     expect(next.queryByText('Only you can read this.')).toBeNull();
   });
 
@@ -3284,7 +3319,7 @@ describe('the remembered share choice', () => {
     await waitFor(() =>
       expect(callsTo('save_note').at(-1)?.[1]).toMatchObject({ p_note_visibility: 'private' }),
     );
-    expect(sheet.getByText('Only you can read this.')).toBeTruthy();
+    expect(HONEY_LOG ? !sheet.getByRole('radio',{name:'Review'}).props.accessibilityState.checked : sheet.getByText('Only you can read this.')).toBeTruthy();
     await waitFor(() => expect(mockPrefs.get(KEY)).toBe('private'));
 
     // More typing autosaves under the state now shown: private.
@@ -3406,7 +3441,7 @@ describe('the remembered share choice', () => {
     const kept = await open(filmA);
     await kept.openNotes();
     await waitFor(() => expect(shareOn(kept)).toBe(false));
-    expect(kept.getByText('Only you can read this.')).toBeTruthy();
+    expect(HONEY_LOG ? !kept.getByRole('radio',{name:'Review'}).props.accessibilityState.checked : kept.getByText('Only you can read this.')).toBeTruthy();
     await kept.show(null);
 
     mockPrefs.set(KEY, 'private');
@@ -3527,16 +3562,16 @@ describe('the ranking-start order', () => {
   const ascending = (xs: number[]) =>
     xs.every((x, i) => i === 0 || (xs[i - 1] ?? Infinity) < x);
 
-  it('puts who, then the date, then the note first, and the buckets last', async () => {
+  it('puts the watch details and writing first, and the buckets last', async () => {
     const sheet = await open(filmA);
     await waitFor(() => expect(sheet.getByTestId('bucket-choices')).toBeTruthy());
 
     expect(
       ascending(
         order(sheet, [
-          '"accessibilityLabel":"Who I watched with"',
-          '"accessibilityLabel":"Watch date"',
-          '"accessibilityLabel":"Note"',
+          ...(HONEY_LOG ? ['"accessibilityLabel":"Watch date"', '"accessibilityLabel":"Who I watched with"'] :
+            ['"accessibilityLabel":"Who I watched with"', '"accessibilityLabel":"Watch date"']),
+          '"accessibilityLabel":"'+WRITING+'"',
           '"testID":"bucket-choices"',
         ]),
       ),
@@ -3549,16 +3584,17 @@ describe('the ranking-start order', () => {
     const scroller = sheet.getByTestId('log-sheet-scroll');
     const content = StyleSheet.flatten(scroller.props.contentContainerStyle);
     // The sheet adds the navigation inset and its own 16pt; the content keeps only 4.
-    expect(content.paddingBottom).toBe(4);
+    expect(content.paddingBottom).toBe(HONEY_LOG ? 10 : 4);
+    if(HONEY_LOG) expect(content.flexGrow).toBe(1);
   });
 
   it('keeps its ordinary foot after a ranking, where Done is last', async () => {
     const sheet = await open(filmA, {
       postRank: { score: 8.7, position: 3, category: 'movies' },
     });
-    await waitFor(() => expect(sheet.getByText('Ranked')).toBeTruthy());
+    await waitFor(() => expect(HONEY_LOG ? sheet.getByLabelText(/out of 10/) : sheet.getByText('Ranked')).toBeTruthy());
     const scroller = sheet.getByTestId('log-sheet-scroll');
-    expect(StyleSheet.flatten(scroller.props.contentContainerStyle).paddingBottom).toBe(16);
+    expect(StyleSheet.flatten(scroller.props.contentContainerStyle).paddingBottom).toBe(HONEY_LOG ? 8 : 16);
   });
 
   it('draws no question above the buckets, and still names the group with it', async () => {
@@ -3568,7 +3604,7 @@ describe('the ranking-start order', () => {
     expect(sheet.queryByText('How was it?')).toBeNull();
     expect(group.props.accessibilityRole).toBe('radiogroup');
     expect(group.props.accessibilityLabel).toBe('How was it?');
-    expect(sheet.getAllByRole('radio').map((radio) => radio.props.accessibilityLabel)).toEqual([
+    expect(within(sheet.getByTestId('bucket-choices')).getAllByRole('radio').map((radio) => radio.props.accessibilityLabel)).toEqual([
       'I liked it',
       'It was fine',
       'I didn’t like it',
@@ -3579,15 +3615,15 @@ describe('the ranking-start order', () => {
     const sheet = await open(filmA, {
       postRank: { score: 8.7, position: 3, category: 'movies' },
     });
-    await waitFor(() => expect(sheet.getByText('Ranked')).toBeTruthy());
+    await waitFor(() => expect(HONEY_LOG ? sheet.getByLabelText(/out of 10/) : sheet.getByText('Ranked')).toBeTruthy());
 
     expect(sheet.queryByTestId('bucket-choices')).toBeNull();
     expect(
       ascending(
         order(sheet, [
-          '"accessibilityLabel":"Who I watched with"',
-          '"accessibilityLabel":"Watch date"',
-          '"accessibilityLabel":"Note"',
+          ...(HONEY_LOG ? ['"accessibilityLabel":"Watch date"', '"accessibilityLabel":"Who I watched with"'] :
+            ['"accessibilityLabel":"Who I watched with"', '"accessibilityLabel":"Watch date"']),
+          '"accessibilityLabel":"'+WRITING+'"',
           '"children":["Done"]',
         ]),
       ),
@@ -3601,11 +3637,18 @@ describe('the ranking-start order', () => {
     await sheet.openNotes();
     // Typed and not blurred: the tap on the bucket is what hands the text over.
     await fireEvent.changeText(sheet.note(), 'the ending landed');
+    if(HONEY_LOG)await fireEvent.press(sheet.getByText('Save private note'));
     await fireEvent.press(sheet.bucket('I liked it'));
 
     await waitFor(() =>
       expect(onRank).toHaveBeenCalledWith('loved', 'start', { freshLog: expect.any(Boolean) }),
     );
+    if(HONEY_LOG){
+      expect(mockRpc.mock.calls.map(([name])=>name)).toEqual(['log_title','save_note']);
+      expect(callsTo('log_title')[0][1].p_watched_on).toBe(today());
+      expect(callsTo('save_note')[0][1].p_note).toBe('the ending landed');
+      return;
+    }
     await waitFor(() => expect(callsTo('set_watch_date')).toHaveLength(1));
     expect(mockRpc.mock.calls.map(([name]) => name)).toEqual([
       'log_watched',
@@ -3627,7 +3670,7 @@ describe('the ranking-start order', () => {
     });
   });
 
-  it('keeps showing Today once a note written first has created the row', async () => {
+  inlineFirstWrite('keeps showing Today once a note written first has created the row', async () => {
     const sheet = await open(filmA);
     await waitFor(() => expect(sheet.dateRow().props.accessibilityValue?.text).toBe('Today'));
 
@@ -3649,7 +3692,7 @@ describe('the ranking-start order', () => {
     expect(sheet.dateRow().props.accessibilityValue?.text).toBe('Today');
   });
 
-  it('does not stamp a date that is already there by the time the bucket lands', async () => {
+  inlineFirstWrite('does not stamp a date that is already there by the time the bucket lands', async () => {
     const onRank = jest.fn();
     const sheet = await open(filmA, { onRank });
 
@@ -3669,7 +3712,7 @@ describe('the ranking-start order', () => {
     expect(callsTo('set_watch_date')).toHaveLength(0);
   });
 
-  it('does not stamp a date when the fresh read fails and only the old cache is left', async () => {
+  inlineFirstWrite('does not stamp a date when the fresh read fails and only the old cache is left', async () => {
     const onRank = jest.fn();
     const sheet = await open(filmA, { onRank });
 
@@ -3690,7 +3733,7 @@ describe('the ranking-start order', () => {
     expect(callsTo('set_watch_date')).toHaveLength(0);
   });
 
-  it('holds the comparisons once when a detail fails while the tap waits, then goes on', async () => {
+  inlineFirstWrite('holds the comparisons once when a detail fails while the tap waits, then goes on', async () => {
     let release = () => {};
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -3733,7 +3776,7 @@ describe('the ranking-start order', () => {
     expect(callsTo('log_title')).toHaveLength(1);
   });
 
-  it('writes no date with a first note when the reader has said Earlier', async () => {
+  inlineFirstWrite('writes no date with a first note when the reader has said Earlier', async () => {
     const sheet = await open(filmA);
 
     await sheet.openDate();
@@ -3747,7 +3790,7 @@ describe('the ranking-start order', () => {
     expect(callsTo('log_watched')[0][1].p_watched_on).toBeNull();
   });
 
-  it('waits for a note still being saved, then starts the comparisons', async () => {
+  inlineFirstWrite('waits for a note still being saved, then starts the comparisons', async () => {
     // The tap used to be dropped here: `choose` refused while any write was in flight,
     // and with the note above the buckets that is the ordinary sequence — type, pause
     // long enough for the autosave, tap a bucket.
@@ -3824,6 +3867,7 @@ describe('the ranking-start order', () => {
         const sheet = await open(filmA);
         await sheet.openNotes();
         await fireEvent.changeText(sheet.note(), 'worth it');
+        if(HONEY_LOG) await fireEvent.press(sheet.getByText('Save private note'));
         await fireEvent.press(sheet.bucket('I liked it'));
         await waitFor(() => expect(callsTo('log_title')).toHaveLength(1));
         await settle();
@@ -4013,6 +4057,7 @@ describe('the show decision a season ranking left open', () => {
     });
     await sheet.openNotes();
     await fireEvent.changeText(sheet.note(), 'the finale earns it');
+    if(HONEY_LOG) await fireEvent.press(sheet.getByText('Save private note'));
 
     await fireEvent.press(sheet.getByTestId('log-update-show'));
 
@@ -4043,6 +4088,7 @@ describe('the show decision a season ranking left open', () => {
     const sheet = await open(season, { postRank: placed, showDecision: decision, onDone });
     await sheet.openNotes();
     await fireEvent.changeText(sheet.note(), 'still a ten');
+    if(HONEY_LOG) await fireEvent.press(sheet.getByText('Save private note'));
 
     await act(async () => {
       fireEvent.press(sheet.getByTestId('log-keep-show'));
@@ -4091,13 +4137,15 @@ describe('the show decision a season ranking left open', () => {
     });
     await sheet.openNotes();
     await fireEvent.changeText(sheet.note(), 'will be refused');
+    if(HONEY_LOG) await fireEvent.press(sheet.getByText('Save private note'));
 
     await fireEvent.press(sheet.getByTestId('log-update-show'));
-    await waitFor(() => expect(callsTo('log_watched')).toHaveLength(1));
+    await waitFor(() => expect(callsTo('log_watched')).toHaveLength(HONEY_LOG?2:1));
     await waitFor(() => expect(sheet.getByText('note refused')).toBeTruthy());
     expect(onUpdateShow).not.toHaveBeenCalled();
 
-    // The second tap goes on: nothing above is required to decide the show.
+    // A failed draft stays recoverable, and the successful retry can finish.
+    mockRpc.mockResolvedValue({data:{status:'ok'},error:null});
     await fireEvent.press(sheet.getByTestId('log-update-show'));
     await waitFor(() => expect(onUpdateShow).toHaveBeenCalledTimes(1));
   });
@@ -4163,6 +4211,7 @@ describe('the show decision a season ranking left open', () => {
       });
       await sheet.openNotes();
       await fireEvent.changeText(sheet.note(), 'still saving');
+    if(HONEY_LOG) await fireEvent.press(sheet.getByText('Save private note'));
 
       await fireEvent.press(sheet.getByTestId('log-update-show'));
       await waitFor(() => expect(callsTo('log_watched')).toHaveLength(1));
@@ -4181,6 +4230,7 @@ describe('the show decision a season ranking left open', () => {
       const sheet = await open(season, { postRank: placed, showDecision: decision, onDone });
       await sheet.openNotes();
       await fireEvent.changeText(sheet.note(), 'still saving');
+    if(HONEY_LOG) await fireEvent.press(sheet.getByText('Save private note'));
 
       await fireEvent.press(sheet.getByTestId('log-keep-show'));
       await waitFor(() => expect(callsTo('log_watched')).toHaveLength(1));
@@ -4204,6 +4254,7 @@ describe('the show decision a season ranking left open', () => {
       });
       await sheet.openNotes();
       await fireEvent.changeText(sheet.note(), 'still saving');
+    if(HONEY_LOG) await fireEvent.press(sheet.getByText('Save private note'));
 
       await fireEvent.press(sheet.getByTestId('log-update-show'));
       await waitFor(() => expect(callsTo('log_watched')).toHaveLength(1));
@@ -4221,6 +4272,7 @@ describe('the show decision a season ranking left open', () => {
       const sheet = await open(season, { postRank: placed, showDecision: decision, onDone });
       await sheet.openNotes();
       await fireEvent.changeText(sheet.note(), 'still saving');
+    if(HONEY_LOG) await fireEvent.press(sheet.getByText('Save private note'));
 
       await fireEvent.press(sheet.getByTestId('log-keep-show'));
       await waitFor(() => expect(callsTo('log_watched')).toHaveLength(1));
@@ -4245,7 +4297,7 @@ describe('the show decision a season ranking left open', () => {
     });
     await waitFor(() => expect(sheet.getByTestId('log-show-decision')).toBeTruthy());
 
-    await fireEvent.press(sheet.getByLabelText('Close'));
+    if(HONEY_LOG)await fireEvent(sheet.getByTestId('sheet-body'),'requestClose'); else await fireEvent.press(sheet.getByLabelText('Close'));
     await settle();
 
     expect(callsTo('keep_show')).toHaveLength(0);
@@ -4284,7 +4336,8 @@ describe('the refresh after a first log', () => {
     await act(async () => releaseRankingHold());
     expect(invalidated(spy, queryKeys.collection('user-1'))).toBe(true);
     expect(invalidated(spy, queryKeys.feed('user-1'))).toBe(true);
-    expect(invalidated(spy, queryKeys.title('film-a'))).toBe(true);
+    expect(invalidated(spy, [...queryKeys.title('film-a'), 'personal', 'user-1'])).toBe(true);
+    expect(invalidated(spy, queryKeys.title('film-a'))).toBe(false);
   });
 
   /**
@@ -4367,4 +4420,214 @@ describe('the refresh after a first log', () => {
     await fireEvent.press(sheet.bucket('I liked it'));
     await waitFor(() => expect(invalidated(spy, queryKeys.collection('user-1'))).toBe(true));
   });
+});
+
+/**
+ * **The owner's artwork head** (BI3, new layout): the still fades into the sheet's colour, the
+ * label and Close sit over it, the poster, serif title and one compact metadata line sit where
+ * the fade ends, and "How was it?" heads the three tiles without being read twice.
+ */
+(HONEY_LOG ? describe : describe.skip)('the artwork head (new layout)', () => {
+  it('names the film, its year and kind compactly, over its still, and still closes', async () => {
+    const onClose = jest.fn();
+    const sheet = await open(
+      { ...filmA, posterUri: 'https://example.test/p.jpg', backdropUri: 'https://example.test/b.jpg' },
+      { onClose },
+    );
+    const head = sheet.getByTestId('log-artwork-head');
+    expect(within(head).getByText('Rank movie')).toBeTruthy();
+    expect(within(head).getByTestId('log-heading')).toHaveTextContent('Film A');
+    expect(within(head).getByText('2010 · Movie')).toBeTruthy();
+    expect(JSON.stringify(sheet.getByTestId('log-artwork').props.source)).toContain('b.jpg');
+    const fade = StyleSheet.flatten(sheet.getByTestId('log-artwork-fade').props.style);
+    expect(String(fade.experimental_backgroundImage)).toMatch(/^linear-gradient\(to bottom,/);
+    expect(String(fade.experimental_backgroundImage)).toMatch(/, 1\) 100%\)$/);
+    await fireEvent.press(within(head).getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('crops the poster into the frame when there is no still, and names a season as one', async () => {
+    const sheet = await open({
+      ...filmA,
+      id: 'season-1',
+      title: 'Season 1',
+      kind: 'season',
+      seriesTitle: 'The Bear',
+      seasonNumber: 1,
+      posterUri: 'https://example.test/season.jpg',
+      year: 2022,
+    });
+    expect(sheet.getByText('Rank season')).toBeTruthy();
+    expect(sheet.getByText('2022 · TV season')).toBeTruthy();
+    expect(JSON.stringify(sheet.getByTestId('log-artwork').props.source)).toContain('season.jpg');
+  });
+
+  it('asks How was it? over the three tiles, heard once, on the group', async () => {
+    const sheet = await open(filmA);
+    // Hidden from assistive tech on purpose, so looked up as such.
+    const ask = sheet.getByTestId('log-how-was-it', { includeHiddenElements: true });
+    expect(ask).toHaveTextContent('How was it?');
+    expect(ask.props.accessibilityElementsHidden).toBe(true);
+    expect(sheet.getByTestId('bucket-choices').props.accessibilityLabel).toBe('How was it?');
+    expect(within(sheet.getByTestId('bucket-choices')).getAllByRole('radio')).toHaveLength(3);
+  });
+
+  /**
+   * **P17: a full page, a compact back bar, and four aligned rows before the question**
+   * (owner review). *Watch date · Watched with · Note · Share as review*, then How was it?;
+   * sharing is its own explicit row, its state on screen before a word is typed.
+   */
+  it('is a full page whose back chevron closes it, with no second Close', async () => {
+    const onClose = jest.fn();
+    const sheet = await open(filmA, { onClose });
+    const body = StyleSheet.flatten(sheet.getByTestId('sheet-body').props.style);
+    expect(body.flex).toBe(1);
+    expect(body.borderTopLeftRadius).toBe(0);
+    const bar = sheet.getByTestId('log-page-bar');
+    const back = within(bar).getByRole('button', { name: 'Close' });
+    expect(back.props.testID).toBe('log-page-back');
+    expect(StyleSheet.flatten(back.props.style)).toMatchObject({ width: 44, height: 44 });
+    expect(sheet.getAllByRole('button', { name: 'Close' })).toHaveLength(1);
+    await fireEvent.press(back);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('orders the four detail rows before the three bands',async()=>{
+    const sheet=await open(filmA);
+    await sheet.findByRole('button',{name:'Private note'});
+    const order=['Watch date','Watched with','bingd review','Private note','How was it?'];
+    const tree=JSON.stringify(screen.toJSON());
+    const ids=order.map(label=>tree.indexOf(JSON.stringify([label])));
+    expect(ids.every((id,i)=>id>=0 && (i===0||id>ids[i-1]!))).toBe(true);
+    expect(sheet.queryByText('Binged')).toBeNull();
+  });
+  it.each(['bingd review','Private note'])('Preview 20 holds a %s until the first rating',async label=>{
+    const onRank=jest.fn();
+    const sheet=await open(filmA,{onRank});
+    await fireEvent.press(await sheet.findByRole('button',{name:label}));
+    await fireEvent.changeText(sheet.note(),'First viewing');
+    const publish=label==='bingd review';
+    if(publish) await fireEvent.press(sheet.getByLabelText('Contains spoilers'));
+    else expect(sheet.queryByLabelText('Contains spoilers')).toBeNull();
+    await fireEvent.press(sheet.getByText(publish?'Save review':'Save private note'));
+    await settle();
+    expect(callsTo('save_note')).toHaveLength(0);
+    expect(callsTo('log_watched')).toHaveLength(0);
+    expect(callsTo('log_title')).toHaveLength(0);
+    await fireEvent.press(sheet.bucket('I liked it'));
+    await waitFor(()=>expect(onRank).toHaveBeenCalledTimes(1));
+    expect(callsTo('log_title')).toHaveLength(1);
+    expect(callsTo('save_note')).toHaveLength(1);
+    expect(callsTo('save_note')[0][1]).toMatchObject({p_note:'First viewing',p_note_visibility:publish?'public':'private',p_note_spoilers:publish});
+  });
+});
+
+(HONEY_LOG?describe:describe.skip)('Preview 20 explicit writing',()=>{
+  it('keeps the first watch after a refused review and retries only the writing',async()=>{
+    const onRank=jest.fn();
+    failing('save_note',{code:'22023',message:'Writing refused'});
+    const sheet=await open(filmA,{onRank});
+    await fireEvent.press(await sheet.findByRole('button',{name:'bingd review'}));
+    await fireEvent.changeText(sheet.note(),'First impressions');
+    await fireEvent.press(sheet.getByText('Save review'));
+    await fireEvent.press(sheet.bucket('I liked it'));
+    await waitFor(()=>expect(sheet.getByText('Writing refused')).toBeTruthy());
+    expect(onRank).not.toHaveBeenCalled();
+    mockRpc.mockResolvedValue({data:{status:'ok'},error:null});
+    await fireEvent.press(sheet.bucket('I liked it'));
+    await waitFor(()=>expect(onRank).toHaveBeenCalledTimes(1));
+    expect(callsTo('log_title')).toHaveLength(1);
+    expect(callsTo('save_note')).toHaveLength(2);
+    expect(callsTo('save_note')[1][1]).toMatchObject({p_note:'First impressions',p_note_visibility:'public'});
+  });
+  it.each(['movie','series'] as const)('respects a private %s note when opened via Write a review',async kind=>{
+    stubReads({bucket:'loved',note:'private text',note_visibility:'private',note_updated_at:'v1'},{bucket:'loved'});
+    const sheet=await open({...filmA,kind},{openWriting:'public',noteIntent:'review'});
+    expect((await sheet.findByPlaceholderText('What did you think?')).props.value).toBe('private text');
+    expect(sheet.queryByLabelText('Contains spoilers')).toBeNull();
+    await fireEvent.press(sheet.getByLabelText('Close editor'));
+    const alert=jest.spyOn(Alert,'alert').mockImplementation(()=>{});
+    try {
+      await fireEvent.press(sheet.getByRole('button',{name:'bingd review'}));
+      expect(alert.mock.calls[0]?.[0]).toMatch(/Use this private note/);
+      expect(sheet.queryByPlaceholderText('What did you think?')).toBeNull();
+      expect(callsTo('save_note')).toHaveLength(0);
+      const consent=alert.mock.calls[0]![2]!.find(button=>button.text==='Continue')!;
+      await act(async()=>{consent.onPress?.()});
+      await fireEvent.press(sheet.getByLabelText('Contains spoilers'));
+      expect(callsTo('save_note')).toHaveLength(0);
+      await fireEvent.press(sheet.getByText('Save review'));
+      await waitFor(()=>expect(callsTo('save_note')).toHaveLength(1));
+      expect(callsTo('save_note')[0][1]).toMatchObject({p_note:'private text',p_note_visibility:'public',p_note_spoilers:true,p_base_updated_at:'v1'});
+      expect(callsTo('log_title')).toHaveLength(0);
+    }finally{alert.mockRestore();}
+  });
+  it('cancelling the draft leaves no watch and no persisted text',async()=>{
+    const sheet=await open(filmA,{onRank:jest.fn()});
+    await sheet.openNotes();
+    await fireEvent.changeText(sheet.note(),'do not save');
+    const alert=jest.spyOn(Alert,'alert').mockImplementation(()=>{});
+    try {
+      await fireEvent.press(sheet.getByLabelText('Close editor'));
+      const cancel=alert.mock.calls[0]![2]!.find(button=>button.text==='Discard')!;
+      await act(async()=>{cancel.onPress?.()});
+      await sheet.openNotes();
+      expect(sheet.note().props.value??'').toBe('');
+      expect(mockRpc.mock.calls).toHaveLength(0);
+    }finally{alert.mockRestore();}
+  });
+});
+
+(HONEY_LOG?it:it.skip)('Preview 20 locks both destinations while the first review is in flight',async()=>{
+  const onRank=jest.fn();
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve});
+  mockRpc.mockImplementation(async (rpc:string)=>{
+    if(rpc==='save_note')await gate;
+    return {data:{status:'ok'},error:null};
+  });
+  const sheet=await open(filmA,{onRank});
+  await fireEvent.press(await sheet.findByRole('button',{name:'bingd review'}));
+  await fireEvent.changeText(sheet.note(),'Review');
+  await fireEvent.press(sheet.getByText('Save review'));
+  await fireEvent.press(sheet.bucket('I liked it'));
+  try {
+    await waitFor(()=>expect(callsTo('save_note')).toHaveLength(1));
+    expect(sheet.getByRole('button',{name:'Private note'})).toBeDisabled();
+    expect(sheet.getByRole('button',{name:'bingd review'})).toBeDisabled();
+    expect(onRank).not.toHaveBeenCalled();
+  } finally {await act(async()=>{release()});}
+  await waitFor(()=>expect(onRank).toHaveBeenCalledTimes(1));
+  expect(callsTo('log_title')).toHaveLength(1);
+});
+
+(HONEY_LOG?it:it.skip)('Preview 20 Back cannot lose a delayed refusal on an existing ranking',async()=>{
+  const onClose=jest.fn();
+  stubReads({bucket:'loved',note:'prior',note_visibility:'private',note_updated_at:'v1'},{bucket:'loved'});
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve});
+  mockRpc.mockImplementation(async()=>{
+    await gate;
+    return {data:null,error:{code:'22023',message:'Writing refused'}};
+  });
+  const sheet=await open(filmA,{onClose});
+  await sheet.openNotes();
+  await fireEvent.changeText(sheet.note(),'recover me');
+  const prompt=jest.spyOn(Alert,'alert').mockImplementation(()=>{});
+  try{
+    await fireEvent.press(sheet.getByText('Save private note'));
+    await fireEvent.press(sheet.getByLabelText('Close'));
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async()=>{release()});
+    await waitFor(()=>expect(prompt.mock.calls[0]?.[0]).toBe('Writing not confirmed'));
+    expect(onClose).not.toHaveBeenCalled();
+    await sheet.openNotes();
+    expect(sheet.note().props.value).toBe('recover me');
+    mockRpc.mockResolvedValue({data:{status:'ok'},error:null});
+    await fireEvent.press(sheet.getByText('Save private note'));
+    await fireEvent.press(sheet.getByLabelText('Close'));
+    await waitFor(()=>expect(onClose).toHaveBeenCalledTimes(1));
+    expect(callsTo('save_note')).toHaveLength(2);
+    expect(callsTo('log_title')).toHaveLength(0);
+  } finally {release();prompt.mockRestore()}
 });

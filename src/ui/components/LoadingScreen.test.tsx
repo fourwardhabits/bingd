@@ -1,5 +1,7 @@
 import { render } from '@testing-library/react-native';
 
+import { PALETTES } from '../tokens/palettes';
+import { HONEY } from '../tokens/wine';
 import { LoadingScreen } from './LoadingScreen';
 import { SkeletonRow } from './SkeletonRow';
 
@@ -9,6 +11,15 @@ describe('LoadingScreen', () => {
     // has replaced the whole page and said nothing about why.
     const view = await render(<LoadingScreen />);
     expect(view.getByRole('progressbar')).toBeTruthy();
+  });
+
+  it('uses the launch artwork only in the new layout', async () => {
+    const view = await render(<LoadingScreen />);
+    const mark = view.queryByTestId('launch-symbol', { includeHiddenElements: true });
+    expect(Boolean(mark)).toBe(HONEY);
+    if (HONEY) {
+      expect(view.getByRole('progressbar')).toHaveStyle({ backgroundColor: PALETTES.mastheadLight.role.symbol });
+    }
   });
 
   it('uses the reason for the wait as its label when there is one', async () => {

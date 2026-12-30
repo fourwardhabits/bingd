@@ -75,7 +75,7 @@ export function ImportIntro({
     <View style={styles.block} testID={`import-intro-${provider}`}>
       <ProviderLogo provider={provider} size={theme.layout.icon.lg} />
       <View style={styles.words}>
-        <Text variant="title1" accessibilityRole="header">
+        <Text variant="title1" heading="page" accessibilityRole="header">
           {copy.title}
         </Text>
         <Text variant="body" tone="secondary">

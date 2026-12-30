@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
-import type { Bucket } from '@/features/collection/score';
+import { type Bucket } from '@/features/collection/score';
 import {
   ENGAGEMENT_EDGE,
   EngagementRow,
@@ -11,10 +11,12 @@ import {
   ReactionSummary,
   ScoreBadge,
   SpoilerNote,
+  Text,
   type ActivityReaction,
 } from '@/ui/components';
 import { FEED_SAVE_LABELS, type PosterTile } from '@/ui/components/PosterWall';
-import { paperAlpha, theme } from '@/ui/tokens';
+import { paperAlpha, theme, createThemedStyles, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 import { artworkHeight, type FeedArtwork } from './feed-artwork';
 import { FeedHeadline } from './FeedHeadline';
@@ -59,7 +61,13 @@ export type FeedCardProps = {
    * The review the actor chose to publish with this activity — `public_notes`, which only
    * ever returns a note its author shared. Never a comment, which is somebody else's remark.
    */
-  review?: { text: string; hasSpoilers: boolean; masked: boolean } | null;
+  review?: {
+    text: string;
+    hasSpoilers: boolean;
+    masked: boolean;
+    /** Which review and who is reading, so a reveal is remembered for them (B1225). */
+    identity?: { viewerId?: string | null; kind: 'review'; id?: string | null } | null;
+  } | null;
   onPressTitle: () => void;
   reaction: ActivityReaction;
   onPressComments?: () => void;
@@ -88,6 +96,7 @@ export type FeedCardProps = {
    * would act on the representative title alone (founder, 2026-11-19); the card draws
    * neither beside a rail in any case.
    */
+  awardRail?: React.ReactNode;
   rail?: {
     total: number;
     tiles: PosterTile[];
@@ -162,10 +171,13 @@ export function FeedCard({
   saved = false,
   onPressShare,
   leading = false,
+  awardRail,
   rail = null,
   actions = true,
 }: FeedCardProps) {
-  const grouped = rail != null;
+  const styles = useStyles();
+  const grouped = rail != null || awardRail != null;
+  const rowSave = HONEY && actions === true && !grouped && onPressSave != null;
   /**
    * A group names its newest title and keeps "+ N more" (or "and N more") as the link to
    * the complete list, never a bare count such as "ranked 16 titles" (founder, 2026-11-22).
@@ -176,12 +188,47 @@ export function FeedCard({
   const artworkWidth = feedCardContentWidth(width);
   // With no artwork anywhere the frame holds only the initials, so it takes the compact
   // height: a tall panel of Parchment is space spent on nothing.
-  const height = artwork.treatment === 'none' ? NO_ARTWORK_HEIGHT : artworkHeight(artworkWidth);
+  const height =
+    artwork.treatment === 'none'
+      ? HONEY
+        ? COMPACT_NO_ARTWORK_HEIGHT
+        : NO_ARTWORK_HEIGHT
+      : artworkHeight(artworkWidth);
   const posterHeight = height - theme.space[3] * 2;
   const posterWidth = Math.round((posterHeight * 2) / 3);
-  const subline = (grouped ? [timeLabel] : [timeLabel, watchLabel, metadata])
+  /**
+   * **§68 A5, new layout: the score beside the byline, the details under the art.** A single
+   * title's post reads actor and film, then time and watch number, with one large score to
+   * the right; year, certificate, runtime and genres move under the artwork, which nothing
+   * covers. The minimal layout keeps everything on the line under the headline.
+   */
+  /**
+   * **P17 (owner review): the one score is on the hero, at its top right**, the filled badge
+   * every row draws, so the byline above has the card's whole width and never shares it.
+   * The beside-the-byline readout (§68 A5) is retired from the card.
+   */
+  const scoreOnHero = HONEY && !grouped && score != null;
+  const detailsBelow = HONEY && !grouped;
+  const subline = (
+    grouped
+      ? [timeLabel]
+      : detailsBelow
+        ? [timeLabel, watchLabel]
+        : [timeLabel, watchLabel, metadata]
+  )
     .filter(Boolean)
     .join(' · ');
+  const details = detailsBelow ? [year, metadata].filter(Boolean).join(' · ') : '';
+
+  const light = useTheme().scheme === 'light';
+  const reviewFirst = detailsBelow && light && !!review;
+  const detailLine = details ? (
+    <View style={styles.inset} testID="feed-card-details">
+      <Text variant="footnote" tone="secondary">
+        {details}
+      </Text>
+    </View>
+  ) : null;
 
   const canReact = reaction.canReact !== false;
   const mine = canReact ? (reaction.mineGlyph ?? null) : null;
@@ -199,27 +246,29 @@ export function FeedCard({
       testID="feed-card"
     >
       {/* 1. Who did what, and when. */}
-      <View style={styles.inset}>
-        <FeedHeadline
-          actorName={actorName}
-          actorAvatarUri={actorAvatarUri}
-          onPressActor={onPressActor}
-          verb={verb}
-          filmName={filmName}
-          year={year}
-          onPressTitle={onPressTitle}
-          companions={companions}
-          onPressCompanions={onPressCompanions}
-          grouped={grouped}
-          tailAction={tailAction}
-          tail={tail}
-          subline={subline}
-          fontScale={fontScale}
-        />
+      <View style={styles.inset} testID="feed-card-head">
+          <FeedHeadline
+            actorName={actorName}
+            actorAvatarUri={actorAvatarUri}
+            onPressActor={onPressActor}
+            verb={verb}
+            filmName={filmName}
+            // The year moves under the art with the other details (§68 A5).
+            year={detailsBelow ? null : year}
+            onPressTitle={onPressTitle}
+            companions={companions}
+            onPressCompanions={onPressCompanions}
+            grouped={grouped}
+            tailAction={tailAction}
+            tail={tail}
+            subline={subline}
+            sublineWraps={HONEY}
+            fontScale={fontScale}
+          />
       </View>
 
       {/* 2 and 3. The artwork, and the score on it — or, for a group, its posters. */}
-      {rail ? (
+      {awardRail ?? (rail ? (
         <View testID="feed-card-rail">
           <PosterRail
             label={`${actorName}'s ${rail.total} titles`}
@@ -236,7 +285,7 @@ export function FeedCard({
         <View style={[styles.artwork, { height }]} testID="feed-card-hero">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={[filmName, year, score != null ? null : metadata]
+            accessibilityLabel={[filmName, year, score != null || reviewFirst ? null : metadata]
               .filter(Boolean)
               .join(', ')}
             accessibilityHint="Opens the title"
@@ -280,15 +329,30 @@ export function FeedCard({
               </>
             )}
             <View pointerEvents="none" style={styles.artworkHairline} />
-            {score != null ? (
+            {scoreOnHero && score != null ? (
+              /**
+               * P17: the filled score badge on the image's upper right, ringed in the page
+               * colour so it reads on pale art and dark art alike; on the compact panel of a
+               * title with no artwork, at the same corner. Drawn once. The bookmark is in the
+               * action row in this layout, or, where it is not, at the hero's lower right.
+               */
+              <View style={styles.scoreCorner} pointerEvents="none" testID="feed-card-score">
+                <View style={styles.heroScoreRing}>
+                  <ScoreBadge score={score} bucket={bucket} size="md" />
+                </View>
+              </View>
+            ) : score != null ? (
               <View style={styles.scoreRing} pointerEvents="none" testID="feed-card-score">
                 <ScoreBadge score={score} bucket={bucket} size="detail" />
               </View>
             ) : null}
           </Pressable>
           {/* Beside the artwork's press, not inside it, so it can never open the title. */}
-          {onPressSave ? (
-            <View style={styles.heroSave} pointerEvents="box-none">
+          {onPressSave && !rowSave ? (
+            <View
+              style={[styles.heroSave, scoreOnHero && styles.heroSaveBelow]}
+              pointerEvents="box-none"
+            >
               <PosterSaveButton
                 saved={saved}
                 title={filmName}
@@ -299,20 +363,24 @@ export function FeedCard({
             </View>
           ) : null}
         </View>
-      )}
+      ))}
 
-      {/* 4. The review the actor published, prominently — or nothing at all. */}
+      {/* The cover stays in the review's reading position, even after a reveal. */}
+      {reviewFirst ? null : detailLine}
       {review && !grouped ? (
         <View style={styles.review}>
           <SpoilerNote
             text={review.text}
             hasSpoilers={review.hasSpoilers}
             masked={review.masked}
+            identity={review.identity}
             numberOfLines={3}
             titleForLabel={title}
           />
         </View>
       ) : null}
+
+      {reviewFirst ? detailLine : null}
 
       {/*
        * 5. One social area: the reaction summary, then the actions. The summary sits on
@@ -370,6 +438,9 @@ export function FeedCard({
               onPressComments={onPressComments}
               commentCount={commentCount}
               onPressShare={grouped ? undefined : onPressShare}
+              onPressSave={rowSave ? onPressSave : undefined}
+              saved={saved}
+              iconOnly={HONEY || rowSave}
               style={styles.actions}
               spreadInset={FEED_CARD.inset}
               testID="feed-card"
@@ -400,6 +471,11 @@ export function reactionCountLabel(count: number) {
 
 /** The frame for a title with no artwork at all: a 64×96 initials poster and the score. */
 const NO_ARTWORK_HEIGHT = 120;
+/**
+ * P17, new layout: a post with no artwork at all is a compact panel (the initials poster at
+ * 48 × 72 and the score in its corner) rather than 120pt of empty frame.
+ */
+export const COMPACT_NO_ARTWORK_HEIGHT = 96;
 
 /** The artwork's corners: the control radius, one step inside the card's 12, so the two nest. */
 const ARTWORK_RADIUS = theme.radius.control;
@@ -410,7 +486,7 @@ const ARTWORK_RADIUS = theme.radius.control;
  */
 const CORNER_INSET = theme.space[3];
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   /**
    * The card's own rhythm: 12pt from its outline to the headline, 12pt between blocks. The
    * actions close it with no padding below: their 44pt columns centre the labels, which
@@ -427,7 +503,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: theme.surface.sunken,
   },
-  wash: { backgroundColor: paperAlpha(0.28) },
+  // The page colour, whichever appearance: the curtain fades into the page, never black.
+  wash: { backgroundColor: theme.fade(HONEY ? 0.4 : 0.28) },
   posterSlot: {
     position: 'absolute',
     top: theme.space[3],
@@ -441,9 +518,10 @@ const styles = StyleSheet.create({
     borderRadius: ARTWORK_RADIUS,
   },
   /**
-   * The score on the artwork: the Maroon circle with a thin Paper ring, which is what
+   * The score on the artwork: the Maroon badge with a thin Paper ring, which is what
    * keeps it legible on a dark frame and a pale one alike. Bottom-right, 12pt in, at 48pt.
    */
+  scoreCorner: { position: 'absolute', top: CORNER_INSET, right: CORNER_INSET },
   scoreRing: {
     position: 'absolute',
     right: CORNER_INSET,
@@ -461,6 +539,14 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: CORNER_INSET - theme.space[1],
     right: CORNER_INSET - theme.space[1],
+  },
+  // With the score in the upper corner, a bookmark that is not in the row sits below it.
+  heroSaveBelow: { top: undefined, bottom: CORNER_INSET - theme.space[1] },
+  // The page colour as a 2pt ring: Cream round Maroon on Light, Garnet round Cream on Dark.
+  heroScoreRing: {
+    padding: 2,
+    borderRadius: 12,
+    backgroundColor: theme.surface.base,
   },
   review: { paddingHorizontal: FEED_CARD.inset },
   /**
@@ -483,4 +569,4 @@ const styles = StyleSheet.create({
    */
   actions: { paddingHorizontal: ENGAGEMENT_EDGE },
   pressed: { opacity: 0.7 },
-});
+}));

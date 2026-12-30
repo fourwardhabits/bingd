@@ -1,7 +1,7 @@
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Avatar, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 
 import type { MentionCandidate } from './use-mentions';
 
@@ -48,6 +48,7 @@ export type MentionSuggestionsProps = {
 };
 
 export function MentionSuggestions({ candidates, loading, onChoose }: MentionSuggestionsProps) {
+  const styles = useStyles();
   // Nothing while the first fragment is in flight either: a spinner over a keyboard for
   // one round trip is motion nobody asked for, and the rows arrive on their own.
   if (candidates.length === 0) {
@@ -89,7 +90,7 @@ export function MentionSuggestions({ candidates, loading, onChoose }: MentionSug
 /** Four rows, which is as much of the screen as a transient strip may take. */
 const ROW_HEIGHT = theme.layout.minTapTarget;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   wrap: {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: theme.border.hairline,
@@ -111,4 +112,4 @@ const styles = StyleSheet.create({
   // The same value the comment rows above it press to, so the strip is visibly the
   // same surface rather than a different control that happens to be nearby.
   pressed: { opacity: 0.7 },
-});
+}));

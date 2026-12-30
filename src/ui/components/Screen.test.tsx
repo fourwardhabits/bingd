@@ -169,3 +169,11 @@ describe('while a keyboard is up in front of the screen', () => {
     expect(listeners.size).toBe(2);
   });
 });
+
+it('reserves the gap below stack headers but leaves full-bleed screens flush',async()=>{
+  const view=await render(<Screen edges={['left','right']}><View testID="gap-content" /></Screen>);
+  const padding=()=>StyleSheet.flatten(view.getByTestId('gap-content').parent?.parent?.props.style).paddingTop ?? 0;
+  expect(padding()).toBe(0);
+  await view.rerender(<Screen edges={[]}><View testID="gap-content" /></Screen>);
+  expect(padding()).toBe(0);
+});

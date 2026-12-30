@@ -87,9 +87,9 @@ export function invalidateAfterCollectionChange(
   // ranked, so a shelf still showing it is showing something the server has deleted.
   invalidate(['profile-watchlist', userId]);
 
-  // The title page: the catalogue half and, by prefix, the personal half at
-  // `[...title(id), 'personal', userId]`.
-  invalidate(queryKeys.title(mediaItemId));
+  // A log changes the viewer's position, watch state and writing. The catalogue
+  // metadata is unchanged and has its own enrichment and refresh paths.
+  invalidate([...queryKeys.title(mediaItemId), 'personal', userId]);
   invalidate(queryKeys.logState(userId, mediaItemId));
 
   /**
@@ -107,6 +107,15 @@ export function invalidateAfterCollectionChange(
    */
   invalidate(queryKeys.watchHistory(userId, mediaItemId));
   invalidate(queryKeys.watchCount(userId, mediaItemId));
+
+  /**
+   * **Search's On Repeat shelf** (§65.2 #03), which counts this reader's watch events: a
+   * rewatch can put a title on it, and removing a viewing or a whole log can take one off.
+   * Its `staleTime` is five minutes, so without this the shelf kept its old answer for that
+   * long after the change (L1j). This reader's shelf only; the catalogue shelves read
+   * nothing a collection change moves and are left alone.
+   */
+  invalidate(queryKeys.searchCategory('on-repeat', userId));
 
   /**
    * The yearly goal, which from T4 counts watch events rather than one cached date.
@@ -383,10 +392,21 @@ export function invalidateAfterImport(queryClient: QueryClient) {
   ]) {
     void queryClient.invalidateQueries({ queryKey: [prefix] });
   }
+  // An import adds watches by the hundred, so Search's On Repeat shelf (§65.2 #03) can
+  // change for whoever is signed in. By its own prefix: the catalogue shelves beside it
+  // under `['search', 'category']` read nothing an import moves (L1j).
+  void queryClient.invalidateQueries({ queryKey: ['search', 'category', 'on-repeat'] });
 }
 
-export function invalidateAfterWatchlistChange(queryClient: QueryClient, userId: string) {
-  void queryClient.invalidateQueries({
+export function invalidateAfterWatchlistChange(
+  queryClient: QueryClient,
+  userId: string,
+): Promise<void> {
+  /**
+   * Returned (B1225 WX2), so a bookmark can hold its next tap until the watchlist it decides
+   * from has been read again. A caller that ignores it is unchanged.
+   */
+  const watchlist = queryClient.invalidateQueries({
     queryKey: [...queryKeys.collection(userId), 'watchlist'],
   });
 
@@ -428,5 +448,37 @@ export function invalidateAfterWatchlistChange(queryClient: QueryClient, userId:
    */
   void queryClient.invalidateQueries({ queryKey: ['profile-watchlist', userId] });
 
+  /**
+   * **The rails and the open View all sheet** (B1225 W, 20261225000100).
+   *
+   * A removal inside a session's open window now takes the title out of its post, and a
+   * re-add inside it puts the title back, without the post moving. A rail is keyed by the
+   * post's count and session version, and a remove-then-restore can come back to a key
+   * already cached with other members, so the reader's own rails are re-read here rather
+   * than trusted to their key. The sheet is mounted only while open and reads with
+   * `staleTime: 0`, so this costs one read when it is open and none when it is not.
+   */
+  void queryClient.invalidateQueries({ queryKey: ['feed-group-previews', userId] });
+  void queryClient.invalidateQueries({ queryKey: ['watchlist-group'] });
+
+  /**
+   * **This reader's own title pages, and the activity pages they have open** (B1225 WX2).
+   * The title page reads its bookmark from `['title', id, 'personal', reader]`, which is not
+   * under the collection key, so a removal from the Feed left a reopened title saying
+   * "saved". Only this reader's personal reads, never a title row or another account's; an
+   * open one is read again. `['activity-event', reader, id]` can be a post this write just
+   * corrected or emptied.
+   */
+  void queryClient.invalidateQueries({
+    predicate: (query) =>
+      query.queryKey[0] === 'title' &&
+      query.queryKey[2] === 'personal' &&
+      query.queryKey[3] === userId,
+  });
+  void queryClient.invalidateQueries({ queryKey: ['activity-event', userId] });
+  // Every list's rows (B1225 C): each carries this reader's own bookmark, `viewer_watchlisted`.
+  void queryClient.invalidateQueries({ queryKey: ['list-items'] });
+
   invalidateAwards(queryClient, userId);
+  return watchlist;
 }

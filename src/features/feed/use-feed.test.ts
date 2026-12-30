@@ -6,6 +6,7 @@ import { feedItems, FEED_PAGE_SIZE, useActorActivity, useFeed } from './use-feed
 
 let mockFeedRows: unknown[] = [];
 let mockNoteRows: unknown[] = [];
+let mockWatchTagRows: unknown[] = [];
 let mockNoteError: unknown = null;
 /** `follow_activity_people`'s answer: who a follow story is about, for *this* viewer. */
 let mockFollowPeopleRows: unknown[] = [];
@@ -22,6 +23,8 @@ let mockScoreRows: unknown[] | null = [];
 let mockScoreError: unknown = null;
 /** `feed_watch_scores`' answer (20261014000100); `null` is a failed read. */
 let mockWatchScoreRows: unknown[] | null = [];
+/** `watch_reviews_for_posts`' answer (20261218000100); `null` is a server without it. */
+let mockWatchReviewRows: unknown[] | null = null;
 const rpcCalls: { name: string; args: Record<string, unknown> }[] = [];
 /**
  * Every `.order()` the feed asks for, per table.
@@ -73,6 +76,13 @@ jest.mock('@/lib/supabase', () => ({
           error: mockFollowPeopleError,
         });
       }
+      if (name === 'watch_reviews_for_posts') {
+        return Promise.resolve(
+          mockWatchReviewRows
+            ? { data: mockWatchReviewRows, error: null }
+            : { data: null, error: { code: 'PGRST202', message: 'no such function' } },
+        );
+      }
       if (name === 'feed_watch_scores') {
         return Promise.resolve(
           mockWatchScoreRows
@@ -99,6 +109,7 @@ jest.mock('@/lib/supabase', () => ({
         if (table === 'follows') {
           return Promise.resolve({ data: [{ followee_id: 'friend' }], error: null });
         }
+        if (table === 'watch_tags') return Promise.resolve({ data: mockWatchTagRows, error: null });
         if (table !== 'feed_events') return Promise.resolve({ data: [], error: null });
         mockFeedReads.push(read);
         const next = mockFeedQueue.shift();
@@ -215,8 +226,10 @@ const only = async () => {
 
 beforeEach(() => {
   mockWatchScoreRows = [];
+  mockWatchReviewRows = null;
   mockFeedRows = [];
   mockNoteRows = [];
+  mockWatchTagRows = [];
   mockNoteError = null;
   mockFollowPeopleRows = [];
   mockFollowPeopleError = null;
@@ -1404,6 +1417,69 @@ describe('follow stories', () => {
     expect(items.find((i) => i.id === 'watch-1')?.rankedCount).toBeNull();
   });
 
+  /**
+   * **A grouped post that manual removals emptied is not drawn** (B1225 W, 20261225000100).
+   *
+   * A removal inside a session's open window takes the title out of its post; the last one
+   * leaves the post with no member. The server keeps the row, for its conversation and its
+   * deep link, and marks it `empty` with a count of 0. The Feed and the profile's Recent
+   * activity read through the same page reader, and that reader drops it. Both marks are
+   * required: a count above zero is drawn whatever the flag says.
+   */
+  it('drops a grouped post that manual removals emptied, and keeps every other post', async () => {
+    mockFeedRows = [
+      event({
+        id: 'emptied-watch',
+        type: 'watchlist_added',
+        payload: { count: 0, empty: true, session: true },
+      }),
+      event({
+        id: 'emptied-session',
+        type: 'ranking_batch',
+        payload: { count: 0, empty: true, session: true },
+      }),
+      event({ id: 'watch-2', type: 'watchlist_added', payload: { count: 2, session: true } }),
+      event({ id: 'flag-only', type: 'watchlist_added', payload: { count: 1, empty: true } }),
+      event({ id: 'legacy-1', type: 'watchlist_added', payload: {} }),
+      event({ id: 'ranked-1', type: 'title_ranked' }),
+    ];
+
+    const ids = (await load()).map((i) => i.id);
+
+    expect(ids).not.toContain('emptied-watch');
+    expect(ids).not.toContain('emptied-session');
+    expect(ids).toEqual(expect.arrayContaining(['watch-2', 'flag-only', 'legacy-1', 'ranked-1']));
+  });
+
+  /**
+   * **And the page boundary does not move** (B1225 W). The cursor is taken from the raw
+   * rows before anything is dropped, so a page that was all emptied posts is read past,
+   * from its last raw row, rather than served again or ending the feed.
+   */
+  it('a page that manual removals emptied whole is read past from its last raw row', async () => {
+    const emptied = Array.from({ length: FEED_PAGE_SIZE }, (_, n) =>
+      event({
+        id: `emptied-${n}`,
+        type: 'watchlist_added',
+        payload: { count: 0, empty: true, session: true },
+      }),
+    );
+    mockFeedQueue = [
+      { rows: emptied },
+      { rows: [event({ id: 'after-emptied', type: 'title_ranked' })] },
+    ];
+    const start = mockFeedReads.length;
+
+    const items = await load();
+
+    const reads = mockFeedReads.slice(start);
+    expect(items.map((i) => i.id)).toEqual(['after-emptied']);
+    expect(reads).toHaveLength(2);
+    expect(reads[0]?.limit).toBe(FEED_PAGE_SIZE);
+    expect(reads[0]?.or).toBeNull();
+    expect(reads[1]?.or).toEqual(expect.stringContaining(`emptied-${FEED_PAGE_SIZE - 1}`));
+  });
+
   it('a refetch after the post grows shows the new count on the same post, in the same place', async () => {
     const grown = (count: number) => [
       event({ id: 'newer', type: 'title_ranked', created_at: '2026-11-15T10:20:00Z' }),
@@ -1591,6 +1667,119 @@ describe('a rewatch keeps each post at its own viewing', () => {
     expect(rpcCalls.filter((call) => call.name === 'feed_watch_scores')).toHaveLength(1);
   });
 
+  it('does not copy a title-level review from Watch 1 to a new rewatch post', async () => {
+    mockFeedRows = [posted('post-2', 8.5, 'loved', 'w2'), posted('post-1', 8.0, 'loved')];
+    mockNoteRows = [
+      {
+        user_id: 'user-1',
+        media_item_id: 'film-1',
+        note: 'Review from the first viewing.',
+        has_spoilers: true,
+      },
+    ];
+    mockWatchScoreRows = [
+      { event_id: 'post-1', score: '8.0', bucket: 'loved', watch_number: null },
+      { event_id: 'post-2', score: '8.5', bucket: 'loved', watch_number: 2 },
+    ];
+
+    const byId = new Map((await load()).map((item) => [item.id, item]));
+    expect(byId.get('post-1')?.note).toEqual({
+      text: 'Review from the first viewing.',
+      hasSpoilers: true,
+    });
+    expect(byId.get('post-2')).toMatchObject({ watchNumber: 2, score: 8.5, isRewatch: true });
+    expect(byId.get('post-2')?.note).toBeNull();
+  });
+
+  it('shows B its own shared review and A the title review (B403R)', async () => {
+    mockFeedRows = [posted('post-2', 9.1, 'loved', 'w2'), posted('post-1', 10, 'loved')];
+    mockNoteRows = [
+      { user_id: 'user-1', media_item_id: 'film-1', note: 'A: the ending', has_spoilers: true },
+    ];
+    mockWatchReviewRows = [
+      { event_id: 'post-2', watch_event_id: 'w2', note: 'B: kinder second time', has_spoilers: false },
+    ];
+
+    const byId = new Map((await load()).map((item) => [item.id, item]));
+    expect(byId.get('post-1')?.note).toEqual({ text: 'A: the ending', hasSpoilers: true });
+    expect(byId.get('post-2')?.note).toEqual({ text: 'B: kinder second time', hasSpoilers: false });
+    const asked = rpcCalls.find((call) => call.name === 'watch_reviews_for_posts');
+    // One read for the page's posts of one viewing: the rewatch's and the first ranking's.
+    expect(asked?.args).toEqual({ p_event_ids: ['post-2', 'post-1'] });
+  });
+
+  it('shows no text on a rewatch post whose viewing is private (C)', async () => {
+    mockFeedRows = [posted('post-3', 9.1, 'loved', 'w3'), posted('post-1', 10, 'loved')];
+    mockNoteRows = [
+      { user_id: 'user-1', media_item_id: 'film-1', note: 'A: the ending', has_spoilers: true },
+    ];
+    // The server answers public viewings only: C is not in its answer.
+    mockWatchReviewRows = [];
+
+    const byId = new Map((await load()).map((item) => [item.id, item]));
+    expect(byId.get('post-3')?.note).toBeNull();
+    expect(byId.get('post-1')?.note?.text).toBe('A: the ending');
+  });
+
+  it('shows a shared first viewing’s review on the first post, when there is no title review', async () => {
+    mockFeedRows = [posted('post-2', 9.1, 'loved', 'w2'), posted('post-1', 10, 'loved')];
+    mockNoteRows = [];
+    mockWatchReviewRows = [
+      { event_id: 'post-1', watch_event_id: 'w1', note: 'First: shared', has_spoilers: true },
+      { event_id: 'post-2', watch_event_id: 'w2', note: 'B: kinder second time', has_spoilers: false },
+    ];
+
+    const byId = new Map((await load()).map((item) => [item.id, item]));
+    expect(byId.get('post-1')?.note).toEqual({ text: 'First: shared', hasSpoilers: true });
+    expect(byId.get('post-2')?.note?.text).toBe('B: kinder second time');
+    // One batched read for the page's ranking posts.
+    const asked = rpcCalls.filter((call) => call.name === 'watch_reviews_for_posts');
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.args).toEqual({ p_event_ids: ['post-2', 'post-1'] });
+  });
+
+  it('never puts a watch review over the title review on the first post', async () => {
+    mockFeedRows = [posted('post-1', 10, 'loved')];
+    mockNoteRows = [
+      { user_id: 'user-1', media_item_id: 'film-1', note: 'A: the ending', has_spoilers: true },
+    ];
+    mockWatchReviewRows = [
+      { event_id: 'post-1', watch_event_id: 'w1', note: 'First: shared', has_spoilers: false },
+    ];
+
+    const keptTitleReview = await only();
+    expect(keptTitleReview.note).toEqual({ text: 'A: the ending', hasSpoilers: true });
+    // It keeps the title's review, so it keeps that review's name, not the viewing's (B1225).
+    expect(keptTitleReview.noteId).not.toBe('w1');
+  });
+
+  it('keeps public watch tags on the first post and gives none to the rewatch post', async () => {
+    mockFeedRows = [posted('post-2', 8.5, 'loved', 'w2'), posted('post-1', 8.0, 'loved')];
+    mockWatchTagRows = [
+      { tagger_id: 'user-1', media_item_id: 'film-1', profiles: { display_name: 'Anna', username: 'anna' } },
+    ];
+    mockWatchScoreRows = [
+      { event_id: 'post-1', score: '8.0', bucket: 'loved', watch_number: null },
+      { event_id: 'post-2', score: '8.5', bucket: 'loved', watch_number: 2 },
+    ];
+
+    const byId = new Map((await load()).map((item) => [item.id, item]));
+    expect(byId.get('post-1')?.companions).toEqual([expect.stringMatching(/anna/i)]);
+    expect(byId.get('post-2')?.companions).toEqual([]);
+  });
+
+  it('does not borrow the review even if the optional watch-score lookup fails', async () => {
+    mockFeedRows = [posted('post-2', 8.5, 'loved', 'w2')];
+    mockWatchScoreRows = null;
+    mockNoteRows = [
+      { user_id: 'user-1', media_item_id: 'film-1', note: 'Old review', has_spoilers: false },
+    ];
+
+    const item = await only();
+    expect(item).toMatchObject({ isRewatch: true, score: 8.5, watchNumber: null, note: null });
+    expect(rpcCalls.find((call) => call.name === 'public_notes')).toBeUndefined();
+  });
+
   it('keeps the posted score, and no watch line, when the watch read fails', async () => {
     mockFeedRows = [posted('post-2', 8.3, 'loved', 'w2')];
     mockScoreRows = [current];
@@ -1605,6 +1794,35 @@ describe('a rewatch keeps each post at its own viewing', () => {
       { event_id: 'post-2', score: '8.3', bucket: 'loved', watch_number: 2 },
     ];
     expect(await load()).toHaveLength(2);
+  });
+
+  /**
+   * B401 R preservation (GREEN on f71b42c): a backdated viewing may renumber the original
+   * post's watch, but the review stays where it was published. Only a post marked as a
+   * rewatch (`payload.again`) gives the review up; an ordinal never decides it. #400's
+   * legacy watch-number guard fails this.
+   */
+  it('keeps the review on the original post when a backdated watch renumbers it', async () => {
+    mockFeedRows = [
+      event({
+        id: 'post-1',
+        payload: { position: 1, category: 'movies', bucket: 'loved', score: 9.0, watch_event_id: 'w1' },
+      }),
+    ];
+    mockNoteRows = [
+      {
+        user_id: 'user-1',
+        media_item_id: 'film-1',
+        note: 'Review from the first viewing.',
+        has_spoilers: true,
+      },
+    ];
+    mockWatchScoreRows = [{ event_id: 'post-1', score: '9.0', bucket: 'loved', watch_number: 2 }];
+
+    expect(await only()).toMatchObject({
+      watchNumber: 2,
+      note: { text: 'Review from the first viewing.', hasSpoilers: true },
+    });
   });
 });
 

@@ -1,3 +1,4 @@
+import { WatchWriting } from '../collection/WatchWriting';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
@@ -9,7 +10,7 @@ import type { TitleNote } from '@/features/collection/use-title-note';
 import { taggableWith, type Person } from '@/features/collection/use-companions';
 import { WatchDatePicker } from '@/features/collection/WatchDatePicker';
 import { EDIT_ICON_NAME, SheetRow, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles } from '@/ui/tokens';
 
 import { clampWatchNote, watchNoteLength } from './watch-history';
 
@@ -42,11 +43,20 @@ export type WatchDetailsNote =
        * this watch, owner-only — they ask Save to publish a copy of it as the title's
        * review, with this spoiler flag. Off whenever the editor opens.
        */
+      /** Said in place of the claims when this watch cannot be shared (B403R). */
+      privateHint?: string;
       share?: {
         visibility: NoteVisibility;
         spoilers: boolean;
         onVisibility: (next: NoteVisibility) => void;
         onSpoilers: (next: boolean) => void;
+        /**
+         * The claims stay usable while `disabled` freezes the rest (B1225): a watch already
+         * saved keeps its sharing the reader's to choose. Absent, they follow `disabled`.
+         */
+        enabled?: boolean;
+        /** Said in place of the usual caption, when the usual one would not be true (B1225). */
+        caption?: string;
       };
     };
 
@@ -54,8 +64,8 @@ export type WatchDetailsNote =
 export function watchShareCaption(visibility: NoteVisibility, spoilers: boolean): string {
   if (visibility === 'private') return 'Only you see this note.';
   return spoilers
-    ? 'Save also shares it as your review, hidden from people who haven’t seen it until they tap. This watch’s note stays private.'
-    : 'Save also shares it as your review of this title. This watch’s note stays private.';
+    ? 'Save shares it as your review of this watch, hidden from every other reader until they tap Show.'
+    : 'Save shares it as your review of this watch. Your other reviews stay as they are.';
 }
 
 export type WatchDetailsRowsProps = {
@@ -86,6 +96,15 @@ export type WatchDetailsRowsProps = {
    * without a word; shutting the controls means nothing can be.
    */
   disabled?: boolean;
+  /** The row open when the editor opens: the Note, for a card's *Share as a review*. */
+  initialOpen?: 'who' | 'note' | 'date';
+  /**
+   * **The log page's rows** (P17, new layout; Log another watch): *Watch date · Watched with ·
+   * Note · Share as review*, ruled between the gutters, with the share claims as their own
+   * row rather than inside the note. The watch-history editor keeps its own order.
+   */
+  context?: string;
+  layout?: 'log';
 };
 
 type Open = 'who' | 'note' | 'date' | null;
@@ -122,11 +141,19 @@ export function WatchDetailsRows({
   note,
   ruled = true,
   disabled = false,
+  initialOpen,
+  context,
+  layout,
 }: WatchDetailsRowsProps) {
-  const [open, setOpen] = useState<Open>(null);
+  const log = layout === 'log';
+  const styles = useStyles();
+  const [open, setOpen] = useState<Open>(initialOpen ?? null);
+
   const toggle = (row: Exclude<Open, null>) => setOpen((was) => (was === row ? null : row));
 
-  const selected = taggableWith(people, []).filter((person) => companionIds.includes(person.id));
+  const selected = taggableWith(people, []).filter((person) =>
+    companionIds.includes(person.id),
+  );
   const companionValue = companionIds.length
     ? companionIds.length === 1
       ? (selected[0]?.name ?? '1 person')
@@ -145,11 +172,14 @@ export function WatchDetailsRows({
         : `${words} words`
       : 'Add';
 
-  return (
-    <View style={[styles.rows, !ruled && styles.unruled]}>
+  const whoRow = (
+    <>
       <SheetRow
+        divided={log}
         icon="people-outline"
-        label="Who I watched with"
+        // P17: "Watched with" on the log page; the spoken name keeps the whole phrase.
+        label={log ? 'Watched with' : 'Who I watched with'}
+        accessibilityLabel="Who I watched with"
         value={companionValue}
         expanded={open === 'who'}
         onPress={disabled ? undefined : () => toggle('who')}
@@ -165,15 +195,26 @@ export function WatchDetailsRows({
           />
         </View>
       ) : null}
-
+    </>
+  );
+  const noteRow = (
+    <>
       <SheetRow
+        divided={log}
         icon={EDIT_ICON_NAME}
         label="Note"
         value={noteValue}
         expanded={open === 'note'}
         // Shut until the stored note and the share preference are both read, so the share
         // state is settled — and on screen — before anything typed can be saved.
-        onPress={noteLoaded && !disabled ? () => toggle('note') : undefined}
+        // A saved watch keeps its sharing reachable while its details are frozen (B1225).
+        onPress={
+          noteLoaded && (!disabled || (note.kind === 'watch' && note.share?.enabled === true))
+            ? () => {
+                toggle('note');
+              }
+            : undefined
+        }
         disabledReason={noteLoaded ? undefined : 'Loading'}
       />
       {open === 'note' && titleNote?.loaded ? (
@@ -184,12 +225,14 @@ export function WatchDetailsRows({
             onChangeText={titleNote.onChangeText}
             onBlur={() => void titleNote.flush()}
           />
-          <NoteClaims
-            visibility={titleNote.visibility}
-            spoilers={titleNote.spoilers}
-            onVisibility={titleNote.onVisibility}
-            onSpoilers={titleNote.onSpoilers}
-          />
+          {log ? null : (
+            <NoteClaims
+              visibility={titleNote.visibility}
+              spoilers={titleNote.spoilers}
+              onVisibility={titleNote.onVisibility}
+              onSpoilers={titleNote.onSpoilers}
+            />
+          )}
         </View>
       ) : null}
       {open === 'note' && note.kind === 'watch' ? (
@@ -205,14 +248,20 @@ export function WatchDetailsRows({
             // Nothing saves on blur: the editor's Save writes the watch, or Cancel drops it.
             onBlur={() => {}}
           />
-          {note.share ? (
-            <View pointerEvents={disabled ? 'none' : 'auto'} testID="watch-note-claims">
+          {note.share && !log ? (
+            <View
+              pointerEvents={disabled && note.share.enabled !== true ? 'none' : 'auto'}
+              testID="watch-note-claims"
+            >
               <NoteClaims
                 visibility={note.share.visibility}
                 spoilers={note.share.spoilers}
                 onVisibility={note.share.onVisibility}
                 onSpoilers={note.share.onSpoilers}
-                caption={watchShareCaption(note.share.visibility, note.share.spoilers)}
+                caption={
+                  note.share.caption ??
+                  watchShareCaption(note.share.visibility, note.share.spoilers)
+                }
               />
             </View>
           ) : null}
@@ -221,14 +270,21 @@ export function WatchDetailsRows({
           {!note.share || watchNoteLength(note.value) >= note.maxLength - NEAR_LIMIT ? (
             <Text variant="footnote" tone="tertiary" testID="watch-note-private-hint">
               {watchNoteLength(note.value) >= note.maxLength - NEAR_LIMIT
-                ? `Only you see this note · ${watchNoteLength(note.value)}/${note.maxLength}`
-                : 'Only you see this note'}
+                ? // The count alone while it is shared, or may be (B1225 C): never "only you".
+                  log || note.share?.visibility === 'public' || note.share?.caption != null
+                  ? `${watchNoteLength(note.value)}/${note.maxLength}`
+                  : `Only you see this note · ${watchNoteLength(note.value)}/${note.maxLength}`
+                : (note.privateHint ?? 'Only you see this note')}
             </Text>
           ) : null}
         </View>
       ) : null}
-
+    </>
+  );
+  const dateRow = (
+    <>
       <SheetRow
+        divided={log}
         icon="calendar-outline"
         label="Watch date"
         // *Earlier*, the same word as the choice that produces it (T0b).
@@ -246,11 +302,41 @@ export function WatchDetailsRows({
           />
         </View>
       ) : null}
+    </>
+  );
+
+  return (
+    <View style={[styles.rows, !ruled && styles.unruled, log && styles.logRows]}>
+      {log ? dateRow : whoRow}
+      {log ? whoRow : noteRow}
+      {!log ? (
+        dateRow
+      ) : note.kind === 'watch' ? (
+        <WatchWriting
+          maxLength={note.maxLength}
+          context={context}
+          note={note.value}
+          visibility={note.share?.visibility ?? 'private'}
+          spoilers={note.share?.spoilers ?? false}
+          allowReview={!!note.share}
+          start={initialOpen === 'note'}
+          disabledReason={disabled && !note.share?.enabled ? 'Saving' : undefined}
+          readOnly={disabled}
+          hint={note.share?.caption ?? note.privateHint}
+          onSave={(draft) => {
+            if (!disabled) note.onChangeText(clampWatchNote(draft.note, note.maxLength));
+            note.share?.onVisibility(draft.visibility);
+            note.share?.onSpoilers(draft.spoilers);
+          }}
+        />
+      ) : (
+        noteRow
+      )}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   // The log sheet's own rule above its rows.
   rows: {
     borderTopWidth: StyleSheet.hairlineWidth * 2,
@@ -258,6 +344,8 @@ const styles = StyleSheet.create({
     paddingTop: theme.space[2],
   },
   unruled: { borderTopWidth: 0, paddingTop: 0 },
+  // The log page: each row draws its own rule, so the block has none above it.
+  logRows: { borderTopWidth: 0, paddingTop: 0 },
   expanded: { paddingBottom: theme.space[2] },
   noteBox: { paddingHorizontal: theme.layout.gutter, gap: theme.space[2] },
-});
+}));

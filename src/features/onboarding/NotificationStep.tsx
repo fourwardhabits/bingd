@@ -273,7 +273,7 @@ export function NotificationStep({ onDone, hadFollow }: NotificationStepProps) {
         <View style={styles.body}>
           {state === 'granted' ? (
             <>
-              <Text variant="title1" style={styles.centre}>
+              <Text variant="title1" heading="page" accessibilityRole="header" style={styles.centre}>
                 You’re all set
               </Text>
               <Text variant="body" tone="secondary" style={styles.centre}>
@@ -286,7 +286,7 @@ export function NotificationStep({ onDone, hadFollow }: NotificationStepProps) {
                 known. It claims neither success nor failure, because at this moment
                 neither is true — registration is still running behind this sentence,
                 and `usePush` retries it on every launch where permission exists. */}
-              <Text variant="title1" style={styles.centre}>
+              <Text variant="title1" heading="page" accessibilityRole="header" style={styles.centre}>
                 Thanks
               </Text>
               <Text variant="body" tone="secondary" style={styles.centre}>
@@ -299,7 +299,7 @@ export function NotificationStep({ onDone, hadFollow }: NotificationStepProps) {
                 nothing did from the reader's side — they said yes and the OS agreed.
                 What is missing is on this end, and the inbox genuinely does still
                 work, so that is what the sentence says. */}
-              <Text variant="title1" style={styles.centre}>
+              <Text variant="title1" heading="page" accessibilityRole="header" style={styles.centre}>
                 Thanks
               </Text>
               <Text variant="body" tone="secondary" style={styles.centre}>
@@ -309,7 +309,7 @@ export function NotificationStep({ onDone, hadFollow }: NotificationStepProps) {
             </>
           ) : state === 'declined' ? (
             <>
-              <Text variant="title1" style={styles.centre}>
+              <Text variant="title1" heading="page" accessibilityRole="header" style={styles.centre}>
                 No problem
               </Text>
               <Text variant="body" tone="secondary" style={styles.centre}>
@@ -341,7 +341,7 @@ export function NotificationStep({ onDone, hadFollow }: NotificationStepProps) {
 
           {state === 'asking' || state === 'working' ? (
             <View style={styles.body}>
-              <Text variant="title1" style={styles.centre}>
+              <Text variant="title1" heading="page" accessibilityRole="header" style={styles.centre}>
                 Stay in the loop
               </Text>
               {/* The founder's copy, unchanged. Three examples rather than an exhaustive

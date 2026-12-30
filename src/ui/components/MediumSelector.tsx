@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { inkAlpha, theme } from '../tokens';
+import { INITIAL_THEME, inkAlpha, theme, createThemedStyles, useTheme, type Theme } from '../tokens';
 import { Text } from './Text';
 
 export type Medium = 'movies' | 'tv_seasons';
@@ -81,6 +81,8 @@ export type MediumSelectorProps<T extends string = Medium> = {
    * implementations of it would drift into two dialects at the next tuning pass.
    */
   size?: 'title' | 'nav' | 'section' | 'heading' | 'filter' | 'marquee';
+  /** Closed marquee label only. Its chevron remains an action. */
+  marqueeTone?: 'primary' | 'action' | 'section';
   /** What a screen reader hears after the label. Defaults to "Choose a category". */
   accessibilityHint?: string;
   testID?: string;
@@ -122,9 +124,12 @@ export function MediumSelector<T extends string = Medium>({
   options,
   labels,
   size = 'title',
+  marqueeTone = 'action',
   accessibilityHint = 'Choose a category',
   testID,
 }: MediumSelectorProps<T>) {
+  const theme = useTheme();
+  const styles = useStyles();
   const [open, setOpen] = useState(false);
   const anchored = size === 'heading' || size === 'filter' || size === 'marquee';
   /** Where the anchored menu opens: just under the control, in window coordinates. */
@@ -205,7 +210,8 @@ export function MediumSelector<T extends string = Medium>({
           {size === 'marquee' ? (
             <Text
               variant="title2"
-              tone="action"
+              tone={marqueeTone === 'section' ? 'primary' : marqueeTone}
+              heading={marqueeTone === 'section' ? 'section' : undefined}
               style={[styles.title, marqueeType(win.width)]}
               testID={testID ? `${testID}-label` : undefined}
             >
@@ -386,10 +392,16 @@ export function MediumSelector<T extends string = Medium>({
  * ink. `ViewModeToggle` reads these rather than copying them, so its selected cell and a
  * selected menu option here cannot drift apart.
  */
-export const MEDIUM_SELECTED = {
-  background: theme.surface.sunken,
-  ink: theme.semantic.action,
-} as const;
+export const mediumSelectedFor = (palette: Theme) =>
+  ({
+    background: palette.surface.sunken,
+    ink: palette.semantic.action,
+  }) as const;
+
+/** The treatment at launch, for code outside a component. Components use the hook. */
+export const MEDIUM_SELECTED = mediumSelectedFor(INITIAL_THEME);
+
+export const useMediumSelected = () => mediumSelectedFor(useTheme());
 
 /** How long an open waits for the control's position before using the fallback. */
 const MEASURE_TIMEOUT_MS = 120;
@@ -450,7 +462,7 @@ export function menuPosition(
   return { top, left, width, maxHeight };
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   button: {
     minHeight: theme.layout.minTapTarget,
     paddingHorizontal: theme.layout.gutter,
@@ -492,7 +504,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.space[3],
     borderRadius: theme.radius.control,
   },
-  optionSelected: { backgroundColor: MEDIUM_SELECTED.background },
+  optionSelected: { backgroundColor: theme.surface.sunken },
   menu: {
     position: 'absolute',
     overflow: 'hidden',
@@ -514,4 +526,4 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.control,
   },
   menuPressed: { opacity: 0.7 },
-});
+}));

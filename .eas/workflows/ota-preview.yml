@@ -1,13 +1,11 @@
 # The Preview twin of ota-production.yml, so the cloud path is exercised where only the
 # founder's own build can receive it. `config/ota-workflows.test.mjs` holds the two in
-# step apart from the lane and the publish platform.
+# step apart from the lane and production source maps. Both require both platforms.
 #
 #   eas workflow:run .eas/workflows/ota-preview.yml --ref <full sha> \
 #     -F sha=<full sha> -F message="what changed (<short sha>)" --non-interactive --wait
 #
-# Manual only, like its twin. Unreleased work belongs on this lane, so the gate reports CI and
-# the release gate here rather than refusing on them, and it holds only Android's runtime: no
-# iOS Preview binary exists on the current runtime.
+# Manual only. Verify the runtime of both preview builds before publishing.
 
 name: OTA preview
 
@@ -44,6 +42,7 @@ jobs:
     env:
       APP_VARIANT: preview
       BINGD_LANE: preview
+      EXPO_PUBLIC_BINGD_HONEY: "1"
 
   runtimes:
     environment: development
@@ -64,10 +63,9 @@ jobs:
     env:
       APP_VARIANT: preview
       BINGD_LANE: preview
+      EXPO_PUBLIC_BINGD_HONEY: "1"
     params:
       branch: preview
-      # Android only. No iOS Preview binary is on this runtime, so Preview does not follow
-      # production to iOS. Fixed in the file, like the branch.
-      platform: android
+      platform: all
       message: ${{ inputs.message }}
       upload_sentry_sourcemaps: false

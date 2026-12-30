@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 
-import { theme } from '../tokens';
+import { createThemedStyles, useTheme } from '../tokens';
 import { Text } from './Text';
 
 /**
@@ -53,6 +53,8 @@ export function MiniButton({
   align?: 'center' | 'start';
   style?: ViewStyle;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <View style={[align === 'center' ? styles.centered : styles.start, style]}>
       <Pressable
@@ -72,7 +74,7 @@ export function MiniButton({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   // `alignItems` rather than `alignSelf`, so the row shrink-wraps the button and the
   // button shrink-wraps its label — a `stretch` anywhere here is a full-width control.
   centered: { alignItems: 'center' },
@@ -92,4 +94,4 @@ const styles = StyleSheet.create({
     borderColor: theme.border.strong,
   },
   pressed: { opacity: 0.6 },
-});
+}));

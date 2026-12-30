@@ -45,6 +45,7 @@ export default function SignInScreen() {
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState<'email' | 'apple' | 'google' | null>(null);
+  const [providerError, setProviderError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [appleAvailable, setAppleAvailable] = useState(false);
 
@@ -82,6 +83,7 @@ export default function SignInScreen() {
     sending.current = true;
     setBusy('email');
     setError(null);
+    setProviderError(null);
     const result = await sendEmailCode(email);
     sending.current = false;
     setBusy(null);
@@ -113,11 +115,16 @@ export default function SignInScreen() {
   ) => {
     setBusy(provider);
     setError(null);
-    const result = await run();
-    setBusy(null);
-    // A dismissed sheet is not a failure and must not leave a message on screen.
-    if (!result.ok && !result.cancelled) {
-      setError(result.message ?? 'That did not work. Try again.');
+    setProviderError(null);
+    const name = provider === 'apple' ? 'Apple' : 'Google';
+    const retry = `We couldn’t sign you in with ${name}. Try again or use email.`;
+    try {
+      const result = await run();
+      if (!result.ok && !result.cancelled) setProviderError(retry);
+    } catch {
+      setProviderError(retry);
+    } finally {
+      setBusy(null);
     }
     // No navigation on success: the router moves the user once the session and the
     // profile check agree on where they belong (useAuthRouting).
@@ -144,7 +151,7 @@ export default function SignInScreen() {
        */}
       <View style={styles.intro}>
         <BrandLockup size="lg" />
-        <Text variant="display">Rank and share what you watch.</Text>
+        <Text variant="display" heading="page" accessibilityRole="header">Rank and share what you watch.</Text>
         <Text variant="body" tone="secondary">
           Rank movies and TV shows, see what your friends are watching, and find your next
           binge.
@@ -182,6 +189,11 @@ export default function SignInScreen() {
 
       <View style={styles.providers}>
         <Divider label="or" />
+        {providerError ? (
+          <Text variant="footnote" tone="action" accessibilityRole="alert" accessibilityLiveRegion="polite">
+            {providerError}
+          </Text>
+        ) : null}
         {appleAvailable ? (
           <Button
             label={busy === 'apple' ? 'Signing in…' : 'Continue with Apple'}

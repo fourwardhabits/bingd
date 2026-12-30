@@ -67,6 +67,23 @@ const variants: Record<Variant, VariantArt> = {
 const current = variants[variant];
 
 /**
+ * **The §65 native boundary**, built only with the new layout (`EXPO_PUBLIC_BINGD_HONEY=1`
+ * in the build's environment). Unset, every field below resolves exactly as before, so the
+ * shipped lanes' fingerprints and runtimes do not move (recomputed, not assumed).
+ *
+ * The two release variants invert the same mark. Beta shares the production
+ * application identifier. Development uses the staging colours.
+ */
+const e1Native = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
+const launchVariant = variant === 'production' ? 'production' : 'preview';
+const E1_NATIVE = {
+  icon: `./assets/brand/e1/launch/${launchVariant}-icon.png`,
+  mark: `./assets/brand/e1/launch/${launchVariant}-mark.png`,
+  adaptiveMonochrome: './assets/brand/e1/launcher/android-monochrome.png',
+  background: variant === 'production' ? '#773744' : '#FDEFE6',
+} as const;
+
+/**
  * Which Supabase project this lane may talk to.
  *
  * The rule and its reasoning live in `config/backends.cjs`, which is a plain CommonJS
@@ -215,18 +232,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // config is one fingerprint source and even an iOS-only `ios.version` would move Android's
   // runtime as well. The binaries already installed keep their runtimes (iOS `61efbf17`,
   // Android `da3c7f47`) and the OTA already published for them, which is the same app.
-  version: '1.1.0',
+  version: lane === 'production' ? '1.2.0' : '1.1.0',
   orientation: 'portrait',
   scheme: current.scheme,
   userInterfaceStyle: 'light',
-  // Paper. Mirrors surface.base in src/ui/tokens/color.ts — this file cannot
-  // import from src, so the value is duplicated and has to be changed in step.
-  backgroundColor: '#FBF8F4',
-  // Rendered from bingd-icon.svg by `npm run brand:render`, not drawn by hand.
-  // Production resolves to the same path it always did, which is what keeps this file
-  // out of the fingerprint conversation: `expoConfigExternalFile` hashes the asset the
-  // resolved config names, and production still names that one.
-  icon: current.icon,
+  backgroundColor: e1Native ? E1_NATIVE.background : '#FBF8F4',
+  icon: e1Native ? E1_NATIVE.icon : current.icon,
 
   // The Android system navigation bar is configured by omission, and it is
   // worth writing down why there is no key for it here.
@@ -283,10 +294,16 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // A launcher masks this to its own shape and may crop the outer third of
     // each axis, so the foreground is the mark well inside a Paper field rather
     // than the square icon above.
-    adaptiveIcon: {
-      foregroundImage: current.adaptiveIcon,
-      backgroundColor: current.adaptiveBackground,
-    },
+    adaptiveIcon: e1Native
+      ? {
+          foregroundImage: E1_NATIVE.mark,
+          backgroundColor: E1_NATIVE.background,
+          monochromeImage: E1_NATIVE.adaptiveMonochrome,
+        }
+      : {
+          foregroundImage: current.adaptiveIcon,
+          backgroundColor: current.adaptiveBackground,
+        },
     // Four path prefixes, not the whole host.
     //
     // This used to declare the scheme and the host with no path at all, which
@@ -382,6 +399,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-secure-store',
     'expo-sqlite',
     'expo-sharing',
+    // Android styles mods run in reverse order. Apply after Expo creates the splash theme.
+    ...(e1Native ? ['./config/with-launch-bars.cjs'] : []),
     'expo-status-bar',
     'expo-web-browser',
     // Sets the Android root view background, so the first frame is Paper rather
@@ -400,17 +419,26 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // optional here, and removing it is not a simplification.
     [
       'expo-splash-screen',
-      {
-        image: './assets/brand/splash.png',
-        backgroundColor: '#FBF8F4',
-        // The mark is 5:3, so a width in points reads more predictably across
-        // devices than `imageWidth` scaled from a square.
-        imageWidth: 180,
-        // Android 12+ draws the splash icon inside a masked circle regardless,
-        // which crops a wide mark. The in-app LoadingScreen is what carries the
-        // brand moment; this only has to not flash white.
-        resizeMode: 'contain',
-      },
+      e1Native
+        ? {
+            // The E1 symbol sits inside Android 12's circular crop on its canvas, so the
+            // image is wider than the classic one for the same mark size (about 100 pt).
+            image: E1_NATIVE.mark,
+            backgroundColor: E1_NATIVE.background,
+            imageWidth: 240,
+            resizeMode: 'contain',
+          }
+        : {
+            image: './assets/brand/splash.png',
+            backgroundColor: '#FBF8F4',
+            // The mark is 5:3, so a width in points reads more predictably across
+            // devices than `imageWidth` scaled from a square.
+            imageWidth: 180,
+            // Android 12+ draws the splash icon inside a masked circle regardless,
+            // which crops a wide mark. The in-app LoadingScreen is what carries the
+            // brand moment; this only has to not flash white.
+            resizeMode: 'contain',
+          },
     ],
     // Profile pictures, and nothing else. The strings matter: both stores
     // reject a build whose photo-access prompt does not say what the photos are
@@ -441,7 +469,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
      *
      * `notificationPluginProps` adds `mode` for the two store-distributed lanes —
      * production and **beta** — and returns exactly `{ color }` for development and
-     * preview, whose fingerprints therefore do not move.
+     * preview. The E1 mask below is a separate fingerprint-bearing Android asset.
      *
      * Beta's does move, and that is the point of it rather than a cost to be minimised:
      * TestFlight delivers through production APNs, so the beta binary in testers' hands
@@ -455,13 +483,16 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
      * publishes from now on carries the new fingerprint. Shipping a JavaScript-only fix
      * to somebody who has not installed the replacement is therefore not a thing the
      * supported command can do — the fix is the new build.
-     * Icon and sound assets are still deferred to the brand asset pass (PRD §5).
+     * Custom sounds remain deferred.
      */
-    ['expo-notifications', push.plugin],
+    // The small icon is an Android alpha mask. Keep preview push and the launcher unchanged.
+    ['expo-notifications', e1Native ? { ...push.plugin, icon: './assets/brand/e1/notification.png' } : push.plugin],
+    ...(lane === 'production' ? ['./config/with-optimized-r8.cjs'] : []),
     [
       'expo-build-properties',
       {
         android: {
+          ...(lane === 'production' ? { enableMinifyInReleaseBuilds: true } : {}),
           manifestQueries: {
             package: [
               'com.instagram.android',

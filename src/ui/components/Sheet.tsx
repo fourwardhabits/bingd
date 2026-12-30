@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { inkAlpha, theme } from '../tokens';
+import { theme, createThemedStyles, useTheme } from '../tokens';
 import { BottomInsetPaidContext } from './DismissFooter';
 import { Text } from './Text';
 import { useStableBottomInset } from './use-stable-bottom-inset';
@@ -153,6 +153,13 @@ export type SheetProps = {
   draggable?: boolean;
   /** Drawn in the grab area under the handle: a title and a Close, for a `draggable` sheet. */
   header?: ReactNode;
+  /**
+   * Honey Group Recommendations: the whole height the keyboard leaves, square-cornered, with
+   * no handle or scrim and the header below the real safe top. Every other sheet is unchanged.
+   */
+  fullPage?: boolean;
+  /** The artwork fills the top inset. Its controls pay the inset themselves. */
+  immersiveArtwork?: boolean;
 };
 
 /** Whether a `draggable` sheet has been swiped up to its expanded height. */
@@ -233,8 +240,12 @@ export function Sheet({
   size = 'content',
   draggable = false,
   header,
+  fullPage = false,
+  immersiveArtwork = false,
 }: SheetProps) {
+  const styles = useStyles();
   const keyboard = useKeyboardHeight();
+  const pageInsets = useSafeAreaInsets();
   const bottomInset = useStableBottomInset();
   const standardHeight = useStandardSheetHeight();
   /** `density="dense"` is the old name for the standard sheet. */
@@ -380,12 +391,14 @@ export function Sheet({
             reached any of the content — two identical announcements for the same
             action. Dismissal stays available to those users through that control and
             through the hardware back button, which `onRequestClose` handles. */}
-        <Pressable
-          style={styles.backdrop}
-          onPress={onClose}
-          accessibilityElementsHidden
-          importantForAccessibility="no"
-        />
+        {fullPage ? null : (
+          <Pressable
+            style={styles.backdrop}
+            onPress={onClose}
+            accessibilityElementsHidden
+            importantForAccessibility="no"
+          />
+        )}
         <Animated.View
           testID="sheet-body"
           style={[
@@ -393,6 +406,7 @@ export function Sheet({
             (standard || grows) && { height: standardHeight },
             { paddingBottom: footer !== undefined ? bottomInset : bottomPadding },
             draggable && { transform: [{ translateY: drag }] },
+            fullPage && [styles.page, { paddingTop: immersiveArtwork ? 0 : pageInsets.top, backgroundColor: theme.surface.base }],
           ]}
           accessibilityLabel={label}
         >
@@ -405,7 +419,7 @@ export function Sheet({
               />
               {header}
             </View>
-          ) : (
+          ) : fullPage ? null : (
             <View
               style={styles.handle}
               accessibilityElementsHidden
@@ -446,6 +460,16 @@ export type SheetRowProps = {
   disabledReason?: string;
   /** Marks the row as open, so the chevron points down and state is announced. */
   expanded?: boolean;
+  /**
+   * The owner's log-sheet rows (BI3): a rule under the row between the gutters, the glyph in
+   * ink and the value at reading size. Opt-in, so every other sheet keeps its rows.
+   */
+  divided?: boolean;
+  /**
+   * The spoken name, when the drawn label is a short form of it (P17: "Watched with" says
+   * "Who I watched with"). It must contain the drawn words, so voice control still finds it.
+   */
+  accessibilityLabel?: string;
 };
 
 /**
@@ -468,29 +492,42 @@ export function SheetRow({
   onPress,
   disabledReason,
   expanded,
+  divided = false,
+  accessibilityLabel,
 }: SheetRowProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   const disabled = Boolean(disabledReason) || !onPress;
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ disabled, expanded }}
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityHint={disabledReason ?? value ?? undefined}
       accessibilityValue={value ? { text: value } : undefined}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.row, divided && styles.rowDivided, pressed && styles.pressed]}
     >
       <Ionicons
         name={icon}
         size={theme.layout.icon.sm}
-        color={disabled ? theme.text.tertiary : theme.text.secondary}
+        color={disabled ? theme.text.tertiary : divided ? theme.text.primary : theme.text.secondary}
       />
-      <Text variant="callout" tone={disabled ? 'tertiary' : 'primary'} style={styles.rowLabel}>
+      <Text
+        variant={divided ? 'body' : 'callout'}
+        tone={disabled ? 'tertiary' : 'primary'}
+        style={styles.rowLabel}
+      >
         {label}
       </Text>
-      <Text variant="footnote" tone="tertiary" numberOfLines={1} style={styles.rowValue}>
+      <Text
+        variant={divided ? 'callout' : 'footnote'}
+        tone={divided && !disabledReason ? 'secondary' : 'tertiary'}
+        numberOfLines={1}
+        style={styles.rowValue}
+      >
         {disabledReason ?? value ?? ''}
       </Text>
       {disabled ? null : (
@@ -533,6 +570,7 @@ export function SheetHeader({
   children,
   maxFontSizeMultiplier = 1.5,
 }: SheetHeaderProps) {
+  const styles = useStyles();
   return (
     <View testID="sheet-header" style={styles.header}>
       <View style={styles.headerTitleRow}>
@@ -556,7 +594,7 @@ export function SheetHeader({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   root: { flex: 1, justifyContent: 'flex-end' },
   header: {
     paddingHorizontal: theme.layout.gutter,
@@ -577,10 +615,11 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: inkAlpha(0.4),
+    // The overlay and sheet roles (§65.3): the same values as before on Paper.
+    backgroundColor: theme.role.overlay,
   },
   sheet: {
-    backgroundColor: theme.surface.raised,
+    backgroundColor: theme.role.sheet,
     borderTopLeftRadius: theme.radius.sheet,
     borderTopRightRadius: theme.radius.sheet,
     maxHeight: '90%',
@@ -591,6 +630,7 @@ const styles = StyleSheet.create({
   // size today, but a flex item that may shrink should say it may shrink to nothing.
   content: { flexShrink: 1, minHeight: 0 },
   contentDense: { flex: 1, minHeight: 0 },
+  page: { flex: 1, height: '100%', maxHeight: '100%', borderTopLeftRadius: 0, borderTopRightRadius: 0 },
   handle: {
     alignSelf: 'center',
     width: 36,
@@ -607,7 +647,14 @@ const styles = StyleSheet.create({
     minHeight: theme.layout.minTapTarget,
     paddingHorizontal: theme.layout.gutter,
   },
+  rowDivided: {
+    minHeight: 48,
+    marginHorizontal: theme.layout.gutter,
+    paddingHorizontal: 0,
+    borderBottomWidth: StyleSheet.hairlineWidth * 2,
+    borderBottomColor: theme.border.hairline,
+  },
   rowLabel: { flexShrink: 0 },
   rowValue: { flex: 1, textAlign: 'right' },
   pressed: { opacity: 0.6 },
-});
+}));

@@ -348,3 +348,23 @@ describe('the four-control row', () => {
     expect(view.queryByTestId('title-action-recommend')).toBeNull();
   });
 });
+
+describe('the broad pill’s fit (§68 D3)', () => {
+  const { broadPillFits } = jest.requireActual('./TitleActions') as typeof import('./TitleActions');
+
+  it('fits Rank and Log rewatch beside three icons at 360 and 390, not at 320', () => {
+    for (const label of ['Rank Movie', 'Log rewatch', 'Rank Season']) {
+      expect(broadPillFits({ label, width: 390, fontScale: 1, icons: 3 })).toBe(true);
+      expect(broadPillFits({ label, width: 360, fontScale: 1, icons: 3 })).toBe(true);
+    }
+    expect(broadPillFits({ label: 'Log rewatch', width: 320, fontScale: 1, icons: 3 })).toBe(false);
+    // Two icons leave room for it again.
+    expect(broadPillFits({ label: 'Log rewatch', width: 320, fontScale: 1, icons: 2 })).toBe(true);
+  });
+
+  it('follows the text size up to the label’s own cap, and no further', () => {
+    expect(broadPillFits({ label: 'Log rewatch', width: 390, fontScale: 1.3, icons: 3 })).toBe(true);
+    expect(broadPillFits({ label: 'Log rewatch', width: 390, fontScale: 1.5, icons: 3 })).toBe(false);
+    expect(broadPillFits({ label: 'Rank', width: 390, fontScale: 3, icons: 3 })).toBe(true);
+  });
+});

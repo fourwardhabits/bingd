@@ -131,6 +131,8 @@ describe('the ranked list', () => {
       // The parent's artwork, for a season (WS-TVC); null for a film.
       seriesPosterPath: null,
       seriesYear: null,
+      // §68: landscape art for the automatic profile cover; this row has none.
+      backdropPath: null,
       language: null,
       bucket: 'loved',
       position: 1,
@@ -415,8 +417,55 @@ describe('a season inherits its series metadata', () => {
     // The embed was already being fetched for the show's name; this is two more columns
     // on it rather than another query.
     expect(readOf('rankings').columns).toContain(
-      'parent:parent_id(title, genres, original_language, poster_path, release_date)',
+      'parent:parent_id(title, genres, original_language, poster_path, backdrop_path, release_date)',
     );
+  });
+
+  /**
+   * **Landscape art for the automatic profile cover** (§68): the title's own backdrop, or a
+   * season's series backdrop, on the embed the read already makes. Not another request.
+   */
+  it('carries a backdrop on the same read: the title’s own, else a season’s series’', async () => {
+    seed('rankings', [
+      {
+        media_item_id: 'season-2',
+        bucket: 'loved',
+        position: 1,
+        category: 'tv_seasons',
+        media_items: {
+          ...item('Season 2', '2021'),
+          backdrop_path: null,
+          kind: 'season',
+          season_number: 2,
+          parent_id: 'show-1',
+          parent: { title: 'The Show', genres: ['Drama'], backdrop_path: '/show-wide.jpg' },
+        },
+      },
+      {
+        media_item_id: 'season-3',
+        bucket: 'loved',
+        position: 2,
+        category: 'tv_seasons',
+        media_items: {
+          ...item('Season 3', '2023'),
+          backdrop_path: '/s3-wide.jpg',
+          kind: 'season',
+          season_number: 3,
+          parent_id: 'show-1',
+          parent: { title: 'The Show', genres: ['Drama'], backdrop_path: '/show-wide.jpg' },
+        },
+      },
+    ]);
+    const { result } = await renderHookWithProviders(() =>
+      useRankedCollection('user-1', 'tv_seasons'),
+    );
+    await waitFor(() => expect(result.current.data).toHaveLength(2));
+    expect(readOf('rankings').columns).toContain('poster_path, backdrop_path, genres');
+    expect(result.current.data?.map((entry) => entry.backdropPath)).toEqual([
+      '/show-wide.jpg',
+      '/s3-wide.jpg',
+    ]);
+    expect(reads().filter((read) => read.table === 'rankings')).toHaveLength(1);
   });
 
   /**

@@ -3,6 +3,7 @@ import { Alert, Linking, StyleSheet } from 'react-native';
 
 import { renderWithProviders } from '@/test-utils/render';
 import { theme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 // Not colocated with the screens: everything under app/ is pulled into the bundle by
 // expo-router's require.context, which has no exclusion for test files. See
@@ -64,7 +65,7 @@ jest.mock('@/lib/supabase', () => ({
 jest.mock('expo-router', () => ({
   // The inbox query refetches when the screen it is on regains focus, so anything
   // rendering a bell reaches for this. A no-op here: focus is not what these test.
-  useFocusEffect: () => {},
+  useFocusEffect: (run:()=>void) => require('react').useEffect(run,[run]),
   useRouter: () => ({
     push: mockPush,
     replace: mockReplace,
@@ -193,6 +194,11 @@ describe('the legal group in Settings', () => {
    * had collected all three because all three are `openLegal` web links, which groups
    * them by mechanism rather than by what somebody is looking for.
    */
+  it("keeps the one-time tour out of Settings", async()=>{
+    const view=await renderWithProviders(<SettingsScreen/>);
+    expect(view.queryByLabelText("What's new")).toBeNull();
+  });
+
   it('offers the two documents, and no longer the support page', async () => {
     const view = await renderWithProviders(<SettingsScreen />);
 
@@ -262,7 +268,7 @@ describe('Help & feedback in Settings', () => {
   it('offers all three rows under their own heading', async () => {
     const view = await renderWithProviders(<SettingsScreen />);
 
-    expect(view.getByText('HELP & FEEDBACK')).toBeTruthy();
+    expect(view.getByText((HONEY ? 'Help & feedback' : 'HELP & FEEDBACK'))).toBeTruthy();
     expect(view.getByLabelText('Report a problem')).toBeTruthy();
     expect(view.getByLabelText('Share an idea')).toBeTruthy();
     expect(view.getByLabelText('Help & Support')).toBeTruthy();
@@ -423,7 +429,7 @@ describe('the Settings hub', () => {
     expect(view.getByLabelText('Account & Data')).toBeTruthy();
     // About is a section on this screen rather than a destination — it is two
     // sentences and a link, and a row leading to that would be a row leading to less.
-    expect(view.getByText('ABOUT')).toBeTruthy();
+    expect(view.getByText((HONEY ? 'About' : 'ABOUT'))).toBeTruthy();
   });
 
   /**
@@ -627,84 +633,30 @@ describe('follow requests', () => {
     expect(view.getAllByText(/Inception/)).toHaveLength(1);
   });
 
-  /**
-   * **Seeing them is what reads them**, as of 2026-08-23.
-   *
-   * This screen has had both behaviours. It began by marking the inbox read on first
-   * render, which made `read_at` a column with one observable value; that was replaced
-   * by a reader-driven `Mark all read`; and beta feedback is that pressing a button to
-   * say "yes, I looked" is friction with nothing on the other side of it.
-   *
-   * The objection the middle version answered still holds and is still answered: the
-   * marking happens *after* the rows are on screen, so the first paint is the unread
-   * one. What is gone is the requirement to press anything.
-   */
-  it('shows the rows unread first, then marks them read without being asked', async () => {
-    mockRpcResults.my_notifications = [comment];
-    const view = await renderWithProviders(<NotificationsScreen />);
-
-    // Drawn unread — the reader sees what was new on this visit.
-    await waitFor(() => expect(view.getByLabelText(/^Unread\. Bo/)).toBeTruthy());
-    // And read without a tap.
-    await waitFor(() =>
-      expect(mockRpc).toHaveBeenCalledWith('mark_notifications_read', undefined),
-    );
+  it('leaves unread highlights in place until blur and acknowledges the rendered IDs once',async()=>{
+    mockRpcResults.my_notifications=[comment,{...comment,id:'previous',read_at:'2026-08-17T11:00:00.000Z'}];
+    const view=await renderWithProviders(<NotificationsScreen/>);
+    await waitFor(()=>expect(view.getByLabelText(/^Unread\. Bo/)).toBeTruthy());
+    expect(mockRpc.mock.calls.filter(([k])=>k==='read_inbox_rows')).toHaveLength(0);
+    await view.unmount();
+    await waitFor(()=>expect(mockRpc).toHaveBeenCalledWith('read_inbox_rows',{p_ids:['n2']}));
+    expect(mockRpc.mock.calls.filter(([k])=>k==='read_inbox_rows')).toHaveLength(1);
   });
-
-  it('asks the server once, not once per render', async () => {
-    mockRpcResults.my_notifications = [comment];
-    const view = await renderWithProviders(<NotificationsScreen />);
-
-    await waitFor(() =>
-      expect(mockRpc).toHaveBeenCalledWith('mark_notifications_read', undefined),
-    );
-    await waitFor(() => expect(view.getByText('Bo')).toBeTruthy());
-
-    const calls = mockRpc.mock.calls.filter(([name]) => name === 'mark_notifications_read');
-    expect(calls).toHaveLength(1);
+  it('marks only a tapped message immediately and excludes it from the exit batch',async()=>{
+    mockRpcResults.my_notifications=[request,comment];
+    const view=await renderWithProviders(<NotificationsScreen/>);
+    await fireEvent.press(await view.findByLabelText(/^Unread\. Ada/));
+    await waitFor(()=>expect(mockRpc).toHaveBeenCalledWith('read_inbox_rows',{p_ids:['n1']}));
+    await view.unmount();
+    await waitFor(()=>expect(mockRpc).toHaveBeenCalledWith('read_inbox_rows',{p_ids:['n2']}));
+    expect(mockRpc.mock.calls.filter(([k])=>k==='read_inbox_rows')).toHaveLength(2);
   });
-
-  it('asks nothing when everything was already read', async () => {
-    mockRpcResults.my_notifications = [{ ...comment, read_at: '2026-08-17T11:00:00.000Z' }];
-    const view = await renderWithProviders(<NotificationsScreen />);
-
-    await waitFor(() => expect(view.getByText('Bo')).toBeTruthy());
-    expect(mockRpc).not.toHaveBeenCalledWith('mark_notifications_read', undefined);
-  });
-
-  /**
-   * Found by independent review of this change. With `Mark all read` gone there is no
-   * manual way back, so a failed mark that latched would leave the reader looking at
-   * unread rows and a lit bell with nothing to press until the screen was remounted.
-   */
-  it('tries again after a failed mark, rather than latching', async () => {
-    mockRpcErrors.mark_notifications_read = [{ code: '53400', message: 'nope' }];
-    mockRpcResults.my_notifications = [comment];
-    const view = await renderWithProviders(<NotificationsScreen />);
-
-    await waitFor(() =>
-      expect(mockRpc).toHaveBeenCalledWith('mark_notifications_read', undefined),
-    );
-    await waitFor(() => expect(view.getByText('Bo')).toBeTruthy());
-
-    // The refusal released the latch, so the rows are still unread and still markable.
-    expect(view.getByLabelText(/^Unread\. Bo/)).toBeTruthy();
-
-    /**
-     * **And released is not the same as spinning**, which is the second half of the
-     * same finding. Depending on the `useMutation` result rather than on its `mutate`
-     * would re-run the effect the moment `onError` cleared the latch — a new object
-     * identity every time the mutation's state changed — and the retry would go
-     * straight back into the call that had just failed. One attempt, and then it waits
-     * for a real refetch.
-     */
-    await act(async () => {
-      await Promise.resolve();
-    });
-    const attempts = mockRpc.mock.calls.filter(
-      ([name]) => name === 'mark_notifications_read',
-    );
-    expect(attempts).toHaveLength(1);
+  it('does not write when the inbox is already read',async()=>{
+    mockRpcResults.my_notifications=[{...comment,read_at:'2026-08-17T11:00:00.000Z'}];
+    const view=await renderWithProviders(<NotificationsScreen/>);
+    await view.findByText('Bo');
+    await view.unmount();
+    expect(mockRpc.mock.calls.filter(([k])=>k==='read_inbox_rows')).toHaveLength(0);
   });
   it('no longer offers a control for something that needs no asking', async () => {
     mockRpcResults.my_notifications = [comment];
@@ -720,7 +672,9 @@ describe('follow requests', () => {
     mockRpcResults.my_notifications = [];
     const view = await renderWithProviders(<NotificationsScreen />);
 
-    await waitFor(() => expect(view.getByText('Nothing yet')).toBeTruthy());
+    // The new layout's inbox says it the polished way (BI3); the body is the same in both.
+    await waitFor(() => expect(view.getByText(HONEY ? 'All caught up' : 'Nothing yet')).toBeTruthy());
+    expect(view.getByText('Follows, reactions, comments and recommendations land here.')).toBeTruthy();
   });
 });
 
@@ -1093,7 +1047,7 @@ describe('the inbox’s two new behaviours', () => {
  */
 describe('the Settings sections', () => {
   const headings = (view: Awaited<ReturnType<typeof renderWithProviders>>) =>
-    ['ACCOUNT', 'HELP & FEEDBACK', 'LEGAL', 'ABOUT'].map((title) =>
+    [(HONEY ? 'Account settings' : 'ACCOUNT'), (HONEY ? 'Data & access' : 'DATA & ACCESS'), (HONEY ? 'Help & feedback' : 'HELP & FEEDBACK'), (HONEY ? 'Legal' : 'LEGAL'), (HONEY ? 'About' : 'ABOUT')].map((title) =>
       view.getByText(title),
     );
 
@@ -1107,7 +1061,7 @@ describe('the Settings sections', () => {
     // A heading's text node, matched on its rendered children.
     String((node as { props?: { children?: unknown } }).props?.children ?? '') === value;
 
-  it('names all four, where it used to name one', async () => {
+  it('names the five settings sections', async () => {
     const view = await renderWithProviders(<SettingsScreen />);
     for (const heading of headings(view)) expect(heading).toBeTruthy();
   });
@@ -1118,7 +1072,7 @@ describe('the Settings sections', () => {
     // still in the app, because both stores require the privacy URL to be reachable.
     const view = await renderWithProviders(<SettingsScreen />);
 
-    const at = ['ACCOUNT', 'HELP & FEEDBACK', 'LEGAL', 'ABOUT'].map((title) =>
+    const at = [(HONEY ? 'Account settings' : 'ACCOUNT'), (HONEY ? 'Data & access' : 'DATA & ACCESS'), (HONEY ? 'Help & feedback' : 'HELP & FEEDBACK'), (HONEY ? 'Legal' : 'LEGAL'), (HONEY ? 'About' : 'ABOUT')].map((title) =>
       orderOf(view, textAt(title)),
     );
 
@@ -1126,15 +1080,15 @@ describe('the Settings sections', () => {
     expect(at).toEqual([...at].sort((a, b) => a - b));
   });
 
-  it('puts Sign out inside Account rather than in a card of its own', async () => {
+  it('keeps sign out below the everyday account controls', async () => {
     // The founder's earlier correction is preserved rather than undone: sign-out used
     // to be *inside* Account & Data, a row from permanent deletion, and it is not going
     // back there. This is a sibling row under a heading — still a tap away from the
     // deletion screen, and no longer a floating card between Legal and About.
     const view = await renderWithProviders(<SettingsScreen />);
 
-    const account = orderOf(view, textAt('ACCOUNT'));
-    const help = orderOf(view, textAt('HELP & FEEDBACK'));
+    const account = orderOf(view, textAt(HONEY ? 'Data & access' : 'DATA & ACCESS'));
+    const help = orderOf(view, textAt((HONEY ? 'Help & feedback' : 'HELP & FEEDBACK')));
     const signOut = orderOf(
       view,
       (node: never) =>
@@ -1234,10 +1188,10 @@ describe('the Settings header and sections', () => {
 
   it('keeps every other section, under a section heading', async () => {
     const view = await renderWithProviders(<SettingsScreen />);
-    for (const title of ['Account', 'Help & feedback', 'Legal', 'About']) {
-      const heading = view.getByText(title.toUpperCase());
+    for (const title of [HONEY ? 'Account settings' : 'Account', 'Data & access', 'Help & feedback', 'Legal', 'About']) {
+      const heading = view.getByText(HONEY ? title : title.toUpperCase());
       expect(StyleSheet.flatten(heading.props.style).fontSize).toBe(
-        theme.typography.sectionHeading.fontSize,
+        HONEY?theme.typography.title2.fontSize:theme.typography.sectionHeading.fontSize,
       );
     }
     expect(view.getByRole('button', { name: /Edit Profile/ })).toBeTruthy();

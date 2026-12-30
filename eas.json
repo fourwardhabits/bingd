@@ -38,6 +38,7 @@
       "env": {
         "APP_VARIANT": "preview",
         "BINGD_LANE": "preview",
+        "EXPO_PUBLIC_BINGD_HONEY": "1",
         "SENTRY_DISABLE_AUTO_UPLOAD": "true"
       },
       "android": { "buildType": "apk" }
@@ -65,7 +66,8 @@
       "autoIncrement": true,
       "env": {
         "APP_VARIANT": "production",
-        "BINGD_LANE": "production"
+        "BINGD_LANE": "production",
+        "EXPO_PUBLIC_BINGD_HONEY": "1"
       },
       "android": { "buildType": "app-bundle" }
     }

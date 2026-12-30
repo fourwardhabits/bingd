@@ -3,6 +3,10 @@ import { waitFor } from '@testing-library/react-native';
 import { renderWithProviders } from '@/test-utils/render';
 
 import { ProfileLists } from './ProfileLists';
+import { HONEY } from '@/ui/tokens/wine';
+
+/** A profile heading as drawn: serif sentence case in the new layout (§68 A2), the label in the minimal one. */
+const asDrawn = (title: string) => (HONEY ? title : title.toUpperCase());
 
 /**
  * The Lists shelf on a profile.
@@ -94,7 +98,7 @@ describe("somebody else's profile", () => {
     // Not "no section with an empty state" — no section. The heading itself would be a
     // disclosure.
     await waitFor(() => expect(mockCalls.length).toBeGreaterThan(0));
-    expect(view.queryByText('LISTS')).toBeNull();
+    expect(view.queryByText(asDrawn('Lists'))).toBeNull();
     expect(view.queryByText(/Nothing public yet/)).toBeNull();
     // The provider wrapper is still the root; what matters is that the component put
     // nothing inside it, including hidden nodes.

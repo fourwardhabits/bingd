@@ -1,6 +1,6 @@
-import { Animated, StyleSheet, View } from 'react-native';
+import { Animated, View } from 'react-native';
 
-import { theme } from '../tokens';
+import { theme, createThemedStyles } from '../tokens';
 import { useSkeletonPulse } from './SkeletonRow';
 
 export type SkeletonGridProps = {
@@ -19,6 +19,7 @@ export type SkeletonGridProps = {
  * occupies.
  */
 export function SkeletonGrid({ rows = 3 }: SkeletonGridProps) {
+  const styles = useStyles();
   const pulse = useSkeletonPulse();
   const { columns } = theme.layout.posterGrid;
 
@@ -45,7 +46,7 @@ export function SkeletonGrid({ rows = 3 }: SkeletonGridProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   grid: {
     paddingHorizontal: theme.layout.gutter,
     paddingTop: theme.space[3],
@@ -58,4 +59,4 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.control,
     backgroundColor: theme.surface.sunken,
   },
-});
+}));

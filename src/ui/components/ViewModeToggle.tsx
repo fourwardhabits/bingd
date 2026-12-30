@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { theme } from '../tokens';
-import { MEDIUM_SELECTED } from './MediumSelector';
+import { theme, createThemedStyles, useTheme } from '../tokens';
+import { useMediumSelected } from './MediumSelector';
 
 export type ViewMode = 'poster' | 'list';
 
@@ -38,6 +38,9 @@ const MODES = [
  * `IconToggle` and the Feed's control are untouched by this.
  */
 export function ViewModeToggle({ value, onChange, label = 'View', testID }: ViewModeToggleProps) {
+  const theme = useTheme();
+  const styles = useStyles();
+  const mediumSelected = useMediumSelected();
   const base = testID ?? 'view-mode';
   return (
     <View
@@ -76,7 +79,7 @@ export function ViewModeToggle({ value, onChange, label = 'View', testID }: View
                 <Ionicons
                   name={mode.icon}
                   size={theme.layout.icon.sm}
-                  color={selected ? MEDIUM_SELECTED.ink : theme.text.secondary}
+                  color={selected ? mediumSelected.ink : theme.text.secondary}
                 />
               </View>
             )}
@@ -93,7 +96,7 @@ const BORDER = StyleSheet.hairlineWidth * 2;
 /** The pill's inner corner, which the end segments' ground follows (was `overflow`). */
 const INNER_RADIUS = Math.max(0, theme.radius.control - BORDER);
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   // The group is the targets' height; the border's width either side keeps the cells
   // where they sat inside the old pill's outline.
   group: {
@@ -130,6 +133,6 @@ const styles = StyleSheet.create({
     borderLeftWidth: BORDER,
     borderLeftColor: theme.border.hairline,
   },
-  segmentOn: { backgroundColor: MEDIUM_SELECTED.background },
+  segmentOn: { backgroundColor: theme.surface.sunken },
   pressed: { opacity: 0.7 },
-});
+}));

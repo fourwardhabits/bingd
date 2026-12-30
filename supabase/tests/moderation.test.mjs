@@ -463,6 +463,13 @@ describe('the guard is wired in, not merely present', () => {
    * inspect the body for anything except the guard call.
    */
   const READ_ONLY = [
+    // 20261229030000. These stable reads respect profile visibility. Award
+    // progress is only returned to its owner. Discovery aggregates visible activity.
+    'award_book_v2',
+    'discovery_v2',
+    // 20261203000100. One film's release facts for its title page: `language sql stable`,
+    // writes nothing; the only personal fact is the caller's own region.
+    'title_release_status',
     /**
      * 20261020000100. The titles behind one grouped ranking post — `language sql stable`,
      * writes nothing, and gated on `can_view_profile` for the post's actor. A suspended
@@ -622,6 +629,9 @@ describe('the guard is wired in, not merely present', () => {
     // read what was sent to them, and hiding a pending follow request from a
     // suspended account would leave it unanswerable if the suspension is lifted.
     'my_notifications',
+    // The caller's own notification resolves only to a still-visible feed post.
+    // Viewing its ID writes nothing. Commenting still goes through the write guard.
+    'watchlist_social_post',
     // 20260817001300. security invoker, so it can only ever return rows
     // title_recommendations_recipient already admits — which is the caller's own
     // delivered inbox. Suspension is about what an account may do to other people; it
@@ -664,6 +674,13 @@ describe('the guard is wired in, not merely present', () => {
     // may still read what people wrote and may not tell anyone it helped.
     'title_reviews_v2',
     'title_review_count',
+    // 20261218000100. A review for each watch: the same reads one kind wider, behind the
+    // same can_view_profile from the caller's side, so a suspended *author* is absent from
+    // all three. Their writers, set_watch_sharing and set_watch_review_helpful, call the
+    // guard.
+    'title_reviews_v3',
+    'public_reviews_v2',
+    'watch_reviews_for_posts',
     // 20260826000600. The two comment reads, and they are the same shape as
     // `title_reviews` above: stable, definer, taking no viewer, and applying
     // can_view_profile from the caller's own side to the event's actor and to each
@@ -854,6 +871,15 @@ describe('the guard is wired in, not merely present', () => {
     );
     return rows.map((r) => r.proname);
   };
+
+  it('keeps the watchlist notification lookup a stable SQL read', async () => {
+    const { rows } = await t.sql(`
+      select p.provolatile = 's' and l.lanname = 'sql' as read_only
+        from pg_proc p join pg_language l on l.oid = p.prolang
+       where p.oid = 'public.watchlist_social_post(uuid)'::regprocedure
+    `);
+    assert.deepEqual(rows, [{ read_only: true }]);
+  });
 
   it('has every client-callable function either guarded or declared read-only', async () => {
     assert.deepEqual(

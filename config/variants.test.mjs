@@ -63,8 +63,12 @@ const RESOLVE = [
  */
 function envFor(lane) {
   const variant = lane === 'beta' ? 'production' : lane;
+  // The shipped lanes, whatever the runner exports: the §65 native boundary
+  // (EXPO_PUBLIC_BINGD_HONEY=1) has its own test, config/e1-native.test.mjs.
+  const inherited = { ...process.env };
+  delete inherited.EXPO_PUBLIC_BINGD_HONEY;
   return {
-    ...process.env,
+    ...inherited,
     APP_VARIANT: variant,
     BINGD_LANE: lane,
     // The lane's own backend, so `config/backends.cjs` is satisfied rather than bypassed.

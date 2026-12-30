@@ -1,8 +1,9 @@
+import { Display } from './v2/Album';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 
 import { SectionHeader, type SectionHeaderSize, SkeletonRow, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 
 import { AwardBadge } from './AwardBadge';
 import { AwardBreakdownSheet } from './AwardBreakdownSheet';
@@ -12,6 +13,7 @@ import { breakdownFor, type AwardProgress } from './progress';
 import { AWARD_TRACKS } from './tracks';
 import { unlockTimes, useAwardUnlocks } from './use-award-unlocks';
 import { useAwards } from './use-awards';
+import { HONEY } from '@/ui/tokens/wine';
 
 export type ProfileAwardsProps = {
   /** Who is looking. The awards are computed from what *this* account may read. */
@@ -75,7 +77,11 @@ export type ProfileAwardsProps = {
  * **See all opens the sheet that already exists.** There is one awards catalogue and
  * this is not it.
  */
-export function ProfileAwards({
+export function ProfileAwards(props: ProfileAwardsProps) {
+  return HONEY ? <Display {...props} /> : <LegacyProfileAwards {...props} />;
+}
+
+function LegacyProfileAwards({
   viewerId,
   userId,
   onSeeAll,
@@ -83,6 +89,7 @@ export function ProfileAwards({
   onPressProfile,
   headingSize,
 }: ProfileAwardsProps) {
+  const styles = useStyles();
   const isSelf = viewerId === userId;
   const { width } = useWindowDimensions();
   /**
@@ -141,9 +148,11 @@ export function ProfileAwards({
   return (
     <View style={styles.section}>
       <SectionHeader
-        title="bingd AWARDS"
+        // §68 A2: the serif heading names the award as the brand writes it.
+        title={HONEY ? 'bingd. Awards' : 'bingd AWARDS'}
         exactCase
         size={headingSize}
+        editorial
         // Offered even with an empty shelf: the sheet is where the twenty are, and
         // "what could I earn" is the question a new account has.
         actionLabel="See all"
@@ -212,6 +221,7 @@ function Slot({
   /** Opens the award's criteria and progress. Absent where there is nothing behind it. */
   onPress?: () => void;
 }) {
+  const styles = useStyles();
   // The row's own words, in the order it reads. `title` is the tier's name on a
   // creative track and the family name on a metal one, so `badgeTierLabel` is what
   // carries "Gold" in the cases where the title does not.
@@ -259,6 +269,7 @@ function Slot({
  * skip it.
  */
 function EmptySlot({ dim, size }: { dim: boolean; size: number }) {
+  const styles = useStyles();
   return (
     <View
       // The five-slot composition is the thing to hold: a row that changed width with
@@ -281,13 +292,13 @@ function EmptySlot({ dim, size }: { dim: boolean; size: number }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   /**
    * A profile section: 20pt of seam, then the heading's 44pt row, whose 13pt under the line
    * is the heading-to-content step (`section.headingToContent`, heading-system.md §4), so
    * the content follows it with no gap of its own.
    */
-  section: { paddingTop: theme.space[5] },
+  section: { paddingTop: HONEY ? theme.space[6] : theme.space[5], gap: HONEY ? theme.space[2] : 0 },
   /**
    * Five equal columns rather than five content-sized ones, so a one-word award and a
    * three-word award occupy the same slot and the shelf does not shift as it fills.
@@ -318,4 +329,4 @@ const styles = StyleSheet.create({
   emptyDim: { opacity: 0.4 },
   name: { textAlign: 'center' },
   pressed: { opacity: 0.7 },
-});
+}));

@@ -40,6 +40,11 @@ export type AvatarResult =
  * so a failure in between costs an orphaned object rather than a missing face.
  */
 export async function pickAndUploadAvatar(userId: string, previousPath: string | null) {
+  const picked = await pickLocalAvatar();
+  return picked.outcome === 'picked' ? saveLocalAvatar(userId, previousPath, picked.uri) : picked;
+}
+
+export async function pickLocalAvatar() {
   const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
   if (!permission.granted) return { outcome: 'denied' } as const;
 
@@ -53,8 +58,12 @@ export async function pickAndUploadAvatar(userId: string, previousPath: string |
   });
   if (picked.canceled || !picked.assets[0]) return { outcome: 'cancelled' } as const;
 
+  return { outcome: 'picked', uri: picked.assets[0].uri } as const;
+}
+
+export async function saveLocalAvatar(userId: string, previousPath: string | null, uri: string) {
   try {
-    const path = await upload(userId, picked.assets[0].uri);
+    const path = await upload(userId, uri);
 
     // The pointer moves before the old file goes, and the old file going is not
     // allowed to fail the operation: the user's picture has already changed.

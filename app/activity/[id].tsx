@@ -1,3 +1,4 @@
+import { HONEY } from '@/ui/tokens/wine';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, View } from 'react-native';
@@ -172,6 +173,16 @@ export default function ActivityScreen() {
   const [watchlistGroupFor, setWatchlistGroupFor] = useState<string | null>(null);
   /** A ranking group's or a session's list (20261130000900), the Feed's own sheet. */
   const [rankingBatchFor, setRankingBatchFor] = useState<string | null>(null);
+  /**
+   * **A post that manual removals emptied** (B1225 W, WX2). Its row stays for this
+   * conversation, but no title is left in it, so the header names none: the person, a
+   * neutral sentence and the time, with the reactions and the discussion as they are. A
+   * legacy post's count is null, never 0, and it is drawn as it always was.
+   */
+  const emptiedPost = event
+    ? (event.type === 'watchlist_added' && event.watchlistCount === 0) ||
+      (event.type === 'ranking_batch' && event.rankedCount === 0)
+    : false;
   const sentence = event
     ? activitySentence(event, {
         ranking: () => setRankingBatchFor(event.id),
@@ -357,7 +368,7 @@ export default function ActivityScreen() {
            *
            * Awards and goals keep the compact row, exactly as the Feed draws them.
            */}
-          {takesFeedCard(event) ? (
+          {takesFeedCard(event) && !emptiedPost ? (
             <FeedCard
               leading
               // The Like alone — the Feed's control, mutation and picker — and no Comment
@@ -394,6 +405,7 @@ export default function ActivityScreen() {
                         authorId: event.actorId,
                         watched: watched.data,
                       }),
+                      identity: { viewerId, kind: 'review', id: event.noteId },
                     }
                   : null
               }
@@ -431,14 +443,14 @@ export default function ActivityScreen() {
               // The Feed's sentence, from the same rule (`activitySentence`): "added Dune and
               // 4 others to their watchlist" (20261125000100), a session's "ranked Kaiju No. 8
               // + 15 more" (20261130000900). The conversation on this page is the post's,
-              // never a member's.
-              verb={sentence?.verb ?? ''}
-              tail={sentence?.tail ?? null}
-              tailAction={sentence?.tailAction ?? null}
+              // never a member's. An emptied post names no title at all (B1225 WX2).
+              verb={emptiedPost ? 'updated their watchlist' : (sentence?.verb ?? '')}
+              tail={emptiedPost ? null : (sentence?.tail ?? null)}
+              tailAction={emptiedPost ? null : (sentence?.tailAction ?? null)}
               companions={event.companions}
-              title={event.title}
-              year={event.year}
-              posterUri={posterUri(event.posterPath)}
+              title={emptiedPost ? '' : event.title}
+              year={emptiedPost ? null : event.year}
+              posterUri={posterUri(emptiedPost ? null : event.posterPath)}
               // The badge leads an award row, exactly as the feed draws it.
               lead={
                 event.award ? (
@@ -459,7 +471,9 @@ export default function ActivityScreen() {
                   ? event.award.achievement
                   : event.goal
                     ? goalAchievement(event.goal.category, event.goal.target)
-                    : metadataFor(event)
+                    : emptiedPost
+                      ? null
+                      : metadataFor(event)
               }
               watchLabel={watchLabel(event.watchNumber)}
               score={event.score}
@@ -473,13 +487,18 @@ export default function ActivityScreen() {
                 authorId: event.actorId,
                 watched: watched.data,
               })}
+              noteIdentity={{ viewerId, kind: 'review', id: event.noteId }}
               timeLabel={relativeTime(event.activityAt)}
               // An award row opens the earner's Awards rather than a title (§5).
               onPressTitle={() => {
+                // An emptied post's title is not named, so it is not a link either.
+                if (emptiedPost) return;
                 if (event.mediaItemId) {
                   router.push(`/title/${event.mediaItemId}`);
                 } else if (event.award) {
-                  if (event.actorId === viewerId) {
+                  if (HONEY) {
+                    router.push({ pathname: '/awards/book', params: { user: event.actorId, key: event.award.key } });
+                  } else if (event.actorId === viewerId) {
                     router.push({ pathname: '/profile', params: { awards: '1' } });
                   } else if (event.actorUsername) {
                     router.push({
@@ -574,6 +593,7 @@ export default function ActivityScreen() {
               medium={batchMedium(event.kind)}
               actorId={event.actorId}
               viewerId={viewerId ?? undefined}
+              onPressTitle={(id) => router.push(`/title/${id}`)}
               onClose={() => setRankingBatchFor(null)}
             />
           ) : null}

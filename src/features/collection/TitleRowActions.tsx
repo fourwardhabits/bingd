@@ -1,9 +1,10 @@
+import {HONEY} from '@/ui/tokens/wine';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { type Bucket } from '@/features/collection/score';
 import { ScoreBadge, SeasonAverageBadge, seasonAverageLabel } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
 
 export type TitleRowActionsProps = {
   /** The name, for the controls' spoken labels. */
@@ -71,15 +72,16 @@ export function TitleRowActions({
   onToggleWatchlist,
   rankable = true,
 }: TitleRowActionsProps) {
+  const theme = useTheme();
   if (score?.average) {
     return (
       <View style={styles.actions} testID="title-row-actions-ranked">
-        <SeasonAverageBadge
+        {HONEY?<ScoreBadge seasonAverage size="sm" score={score.score} onPress={onRank}/>:<SeasonAverageBadge
           score={score.score}
           onPress={onRank}
           accessibilityLabel={seasonAverageLabel(score.score, name)}
           testID="title-row-average-badge"
-        />
+        />}
       </View>
     );
   }
@@ -136,7 +138,7 @@ export function TitleRowActions({
 }
 
 const styles = StyleSheet.create({
-  actions: { flexDirection: 'row', alignItems: 'center', gap: theme.space[3] },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: HONEY ? theme.space[1] : theme.space[3] },
   action: { alignItems: 'center', justifyContent: 'center' },
   pressed: { opacity: 0.7 },
 });

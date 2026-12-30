@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, View } from 'react-native';
 
 import { Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
 
 import { VISIBILITY_CHIP, VISIBILITY_ICON, type ListVisibility } from './types';
 
@@ -24,6 +24,7 @@ export type VisibilityChipProps = {
  * the audience, which is the thing a person is actually deciding about.
  */
 export function VisibilityChip({ visibility, hidden = false }: VisibilityChipProps) {
+  const theme = useTheme();
   const label = hidden ? 'Hidden' : VISIBILITY_CHIP[visibility];
   const icon = hidden ? 'eye-off-outline' : VISIBILITY_ICON[visibility];
   const tone = hidden ? theme.text.tertiary : theme.text.secondary;

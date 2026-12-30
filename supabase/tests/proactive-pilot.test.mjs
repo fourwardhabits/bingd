@@ -742,3 +742,59 @@ describe('the pilot, end to end', () => {
     assert.equal(c.suppression_reason, 'kill_switch');
   });
 });
+
+describe('Watchlist conversations', () => {
+  const openPost = (reader, id) => t.asUser(reader, () =>
+    one('watchlist_social_post($1)', [id]));
+  it('limits generation to a recent save or release and preserves an existing inbox link', async () => {
+    const reader = await user('timing');
+    const actor = await closeFriend(reader);
+    for (const [age, date, visible] of [[15, -40, false], [50, 1, false], [90, -14, false],
+      [90, -13, true], [90, 0, true], [13, -100, true], [14, -100, false]]) {
+      const m = await movie();
+      await t.sql("update media_items set release_date=(now() at time zone 'UTC')::date+$2::int where id=$1",[m,date]);
+      await t.sql("insert into watchlist(user_id,media_item_id,created_at) values($1,$2,now()-$3*interval '24 hours')",[reader,m,age]);
+      const ev = await rank(actor,m);
+      const row = (await socialRows(reader)).find(c=>c.media_item_id===m);
+      assert.equal(!!row,visible,JSON.stringify({age,date}));
+      if (row) {
+        assert.equal(await openPost(reader,row.notification_id),ev);
+        if (age===13) {
+          assert.equal(await one("(select expires_at=w.created_at+interval '336 hours' from proactive_candidates c join watchlist w on w.user_id=c.recipient_id and w.media_item_id=c.media_item_id where c.id=$1)",[row.id]),true);
+          await arbitrate(new Date(Date.now()+26*3600000).toISOString());
+          assert.equal((await socialRows(reader)).find(c=>c.id===row.id).state,'expired');
+          assert.equal(await openPost(reader,row.notification_id),ev);
+        }
+      }
+    }
+  });
+  it('routes only the recipient to a visible member, preferring the rating over a log', async () => {
+    const r=await user('poster'), f=await closeFriend(r), m=await movie();
+    await save(r,m);
+    const {rows:[log]}=await t.sql("insert into feed_events(actor_id,type,media_item_id) values ($1,'title_logged',$2) returning id",[f,m]);
+    const rating=await rank(f,m);
+    const [c]=await socialRows(r);
+    assert.equal(await openPost(r,c.notification_id),rating);
+    assert.equal(await openPost(f,c.notification_id),null);
+    await t.sql('delete from feed_events where id=$1',[rating]);
+    assert.equal(await openPost(r,c.notification_id),log.id);
+    await t.sql('delete from follows where follower_id=$1 and followee_id=$2',[f,r]);
+    assert.equal(await openPost(r,c.notification_id),null);
+  });
+
+  it('drops a queued push when the opening that qualified an old save is withdrawn', async () => {
+    const reader=await user('moved'), m=await movie();
+    await t.sql("insert into watchlist(user_id,media_item_id,created_at) values($1,$2,now()-interval '90 days')",[reader,m]);
+    await t.sql(`insert into release_events(media_item_id,subject_id,event_kind,region,state,scheduled_date,first_observed_at,last_observed_at)
+      values($1,$1,'theatrical_release','US','scheduled',(now() at time zone 'UTC')::date,now(),now())`,[m]);
+    await rank(await closeFriend(reader),m);
+    await rank(await closeFriend(reader),m);
+    const evening=nextEvening();
+    await arbitrate(evening);
+    const [row]=await socialRows(reader);
+    assert.equal(row.state,'selected');
+    await t.sql("update release_events set state='withdrawn',scheduled_date=null where media_item_id=$1",[m]);
+    assert.equal(await one('_proactive_invalid($1,$2::timestamptz)',[row.id,evening]),'release_changed');
+    assert.deepEqual(await claimFor(reader,evening),[]);
+  });
+});

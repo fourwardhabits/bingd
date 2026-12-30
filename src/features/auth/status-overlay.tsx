@@ -1,7 +1,7 @@
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 
 import { Button, LoadingScreen, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles } from '@/ui/tokens';
 
 import { useAuth } from './session';
 
@@ -24,6 +24,7 @@ import { useAuth } from './session';
  * tabs are briefly visible to someone who is not signed in.
  */
 export function AuthStatusOverlay() {
+  const styles = useStyles();
   const auth = useAuth();
 
   // The visual handover from the native splash. Same mark, same background, so
@@ -48,7 +49,7 @@ export function AuthStatusOverlay() {
   return null;
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   fill: {
     position: 'absolute',
     top: 0,
@@ -62,4 +63,4 @@ const styles = StyleSheet.create({
   padded: { paddingHorizontal: theme.space[5], gap: theme.space[3] },
   centered: { textAlign: 'center' },
   body: { marginBottom: theme.space[2] },
-});
+}));

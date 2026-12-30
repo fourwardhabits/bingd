@@ -16,19 +16,21 @@ import {
   Platform,
   Pressable,
   Share,
-  StyleSheet,
   View,
   type ViewProps,
 } from 'react-native';
 
 import { useCelebrationHandoff } from '@/features/awards/celebration-queue';
 import { useCurrentProfile } from '@/features/auth';
-import { invalidateAfterCollectionChange } from '@/features/collection/invalidate';
+import {
+  invalidateAfterCollectionChange,
+  invalidateAfterWatchlistChange,
+} from '@/features/collection/invalidate';
 import { LogSheet, type LoggableTitle, type PostRank } from '@/features/collection/LogSheet';
 import { rankingStateOf, resumeSubject } from '@/features/collection/ranking-state';
 import { useLoggedCollection } from '@/features/collection/use-collection';
 import { useMyScores } from '@/features/collection/use-score';
-import { newOperationId, setWatchlist } from '@/features/collection/writes';
+import { mustReconcile, newOperationId, setWatchlist } from '@/features/collection/writes';
 import { AddTitlesSheet } from '@/features/lists/AddTitlesSheet';
 import { EditListSheet } from '@/features/lists/EditListSheet';
 import { ChipDot, VisibilityChip } from '@/features/lists/ListChips';
@@ -75,7 +77,7 @@ import {
   Text,
   TitleHero,
 } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles, useTheme } from '@/ui/tokens';
 
 const SURFACES: readonly ListOpenSurface[] = [
   'my_lists',
@@ -131,6 +133,7 @@ const LiftedRow = createContext<number | null>(null);
  * says which — §F is explicit that ❌ is one answer.
  */
 export default function ListScreen() {
+  const styles = useStyles();
   const router = useRouter();
   const profile = useCurrentProfile();
   const queryClient = useQueryClient();
@@ -365,22 +368,39 @@ export default function ListScreen() {
   // The Watchlist, one title at a time (each row carries its own bookmark)
   // -------------------------------------------------------------------------
 
+  // Decided from this list's rows (B1225 C), so only from a settled read of them: nothing
+  // while they are failed or being read again. One write at a time, held by a ref (two taps
+  // in one tick read the same render's state) until it is reconciled, after a lost reply too.
+  const watchlistWriting = useRef(false);
   const toggleWatchlist = async (mediaItemId: string, present: boolean) => {
+    if (watchlistWriting.current || !items.isSuccess || items.isRefetching) return;
+    watchlistWriting.current = true;
     setWatchlistBusy(mediaItemId);
-    const result = await setWatchlist({
-      operationId: newOperationId(),
-      mediaItemId,
-      present: !present,
-    });
-    setWatchlistBusy(null);
-    if (result.outcome === 'failed' && !result.changed) {
-      Alert.alert('Could not update watchlist', result.message);
-      return;
+    try {
+      const result = await setWatchlist({
+        operationId: newOperationId(),
+        mediaItemId,
+        present: !present,
+      });
+      // Only an add is an event, and only after the server said yes.
+      if (!present && result.outcome === 'ok') {
+        track({ name: 'watchlist_added', props: { surface: 'list' } });
+      }
+      // On a commit and on an unknown alike, everything a bookmark touches, every list's
+      // rows with it (`collection/invalidate.ts`), and the collection as before.
+      if (mustReconcile(result)) {
+        await Promise.all([
+          invalidateAfterWatchlistChange(queryClient, profile.id),
+          queryClient.invalidateQueries({ queryKey: queryKeys.collection(profile.id) }),
+        ]);
+      }
+      if (result.outcome === 'failed') {
+        Alert.alert('Could not update watchlist', result.message);
+      }
+    } finally {
+      watchlistWriting.current = false;
+      setWatchlistBusy(null);
     }
-    // Only an add is an event, and only after the server said yes.
-    if (!present) track({ name: 'watchlist_added', props: { surface: 'list' } });
-    if (listId) void queryClient.invalidateQueries({ queryKey: queryKeys.listItems(listId) });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.collection(profile.id) });
   };
 
   // -------------------------------------------------------------------------
@@ -569,6 +589,7 @@ export default function ListScreen() {
       <LiftedRow.Provider value={drag?.from ?? null}>
         <View style={styles.fill} {...(view.isOwner ? dragHandlers : {})}>
           <Animated.FlatList
+            extraData={styles}
             data={ordered}
             onScroll={reveal.onScroll}
             scrollEventThrottle={16}
@@ -585,7 +606,7 @@ export default function ListScreen() {
                 topInset={reveal.topInset}
               />
               <View style={styles.header}>
-                <Text variant="title1" testID="list-large-title">
+                <Text variant="title1" heading="page" testID="list-large-title">
                   {view.title}
                 </Text>
 
@@ -894,6 +915,7 @@ function LiftableCell({
   children,
   ...rest
 }: ViewProps & { index: number; children?: ReactNode }) {
+  const styles = useStyles();
   const lifted = useContext(LiftedRow);
   return (
     <View {...rest} style={[style, lifted === index ? styles.liftedCell : null]}>
@@ -922,6 +944,8 @@ function Attribution({
   };
   onPress: () => void;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="button"
@@ -947,7 +971,7 @@ function Attribution({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   fill: { flex: 1 },
   loading: { paddingTop: theme.space[4] },
   list: { paddingBottom: theme.space[8] },
@@ -978,4 +1002,4 @@ const styles = StyleSheet.create({
     ...theme.elevation.e2,
   },
   liftedCell: { zIndex: 10, elevation: 10 },
-});
+}));

@@ -12,6 +12,8 @@ import {
   shortcutsLayout,
   type ForYouShortcut,
 } from './ForYouShortcuts';
+import { drawnFile } from '@/test-utils/font-files';
+import { HONEY } from '@/ui/tokens/wine';
 
 /**
  * For You's two feature shortcuts (founder, nav cohesion sprint, 2026-11-06): what each
@@ -288,7 +290,7 @@ describe('measured from the font', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const path = require('path') as typeof import('path');
   const font = fs.readFileSync(
-    path.join(process.cwd(), 'node_modules/@expo-google-fonts/inter/500Medium/Inter_500Medium.ttf'),
+    path.join(process.cwd(), drawnFile('sansMedium')),
   );
 
   const ems = (() => {
@@ -328,7 +330,9 @@ describe('measured from the font', () => {
 
   it('reads the label widths the layout is decided against', () => {
     for (const [label, em] of Object.entries(SHORTCUT_LABEL_EM)) {
-      expect(ems(label)).toBeCloseTo(em, 3);
+      // The table is Inter's; the new layout draws Figtree, which it must never under-measure.
+      if (HONEY) expect(ems(label)).toBeLessThanOrEqual(em);
+      else expect(ems(label)).toBeCloseTo(em, 3);
     }
     expect(theme.typography.footnote.fontSize).toBe(13);
     expect(theme.typography.caption.fontSize).toBe(12);

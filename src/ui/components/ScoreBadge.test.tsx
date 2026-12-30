@@ -3,6 +3,7 @@ import { PixelRatio } from 'react-native';
 
 import { BAND_RANGE, formatScore } from '@/features/collection/score';
 import { theme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 import { ScoreBadge, scoreBadgeMetrics, type ScoreBadgeSize } from './ScoreBadge';
 
@@ -27,9 +28,21 @@ import { ScoreBadge, scoreBadgeMetrics, type ScoreBadgeSize } from './ScoreBadge
 // sit side by side, so a `10.0` that does not fit is three broken circles rather than one.
 const SIZES: ScoreBadgeSize[] = ['lg', 'detail', 'md', 'sm'];
 
-/** Inter SemiBold's own advances: 0.60em for a tabular digit, 0.28em for a period. */
+/**
+ * The badge face's own advances. Inter SemiBold (minimal layout): 0.60em for a tabular
+ * digit, 0.28em for a period. Lilita One (new layout, P17), read from `Block.ttf`'s hmtx:
+ * proportional digits, so each is its own width.
+ */
+const LILITA_ADVANCE: Record<string, number> = {
+  '0': 0.639, '1': 0.406, '2': 0.525, '3': 0.528, '4': 0.598,
+  '5': 0.524, '6': 0.575, '7': 0.5, '8': 0.57, '9': 0.565, '.': 0.229,
+};
 const widthOf = (text: string, fontSize: number) =>
-  [...text].reduce((sum, ch) => sum + (ch === '.' ? 0.28 : 0.6), 0) * fontSize;
+  [...text].reduce(
+    (sum, ch) =>
+      sum + (HONEY ? (LILITA_ADVANCE[ch] ?? 0.639) : ch === '.' ? 0.28 : 0.6),
+    0,
+  ) * fontSize;
 
 /**
  * How wide a horizontal line of a given height can be inside a circle, from the
@@ -64,7 +77,7 @@ const everyScore = () => {
   return [...scores].sort((a, b) => a - b);
 };
 
-describe('the number fits the circle', () => {
+describe('the number fits the current badge', () => {
   // Stated rather than inherited: jest-expo's PixelRatio reports a scale of its
   // own, so a test that did not set one would be asserting the harness's text size
   // and would change meaning the day that changed.
@@ -86,8 +99,8 @@ describe('the number fits the circle', () => {
 
   /** Inside the circle with a tenth of the available chord still empty either side. */
   const fitsFramed = (text: string, size: ScoreBadgeSize) => {
-    const { diameter, fontSize } = scoreBadgeMetrics(size);
-    const available = chordWidth(diameter, lineHeightOf(fontSize));
+    const { diameter, width, fontSize } = scoreBadgeMetrics(size);
+    const available = HONEY ? width : chordWidth(diameter, lineHeightOf(fontSize));
     return { width: widthOf(text, fontSize), limit: available * 0.9 };
   };
 
@@ -159,7 +172,7 @@ describe('the badge', () => {
     });
 
     expect(new Set(fills).size).toBe(1);
-    expect(fills[0]).toBe(theme.semantic.action);
+    expect(fills[0]).toBe(theme.semantic.score);
   });
 
   it('reads the score with its unit and its band', async () => {

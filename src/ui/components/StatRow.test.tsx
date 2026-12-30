@@ -9,6 +9,15 @@ import {
   statLabelMaxScale,
   type StatItem,
 } from './StatRow';
+import { drawnFile } from '@/test-utils/font-files';
+
+/**
+ * The one-row contract: four cells, three rules, one line of labels. That is the minimal
+ * layout at every size and the new layout below 1.5× text; the new layout's two-by-two grid
+ * at enlarged text (§65 QA) has its own tests in profile-layout.test.tsx. Pinned, because
+ * this suite runs at jest's default window, fontScale 2.
+ */
+jest.mock('../tokens/wine', () => ({ ...jest.requireActual('../tokens/wine'), HONEY: false }));
 
 /**
  * The profile's four stats — Followers, Following, Movies, TV Shows — with a light rule
@@ -359,12 +368,7 @@ describe('measured from the font', () => {
   const fs = require('fs') as typeof import('fs');
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const path = require('path') as typeof import('path');
-  const font = fs.readFileSync(
-    path.join(
-      process.cwd(),
-      'node_modules/@expo-google-fonts/inter/400Regular/Inter_400Regular.ttf',
-    ),
-  );
+  const font = fs.readFileSync(path.join(process.cwd(), drawnFile('sans')));
 
   const ems = (() => {
     const u16 = (o: number) => font.readUInt16BE(o);

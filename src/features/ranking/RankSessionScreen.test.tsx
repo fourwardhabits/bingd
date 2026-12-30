@@ -208,7 +208,7 @@ it('Skip lasts for the sitting: the next read carries it', async () => {
   expect(callsTo('ranking_backlog')[1][1]).toMatchObject({ p_skip: ['heat'] });
 });
 
-it('caught up, it offers Refine only when the server says the batch is worth it', async () => {
+it('caught up exits directly even when Refine has candidates', async () => {
   serve({
     ranking_backlog: [queue([])],
     refine_candidates: [
@@ -222,8 +222,9 @@ it('caught up, it offers Refine only when the server says the batch is worth it'
   const view = await open();
 
   await waitFor(() => expect(view.getByText('You’re caught up.')).toBeTruthy());
-  expect(view.getByText('Refine a few rankings?')).toBeTruthy();
-  expect(view.getByRole('button', { name: 'Keep going' })).toBeTruthy();
+  expect(view.queryByText('Refine a few rankings?')).toBeNull();
+  expect(callsTo('refine_candidates')).toHaveLength(0);
+  expect(view.getByRole('button', { name: 'Done' })).toBeTruthy();
 });
 
 it('caught up with no strong batch: just Done, and it never moves on by itself', async () => {
@@ -434,6 +435,7 @@ describe('the completion summary', () => {
     expect(view.getByRole('button', { name: 'Keep ranking' })).toBeTruthy();
     expect(view.getByRole('button', { name: 'Done' })).toBeTruthy();
     expect(view.queryByText('You’re caught up.')).toBeNull();
+    expect(view.queryByText('Refine a few rankings')).toBeNull();
   });
 
   it('lists only completed titles — never a skipped one', async () => {

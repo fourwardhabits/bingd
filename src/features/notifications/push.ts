@@ -7,7 +7,7 @@ import { Platform } from 'react-native';
 import { reportHandled } from '@/lib/monitoring';
 import { note } from '@/lib/flight-recorder';
 import { supabase } from '@/lib/supabase';
-import { theme } from '@/ui/tokens';
+import { semantic } from '@/ui/tokens';
 
 /**
  * Everything this app does with the notification service, in one file.
@@ -644,7 +644,9 @@ export function configurePushPresentation() {
       // The same Maroon `app.config.ts` hands the plugin for the small monochrome
       // status-bar icon. Two places, unavoidably: that one is a build-time native input
       // and this one is a runtime call, and neither toolchain can read the other's file.
-      lightColor: theme.semantic.action,
+      // The brand constant, not the appearance: a channel is created once, natively, and
+      // does not follow Light and Dark (§65.3).
+      lightColor: semantic.action,
     }).catch((error) => noteFailure('channel_setup', error));
   }
 }

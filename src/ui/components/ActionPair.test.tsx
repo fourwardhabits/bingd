@@ -5,6 +5,8 @@ import { renderWithProviders } from '@/test-utils/render';
 
 import { theme } from '../tokens';
 import { ActionPair, actionPairFitsRow, PAIR_LABEL_EM, pairLabelWidth } from './ActionPair';
+import { drawnFile } from '@/test-utils/font-files';
+import { HONEY } from '@/ui/tokens/wine';
 
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions');
 
@@ -118,12 +120,7 @@ describe('ActionPair', () => {
     const fs = require('fs') as typeof import('fs');
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const path = require('path') as typeof import('path');
-    const font = fs.readFileSync(
-      path.join(
-        process.cwd(),
-        'node_modules/@expo-google-fonts/inter/600SemiBold/Inter_600SemiBold.ttf',
-      ),
-    );
+    const font = fs.readFileSync(path.join(process.cwd(), drawnFile('sansSemibold')));
     const u16 = (o: number) => font.readUInt16BE(o);
     const tables: Record<string, number> = {};
     for (let i = 0; i < u16(4); i++) {
@@ -160,7 +157,9 @@ describe('ActionPair', () => {
       [...label].reduce((sum, ch) => sum + advance(glyphOf(ch.charCodeAt(0))), 0) / unitsPerEm;
 
     for (const [label, em] of Object.entries(PAIR_LABEL_EM)) {
-      expect(ems(label)).toBeCloseTo(em, 3);
+      // The table is Inter's; the new layout draws Figtree, which it must never under-measure.
+      if (HONEY) expect(ems(label)).toBeLessThanOrEqual(em);
+      else expect(ems(label)).toBeCloseTo(em, 3);
     }
     for (const label of [...Object.keys(PAIR_LABEL_EM), 'Import', 'Not now']) {
       for (const scale of [1, 1.3, 2]) {

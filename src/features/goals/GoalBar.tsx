@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, fontFamily, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 import { GOAL_LABEL, goalSentence, type GoalStatus } from './goals';
 
@@ -33,16 +34,18 @@ export type GoalBarProps = {
  * Neither is ever text.
  */
 export function GoalBar({ status, onPress }: GoalBarProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   const sentence = goalSentence(status);
   const percent = Math.round(status.fraction * 100);
 
   const body = (
     <>
-      <View style={styles.heading}>
-        <Text variant="callout" style={styles.label}>
+      <View style={[styles.heading, HONEY && styles.wrap]}>
+        <Text variant="callout" style={HONEY ? styles.emphasis : styles.label}>
           {GOAL_LABEL[status.category]}
         </Text>
-        <Text variant="footnote" tone="secondary">
+        <Text variant="footnote" tone="secondary" style={HONEY ? styles.count : undefined}>
           {sentence}
         </Text>
         {/* Only where there is something to open, and small: the bar is the content
@@ -56,12 +59,21 @@ export function GoalBar({ status, onPress }: GoalBarProps) {
         ) : null}
       </View>
 
-      <View style={styles.track} accessibilityElementsHidden importantForAccessibility="no">
+      <View
+        style={HONEY ? [styles.track, styles.honeyTrack,!onPress && {height:14,borderRadius:7}] : styles.track}
+        accessibilityElementsHidden
+        importantForAccessibility="no"
+      >
         {/* Zero-width would render as a hairline artefact on some Android densities;
             a goal with nothing against it should show an empty track instead. */}
         {percent > 0 ? (
           <View
-            style={[styles.fill, { width: `${percent}%` }, status.complete && styles.fillComplete]}
+            style={[
+              styles.fill,
+              HONEY && styles.honeyFill,
+              { width: `${percent}%` },
+              status.complete && styles.fillComplete,
+            ]}
           />
         ) : null}
       </View>
@@ -76,7 +88,7 @@ export function GoalBar({ status, onPress }: GoalBarProps) {
   if (!onPress) {
     return (
       <View
-        style={styles.root}
+        style={HONEY ? [styles.root, styles.honeyCard] : styles.root}
         accessibilityRole="progressbar"
         accessibilityLabel={label}
         accessibilityValue={{ min: 0, max: status.target, now: status.count, text: sentence }}
@@ -103,14 +115,14 @@ export function GoalBar({ status, onPress }: GoalBarProps) {
       accessibilityLabel={label}
       accessibilityHint="Shows the titles that counted"
       onPress={onPress}
-      style={({ pressed }) => [styles.root, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.root, HONEY && styles.honeyCard, pressed && styles.pressed]}
     >
       {body}
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   root: { gap: theme.space[2] },
   heading: {
     flexDirection: 'row',
@@ -120,6 +132,9 @@ const styles = StyleSheet.create({
   // Takes the slack, so the count and the chevron sit together on the right rather
   // than the count drifting to the middle when the label is short.
   label: { flex: 1 },
+  wrap: { flexWrap: 'wrap', rowGap: theme.space[1], columnGap: theme.space[2] },
+  emphasis: { flexGrow: 1, fontFamily: fontFamily.sansSemibold },
+  count: { flexShrink: 1 },
   pressed: { opacity: 0.7 },
   track: {
     height: 8,
@@ -133,4 +148,13 @@ const styles = StyleSheet.create({
     backgroundColor: theme.semantic.progress,
   },
   fillComplete: { backgroundColor: theme.semantic.emphasis },
-});
+  // The whole card is the navigation target. Keep the count in a wrapping row.
+  honeyCard: {
+    paddingHorizontal: theme.space[3],
+    paddingVertical: theme.space[3],
+    borderRadius: theme.radius.card,
+    backgroundColor: theme.surface.sunken,
+  },
+  honeyTrack: { height: 8, backgroundColor: theme.border.hairline },
+  honeyFill: { backgroundColor: theme.semantic.action },
+}));

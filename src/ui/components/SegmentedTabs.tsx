@@ -1,6 +1,6 @@
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { fontFamily, theme } from '../tokens';
+import { fontFamily, createThemedStyles } from '../tokens';
 import { Text } from './Text';
 
 export type SegmentOption<T extends string> = {
@@ -112,6 +112,7 @@ export function SegmentedTabs<T extends string>({
   dense = false,
   solid = false,
 }: SegmentedTabsProps<T>) {
+  const styles = useStyles();
   const primary = variant === 'primary';
 
   if (variant === 'nav') {
@@ -237,7 +238,7 @@ const NAV_STROKE = StyleSheet.hairlineWidth * 2;
 const NAV_INSET = 3;
 const NAV_MAX_SCALE = 1.3;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   // `flexGrow: 0` so the scroll view takes its height from the tabs. A ScrollView
   // otherwise expands into whatever a flexible parent offers it, which on the title
   // page is the rest of the screen.
@@ -308,4 +309,4 @@ const styles = StyleSheet.create({
   navLabelDense: { fontSize: 14, lineHeight: 18 },
   navLabel: { fontFamily: fontFamily.sansMedium, fontSize: 15, lineHeight: 20, textAlign: 'center' },
   navPressed: { opacity: 0.6 },
-});
+}));

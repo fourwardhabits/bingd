@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { AppState, Linking, StyleSheet, View } from 'react-native';
+import { AppState, Linking, View } from 'react-native';
 
 import { Button, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles } from '@/ui/tokens';
 
 import { pushPermission, requestPushPermission, type PushPermission } from './push';
 import { markPushOffered, registerThisDevice } from './push-permission';
@@ -32,6 +32,7 @@ import { markPushOffered, registerThisDevice } from './push-permission';
  * until it is pressed.
  */
 export function PushPermissionCard({ userId }: { userId: string }) {
+  const styles = useStyles();
   const [status, setStatus] = useState<PushPermission | 'checking'>('checking');
   const [busy, setBusy] = useState(false);
 
@@ -73,13 +74,8 @@ export function PushPermissionCard({ userId }: { userId: string }) {
 
   if (status === 'checking' || status === 'unavailable') return null;
 
-  const copy =
-    status === 'granted'
-      ? {
-          title: 'Push notifications are on',
-          body: 'This phone gets bingd notifications. Choose which ones below.',
-        }
-      : status === 'undetermined'
+  if(status==='granted') return null;
+  const copy = status === 'undetermined'
         ? {
             title: 'Push notifications are off',
             body: 'Turn them on to hear when a friend replies, or when something you saved is coming out.',
@@ -100,13 +96,13 @@ export function PushPermissionCard({ userId }: { userId: string }) {
       {status === 'undetermined' ? (
         <Button label="Turn on" onPress={() => void turnOn()} disabled={busy} disabledReason="One moment" />
       ) : status === 'blocked' ? (
-        <Button label="Open Settings" kind="secondary" onPress={() => void Linking.openSettings()} />
+        <Button label="Turn on" accessibilityHint="Open phone settings" onPress={() => void Linking.openSettings()} />
       ) : null}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   card: {
     marginHorizontal: theme.layout.gutter,
     marginTop: theme.space[4],
@@ -116,4 +112,4 @@ const styles = StyleSheet.create({
     gap: theme.space[3],
   },
   copy: { gap: 2 },
-});
+}));

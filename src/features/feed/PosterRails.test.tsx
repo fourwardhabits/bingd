@@ -23,6 +23,8 @@ let mockRows: unknown[] = [];
 let mockRpc: Record<string, unknown> = {};
 let mockWatched: { media_item_id: string }[] = [];
 let mockReactions: unknown[] = [];
+/** The reader's own watchlist read (B1225 WX2): its rows, or a read that never lands or fails. */
+let mockWatchlist: unknown[] | 'pending' | 'failed' = [];
 type MockFn = (input: unknown) => unknown;
 const mockRpcCalls: { name: string; args: Record<string, unknown> }[] = [];
 const mockFromLog: string[] = [];
@@ -48,6 +50,13 @@ jest.mock('@/lib/supabase', () => ({
         if (table === 'feed_events') return Promise.resolve({ data: mockRows, error: null });
         if (table === 'user_media') return Promise.resolve({ data: mockWatched, error: null });
         if (table === 'reactions') return Promise.resolve({ data: mockReactions, error: null });
+        if (table === 'watchlist') {
+          if (mockWatchlist === 'pending') return new Promise(() => {});
+          if (mockWatchlist === 'failed') {
+            return Promise.resolve({ data: null, error: new Error('watchlist read failed') });
+          }
+          return Promise.resolve({ data: mockWatchlist, error: null });
+        }
         return Promise.resolve({ data: [], error: null });
       };
       Object.assign(chain, {
@@ -72,6 +81,9 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ push: (...a: unknown[]) => mockPush(...a), setParams: () => {} }),
   useLocalSearchParams: () => ({}),
   useFocusEffect: (callback: () => void) => callback(),
+  // The Feed is the focused screen in these suites, as `useFocusEffect` above treats it:
+  // the real module exports this hook and the Feed's focus-gated children read it.
+  useIsFocused: () => true,
   useNavigation: () => ({ addListener: () => () => {}, isFocused: () => true }),
 }));
 
@@ -167,6 +179,7 @@ beforeEach(() => {
   mockRpc = {};
   mockWatched = [];
   mockReactions = [];
+  mockWatchlist = [];
   mockRpcCalls.length = 0;
   mockPush.mockClear();
   jest
@@ -619,5 +632,73 @@ describe('refreshing', () => {
     await loadedRail(view, /^Heat, 2021, scored 7\.4/);
     // Still one post, in its place.
     expect(view.getAllByTestId('feed-card')).toHaveLength(1);
+  });
+});
+
+/**
+ * **The reader's bookmark, and the watchlist it is decided from** (B1225 WX2).
+ *
+ * Whether a tap adds or removes is read from the reader's own watchlist, so a tap made while
+ * that read is loading or failed, or while it is read again after a write, would be a guess.
+ * None of those taps writes, and pull to refresh reads the watchlist again with the rest.
+ */
+describe('the reader’s bookmark on a poster', () => {
+  const writes = () => mockRpcCalls.filter((call) => call.name === 'set_watchlist');
+  const watchlistReads = () => mockFromLog.filter((table) => table === 'watchlist').length;
+
+  it('writes nothing while the reader’s own watchlist is unread or failed', async () => {
+    for (const state of ['pending', 'failed'] as const) {
+      mockRpcCalls.length = 0;
+      mockWatchlist = state;
+      mockRows = [event('w1', 'watchlist_added', DUNE, { payload: { count: 4 } })];
+      mockRpc.feed_group_previews = answer(WATCHLIST_MEMBERS);
+      const view = await renderWithProviders(<FeedScreen />);
+      const rail = await loadedRail(view, /^Dune/);
+      await act(async () => {
+        await fireEvent.press(within(rail).getByLabelText('Add Sicario to your watchlist'));
+      });
+      expect(writes()).toHaveLength(0);
+      await view.unmount();
+    }
+  });
+
+  it('holds the next tap until the watchlist has been read again after a write', async () => {
+    mockRows = [event('w1', 'watchlist_added', DUNE, { payload: { count: 4 } })];
+    mockRpc.feed_group_previews = answer(WATCHLIST_MEMBERS);
+    // The write answers `ok`, and every watchlist read after it never lands: the write is
+    // never reconciled.
+    mockRpc.set_watchlist = () => {
+      mockWatchlist = 'pending';
+      return { status: 'ok' };
+    };
+    const reads = watchlistReads();
+    const view = await renderWithProviders(<FeedScreen />);
+    const rail = await loadedRail(view, /^Dune/);
+    await waitFor(() => expect(watchlistReads()).toBeGreaterThan(reads));
+    await act(async () => {});
+
+    await act(async () => {
+      await fireEvent.press(within(rail).getByLabelText('Add Sicario to your watchlist'));
+    });
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    await act(async () => {
+      await fireEvent.press(within(rail).getByLabelText('Add Arrival to your watchlist'));
+    });
+    expect(writes()).toHaveLength(1);
+  });
+
+  it('pull to refresh reads the reader’s watchlist again', async () => {
+    mockRows = [event('w1', 'watchlist_added', DUNE, { payload: { count: 4 } })];
+    mockRpc.feed_group_previews = answer(WATCHLIST_MEMBERS);
+    const reads = watchlistReads();
+    const view = await renderWithProviders(<FeedScreen />);
+    await loadedRail(view, /^Dune/);
+    await waitFor(() => expect(watchlistReads()).toBeGreaterThan(reads));
+    const before = watchlistReads();
+    const control = view.getByTestId('feed-scroll').props.refreshControl;
+    await act(async () => {
+      control.props.onRefresh();
+    });
+    await waitFor(() => expect(watchlistReads()).toBeGreaterThan(before));
   });
 });

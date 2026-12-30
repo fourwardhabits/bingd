@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { fontFamily, theme } from '@/ui/tokens';
+import { fontFamily, createThemedStyles } from '@/ui/tokens';
 import { Text } from '@/ui/components';
 
 export type RequestAlertRowProps = {
@@ -28,6 +28,7 @@ export type RequestAlertRowProps = {
  * rectangle is what a thumb hits.
  */
 export function RequestAlertRow({ count, onPress }: RequestAlertRowProps) {
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="button"
@@ -65,7 +66,7 @@ export function RequestAlertRow({ count, onPress }: RequestAlertRowProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -83,4 +84,4 @@ const styles = StyleSheet.create({
   count: { color: theme.semantic.action, fontFamily: fontFamily.sansSemibold },
   action: { color: theme.semantic.action, fontFamily: fontFamily.sansSemibold },
   pressed: { opacity: 0.7 },
-});
+}));

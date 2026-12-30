@@ -4,7 +4,6 @@ import { useState } from 'react';
 import {
   Pressable,
   ScrollView,
-  StyleSheet,
   View,
   type StyleProp,
   type ViewStyle,
@@ -12,7 +11,7 @@ import {
 
 import { providerLogoUri } from '@/lib/images';
 import { SectionHeader, Sheet, SheetDone, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles, useTheme } from '@/ui/tokens';
 
 import { useWatchProviders, type WatchOffer, type WatchProvider } from './use-watch-providers';
 
@@ -88,6 +87,8 @@ const OFFERS: { offer: WatchOffer; label: string }[] = [
  * and the page's one remaining hairline is above the tab row.
  */
 export function WhereToWatch({ mediaItemId, titleName, style, topSpace }: WhereToWatchProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   const [open, setOpen] = useState(false);
   const availability = useWatchProviders(mediaItemId);
 
@@ -151,8 +152,8 @@ export function WhereToWatch({ mediaItemId, titleName, style, topSpace }: WhereT
            * the same reason `SectionHeader` does it: casing is a style, and a screen
            * reader spelling out "W H E R E" is not.
            */}
-          <Text variant="sectionHeading" tone="action">
-            WHERE TO WATCH
+          <Text variant="title2" heading="section" accessibilityRole="header">
+            Where to watch
           </Text>
           {/**
            * **The attribution stays on this surface, demoted rather than hidden.**
@@ -233,6 +234,7 @@ function WhereToWatchSheet({
   providers: WatchProvider[];
   onClose: () => void;
 }) {
+  const styles = useStyles();
   return (
     <Sheet visible onClose={onClose} label={`Where to watch ${titleName}`}>
       <View style={styles.head}>
@@ -324,6 +326,7 @@ const LOGO = { compact: 28, sheet: 32 } as const;
  * treatment `Avatar` and the cast strip give a missing face.
  */
 function ProviderLogo({ provider, size }: { provider: WatchProvider; size: number }) {
+  const styles = useStyles();
   const uri = providerLogoUri(provider.logo_path);
 
   return (
@@ -381,7 +384,7 @@ function listOf(names: (string | null | undefined)[], overflow: number): string 
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}.`;
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   // The page's own gutter and row height, so this sits on the same grid as everything
   // above and below it rather than as a card dropped onto the page.
   row: {
@@ -426,4 +429,4 @@ const styles = StyleSheet.create({
   providerName: { flex: 1 },
   attribution: { paddingHorizontal: theme.layout.gutter, paddingTop: theme.space[3] },
   foot: { paddingHorizontal: theme.layout.gutter, paddingTop: theme.space[2], gap: theme.space[2] },
-});
+}));

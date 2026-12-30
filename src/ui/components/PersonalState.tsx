@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { Bucket } from '@/features/collection/score';
 
-import { theme } from '../tokens';
+import { createThemedStyles, useTheme } from '../tokens';
 import { EmptyScoreBadge, ScoreBadge } from './ScoreBadge';
 import { Text } from './Text';
 
@@ -63,6 +63,8 @@ export function PersonalState({
   onPressRanked,
   rankable = true,
 }: PersonalStateProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   if (!rankable) return null;
 
   const ranked = score != null;
@@ -114,7 +116,7 @@ export function PersonalState({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   /**
    * Right-aligned in both states.
    *
@@ -149,4 +151,4 @@ const styles = StyleSheet.create({
     borderColor: theme.semantic.action,
   },
   pressed: { opacity: 0.7 },
-});
+}));

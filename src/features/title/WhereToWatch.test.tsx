@@ -101,7 +101,7 @@ describe('the collapsed row', () => {
 
     // The app's section-heading treatment since 2026-09-05: small maroon caps, which is
     // what stops the block reading as a third unit inside the Scores section above it.
-    expect(view.getByText('WHERE TO WATCH')).toBeTruthy();
+    expect(view.getByText('Where to watch')).toBeTruthy();
     // TMDB's terms for this data are specific: the source must be attributed as
     // JustWatch. The logos are the data, so the line travels with them.
     expect(view.getByText('via JustWatch')).toBeTruthy();
@@ -411,14 +411,14 @@ describe('the section treatment', () => {
 
   it('uses the app section heading rather than a row label', async () => {
     const view = await open();
-    const heading = view.getByText('WHERE TO WATCH');
+    const heading = view.getByText('Where to watch');
 
     // The same token and tone `SectionHeader` gives every section heading on the title
     // page (heading system, 2026-11-22). Written by hand here only because SectionHeader
     // owns a full-width row, and this heading has to share a line with the logos.
-    expect(flat(heading).fontFamily).toBe(theme.typography.sectionHeading.fontFamily);
-    expect(flat(heading).fontSize).toBe(theme.typography.sectionHeading.fontSize);
-    expect(flat(heading).color).toBe(theme.semantic.action);
+    expect(flat(heading).fontFamily).toBe(theme.typography.title2.fontFamily);
+    expect(flat(heading).fontSize).toBe(theme.typography.title2.fontSize);
+    expect(flat(heading).color).toBe(theme.text.primary);
   });
 
   it('keeps the JustWatch credit on the collapsed surface, demoted', async () => {
@@ -429,7 +429,7 @@ describe('the section treatment', () => {
     expect(flat(credit).color).toBe(theme.text.tertiary);
     // Subordinate to the heading it sits under, which is the whole of "demoted".
     expect(Number(flat(credit).fontSize)).toBeLessThanOrEqual(
-      theme.typography.sectionHeading.fontSize,
+      theme.typography.title2.fontSize,
     );
   });
 

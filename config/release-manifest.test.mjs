@@ -254,7 +254,10 @@ describe('the manifests in the repository', () => {
   for (const name of readdirSync(dir).filter((file) => file.endsWith('.json'))) {
     it(`${name} is well-formed for its status`, () => {
       const manifest = JSON.parse(readFileSync(join(dir, name), 'utf8'));
-      const real = JSON.parse(readFileSync(join(root, 'config/live-runtimes.json'), 'utf8'));
+      // Validate old publication records against the builds that existed at the time.
+      const record = name.includes('-2026-11-')
+        ? 'config/runtimes-2026-11.json' : 'config/live-runtimes.json';
+      const real = JSON.parse(readFileSync(join(root, record), 'utf8'));
       const { fatal: problems } = checkManifest(manifest, { ...ctx, live: real });
       // A recorded manifest may document a known gap; it must say so in `knownProblems`,
       // word for word, so a new problem is never absorbed silently.

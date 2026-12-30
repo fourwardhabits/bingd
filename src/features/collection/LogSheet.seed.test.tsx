@@ -1,3 +1,4 @@
+const privateEditor = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
 import { act, fireEvent, waitFor } from '@testing-library/react-native';
 import { AppState } from 'react-native';
 
@@ -144,7 +145,7 @@ const open = async (props: Partial<LogSheetProps> = {}) => {
         <LogSheet title={null} onClose={onClose} surface="title" inWatchHistory {...props} />,
       ),
     note: () => view.getByPlaceholderText('What did you think?'),
-    share: () => view.getByLabelText('Share this note as a public review'),
+    share: () => privateEditor ? view.getByRole('radio',{name:'Review'}) : view.getByLabelText('Share this note as a public review'),
     spoilers: () => view.getByLabelText('This note contains spoilers'),
   };
 };
@@ -157,7 +158,8 @@ describe('a watch note offered as a review (B5)', () => {
     await waitFor(() => expect(sheet.note().props.value).toBe(WATCH_NOTE));
     // Private however the reader last chose: the watch note is writing that exists.
     expect(sheet.share().props.accessibilityState).toMatchObject({ checked: false });
-    expect(sheet.getByText('Only you can read this.')).toBeTruthy();
+    if (privateEditor) expect(sheet.getByRole('radio',{name:'Private note'}).props.accessibilityState.checked).toBe(true);
+    else expect(sheet.getByText('Only you can read this.')).toBeTruthy();
     expect(sheet.getByTestId('log-note-seed-hint')).toBeTruthy();
 
     await settle();
@@ -180,7 +182,8 @@ describe('a watch note offered as a review (B5)', () => {
 
       await fireEvent.changeText(sheet.note(), `${WATCH_NOTE} Edited.`);
       await fireEvent(sheet.note(), 'blur');
-      await fireEvent.press(sheet.spoilers());
+      if (privateEditor) await fireEvent(sheet.spoilers(),'valueChange',true);
+      else await fireEvent.press(sheet.spoilers());
       // Backgrounding is one of the autosave's flush points; the held draft ignores it.
       await act(async () => {
         for (const handler of handlers) handler('background');
@@ -206,7 +209,8 @@ describe('a watch note offered as a review (B5)', () => {
     await waitFor(() => expect(sheet.note().props.value).toBe(WATCH_NOTE));
 
     await fireEvent.changeText(sheet.note(), 'Better the third time.');
-    await fireEvent.press(sheet.spoilers());
+    if (privateEditor) await fireEvent(sheet.spoilers(),'valueChange',true);
+      else await fireEvent.press(sheet.spoilers());
     await settle();
     expect(writes()).toEqual([]);
 
@@ -223,9 +227,10 @@ describe('a watch note offered as a review (B5)', () => {
     expect(callsTo('set_watch_details')).toHaveLength(0);
     expect(callsTo('log_watched')).toHaveLength(0);
     expect(sheet.queryByTestId('log-note-seed-hint')).toBeNull();
-    expect(
+    if (privateEditor) expect(sheet.spoilers().props.value).toBe(true);
+    else expect(
       sheet.getByText(
-        'Shown with your rating, hidden until people who have not seen it tap to reveal.',
+        'Shown with your rating, hidden from every other reader until they tap Show.',
       ),
     ).toBeTruthy();
 
@@ -250,9 +255,14 @@ describe('a watch note offered as a review (B5)', () => {
     const again = await open();
     await waitFor(() =>
       expect(
-        again.getByRole('button', { name: 'Note' }).props.accessibilityState.disabled,
+        again.getByRole('button', { name: privateEditor?'bingd review':'Note' }).props.accessibilityState.disabled,
       ).toBe(false),
     );
+    if(privateEditor) {
+      await fireEvent.press(again.getByRole('button',{name:'bingd review'}));
+      expect(again.note().props.value).toBe(WATCH_NOTE);
+      return;
+    }
     expect(again.getByText(`Shared · ${WATCH_NOTE.split(/\s+/).length} words`)).toBeTruthy();
   });
 
@@ -312,11 +322,11 @@ describe('a watch note offered as a review (B5)', () => {
     });
     await waitFor(() =>
       expect(
-        sheet.getByRole('button', { name: 'Note' }).props.accessibilityState.disabled,
+        sheet.getByRole('button', { name: privateEditor?'bingd review':'Note' }).props.accessibilityState.disabled,
       ).toBe(false),
     );
     expect(sheet.queryByPlaceholderText('What did you think?')).toBeNull();
-    await fireEvent.press(sheet.getByRole('button', { name: 'Note' }));
+    await fireEvent.press(sheet.getByRole('button', { name: privateEditor?'bingd review':'Note' }));
     expect(sheet.note().props.value).toBe('');
   });
 });

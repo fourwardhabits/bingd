@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { fontFamily, theme } from '../tokens';
+import { fontFamily, theme, useTheme } from '../tokens';
 import { Avatar } from './Avatar';
 import { Text } from './Text';
 
@@ -24,6 +24,7 @@ export type CastRowProps = {
  * share a name apart before either is opened.
  */
 export function CastRow({ name, portraitUri, knownFor, onPress }: CastRowProps) {
+  const theme = useTheme();
   const context = knownFor.join(' · ');
 
   return (

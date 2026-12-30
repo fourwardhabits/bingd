@@ -78,7 +78,7 @@ export function ProfileWatchlist({ userId, onPressTitle, headingSize }: ProfileW
    */
   return (
     <View style={styles.section}>
-      <SectionHeader title="Watchlist" size={headingSize} />
+      <SectionHeader title="Watchlist" size={headingSize} editorial />
       <PosterShelf
         title="Watchlist"
         showTitle={false}

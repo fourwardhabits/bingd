@@ -1,9 +1,10 @@
 import { fireEvent, waitFor, within } from '@testing-library/react-native';
 import { useState } from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { BackHandler, StyleSheet, Text } from 'react-native';
 
 import { expectRowFitsNarrow, naturalWidth } from '@/test-utils/narrow-row';
 import { renderWithProviders } from '@/test-utils/render';
+import { HONEY } from '@/ui/tokens/wine';
 import { theme } from '@/ui/tokens';
 
 import {
@@ -12,6 +13,9 @@ import {
   type CollectionViewState,
 } from './CollectionView';
 import { COLLECTION_SORT_AXES, sortAxesFor, type CollectionItem, type CollectionSegment } from './filters';
+
+/** Honey (B1225) draws no count for the whole collection: only a filtered one, "2 of 4". */
+const HONEY_TOOLBAR = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
 
 /**
  * **Collection's toolbar** (founder, marquee cohesion sprint, 2026-11-07): the marquee
@@ -48,11 +52,13 @@ function Harness({
   segment = 'watched',
   initial,
   onState,
+  isFocused,
 }: {
   items?: CollectionItem[];
   segment?: CollectionSegment;
   initial?: Partial<CollectionViewState>;
   onState?: (state: CollectionViewState) => void;
+  isFocused?: () => boolean;
 }) {
   const [state, setState] = useState<CollectionViewState>({ ...initialViewState(), mode: 'list', ...initial });
   return (
@@ -69,6 +75,7 @@ function Harness({
       countAccessory={<Text>My lists link</Text>}
       title={<Text>Watched marquee</Text>}
       lead={<Text>A prompt card</Text>}
+      isFocused={isFocused}
     />
   );
 }
@@ -120,12 +127,18 @@ describe('the toolbar', () => {
   it('keeps the tools on one line and lets the marquee side give way', async () => {
     const view = await draw();
     const bar = view.getByTestId('collection-toolbar');
-    expect(StyleSheet.flatten(bar.props.style)).toMatchObject({ flexDirection: 'row', flexWrap: 'nowrap' });
     expect(within(bar).getByText('Watched marquee')).toBeTruthy();
-    expect(StyleSheet.flatten(view.getByTestId('collection-toolbar-leading').props.style)).toMatchObject({
-      flexShrink: 1,
-      minWidth: 0,
-    });
+    if (HONEY) {
+      // The new layout at this suite's enlarged text (fontScale 2) reflows: the tools keep
+      // one line of their own and the marquee keeps its natural width (§65 QA).
+      expect(StyleSheet.flatten(bar.props.style)).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
+    } else {
+      expect(StyleSheet.flatten(bar.props.style)).toMatchObject({ flexDirection: 'row', flexWrap: 'nowrap' });
+      expect(StyleSheet.flatten(view.getByTestId('collection-toolbar-leading').props.style)).toMatchObject({
+        flexShrink: 1,
+        minWidth: 0,
+      });
+    }
     const tools = view.getByTestId('collection-toolbar-trailing');
     expect(StyleSheet.flatten(tools.props.style)).toMatchObject({ flexWrap: 'nowrap', flexShrink: 0 });
     // The Filters & Sort icon first, then Poster / List on the right gutter (founder QA
@@ -138,11 +151,19 @@ describe('the toolbar', () => {
 
   it('heads the list: marquee, then the cards, then the count', async () => {
     const view = await draw();
-    const order = ['Watched marquee', 'A prompt card', '4 titles'].map((text) =>
+    const heads = HONEY_TOOLBAR
+      ? ['Watched marquee', 'A prompt card']
+      : ['Watched marquee', 'A prompt card', '4 titles'];
+    const order = heads.map((text) =>
       view.toJSON() ? JSON.stringify(view.toJSON()).indexOf(text) : -1,
     );
     expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((x, y) => x - y)).toEqual(order);
+    if (HONEY_TOOLBAR) {
+      // Honey: the marquee, then the cards, and no count for the whole collection.
+      expect(view.queryByTestId('collection-count')).toBeNull();
+      expect(view.queryByText('4 titles')).toBeNull();
+    }
   });
 
   it('draws the shared ViewModeToggle: each cell a 44pt target, the chosen one sunken', async () => {
@@ -177,7 +198,12 @@ describe('the toolbar', () => {
 
   it('puts the count and the lists link on one row', async () => {
     const view = await draw();
-    expect(view.getByTestId('collection-count').props.children).toBe('4 titles');
+    if (HONEY_TOOLBAR) {
+      // Honey: no count for the whole collection, and the lists link still drawn.
+      expect(view.queryByTestId('collection-count')).toBeNull();
+    } else {
+      expect(view.getByTestId('collection-count').props.children).toBe('4 titles');
+    }
     expect(view.getByText('My lists link')).toBeTruthy();
   });
 
@@ -196,22 +222,56 @@ describe('the Filter and sort sheet', () => {
   const openSheet = async (props: React.ComponentProps<typeof Harness> = {}) => {
     const view = await draw(props);
     await fireEvent.press(view.getByTestId('collection-filter-sort'));
+    // P17: the inline panel opens with its sections closed; Sort is the 44pt row at its head.
+    if (HONEY) await fireEvent.press(await waitFor(() => view.getByTestId('inline-sort-row')));
     await waitFor(() => expect(view.getByTestId('collection-sort-section')).toBeTruthy());
     return view;
   };
 
   it('has a Sort part and a Filter part, Sort first', async () => {
     const view = await openSheet();
+    if (HONEY) {
+      const facet = StyleSheet.flatten(view.getByTestId('inline-facet-genre').props.style);
+      expect(facet).toMatchObject({ flexGrow: 1, borderRadius: theme.radius.control });
+      expect(StyleSheet.flatten(view.getByTestId('inline-sort-row').props.style).borderRadius).toBe(theme.radius.full);
+      expect(view.getByTestId('inline-filters')).toBeTruthy();
+      const json = JSON.stringify(view.toJSON());
+      expect(json.indexOf('inline-sort-row')).toBeLessThan(json.indexOf('inline-filter-summary'));
+      expect(StyleSheet.flatten(view.getByTestId('inline-sort-row').props.style).minHeight).toBe(
+        theme.layout.minTapTarget,
+      );
+      expect(StyleSheet.flatten(view.getByTestId('inline-filter-summary').props.style)).toMatchObject({
+        flexDirection: 'row',
+        justifyContent: 'center',
+      });
+      return;
+    }
     const headers = view.getAllByRole('header').map((node) => node.props.children);
     expect(headers.indexOf('Sort')).toBeGreaterThanOrEqual(0);
     expect(headers.indexOf('Filter')).toBeGreaterThan(headers.indexOf('Sort'));
-    expect(view.getByLabelText('Filter and sort your collection')).toBeTruthy();
+    if (HONEY) expect(view.getByTestId('inline-filters')).toBeTruthy();
+    else expect(view.getByLabelText('Filter and sort your collection')).toBeTruthy();
   });
 
   it('scrolls Sort and Filter together, so neither can take the other\u2019s height', async () => {
     const view = await openSheet();
+    if (HONEY) {
+      // P17: one section open at a time, so neither can take the other's height; a long one
+      // scrolls in its own bounded box, and Reset / Apply stay below it.
+      await fireEvent.press(view.getByLabelText('Genre, 0 selected'));
+      expect(view.queryByTestId('collection-sort-section')).toBeNull();
+      const options = view.getByTestId('collection-filter-scroll');
+      expect(within(options).getByRole('checkbox', { name: 'Drama, 2' })).toBeTruthy();
+      expect(StyleSheet.flatten(options.props.style).maxHeight).toBeLessThanOrEqual(216);
+      expect(within(options).queryByText('Apply')).toBeNull();
+      const actions = view.getByTestId('inline-filter-actions');
+      expect(within(actions).getByText('Reset')).toBeTruthy();
+      expect(within(actions).getByText('Apply')).toBeTruthy();
+      return;
+    }
     const scroller = view.getByTestId('collection-filter-scroll');
     expect(within(scroller).getByTestId('collection-sort-section')).toBeTruthy();
+    if (HONEY) await fireEvent.press(view.getByLabelText('Genre, 0 selected'));
     expect(within(scroller).getByRole('checkbox', { name: 'Drama, 2' })).toBeTruthy();
     // Free to shrink inside the sheet's cap; the footer stays outside the scroller.
     expect(StyleSheet.flatten(scroller.props.style).flexShrink).toBe(1);
@@ -259,9 +319,16 @@ describe('the Filter and sort sheet', () => {
 
   it('keeps filters as drafts until Apply, then says how many are on', async () => {
     const view = await openSheet();
+    if (HONEY) await fireEvent.press(view.getByLabelText('Genre, 0 selected'));
     await fireEvent.press(view.getByRole('checkbox', { name: 'Drama, 2' }));
     // Not yet: the wall still holds all four.
-    expect(view.getByTestId('collection-count', BEHIND).props.children).toBe('4 titles');
+    if (HONEY_TOOLBAR) {
+      // Honey says so by drawing no count, and no filter is on yet.
+      expect(view.queryByTestId('collection-count', BEHIND)).toBeNull();
+      expect(view.queryByTestId('collection-filter-sort-count', BEHIND)).toBeNull();
+    } else {
+      expect(view.getByTestId('collection-count', BEHIND).props.children).toBe('4 titles');
+    }
 
     await fireEvent.press(view.getByText('Apply'));
     await waitFor(() => expect(view.getByTestId('collection-count', BEHIND).props.children).toBe('2 of 4'));
@@ -282,9 +349,18 @@ describe('the Filter and sort sheet', () => {
         sort: { axis: 'title', direction: 'asc' },
       },
     });
-    await fireEvent.press(view.getByText('Clear all'));
+    if (HONEY_TOOLBAR) {
+      // Honey: filtered, the count is drawn; cleared, it is not.
+      expect(view.getByTestId('collection-count', BEHIND).props.children).toBe('2 of 4');
+    }
+    // P17: the compact panel's Reset; the sheet's Clear all.
+    await fireEvent.press(view.getByText(HONEY ? 'Reset' : 'Clear all'));
     await fireEvent.press(view.getByText('Apply'));
-    await waitFor(() => expect(view.getByTestId('collection-count', BEHIND).props.children).toBe('4 titles'));
+    if (HONEY_TOOLBAR) {
+      await waitFor(() => expect(view.queryByTestId('collection-count', BEHIND)).toBeNull());
+    } else {
+      await waitFor(() => expect(view.getByTestId('collection-count', BEHIND).props.children).toBe('4 titles'));
+    }
     expect(view.queryByTestId('collection-filter-sort-count', BEHIND)).toBeNull();
     expect(view.getByTestId('collection-filter-sort', BEHIND).props.accessibilityLabel).toMatch(/Sorted by Title.*No filters$/);
   });
@@ -309,6 +385,13 @@ describe('the sort in force', () => {
   it('keeps the full name in the sheet and in what a screen reader hears', async () => {
     const view = await draw({ initial: { sort: { axis: 'watched', direction: 'desc' } } });
     await fireEvent.press(view.getByTestId('collection-filter-sort'));
+    if (HONEY) {
+      // P17: the panel's Sort row names the order in force before it is opened.
+      const row = await waitFor(() => view.getByTestId('inline-sort-row'));
+      expect(row.props.accessibilityLabel).toBe('Sort. Recently watched, newest first');
+      expect(within(row).getByTestId('inline-sort-value')).toHaveTextContent('Recently watched');
+      await fireEvent.press(row);
+    }
     await waitFor(() => expect(view.getByTestId('collection-sort-section')).toBeTruthy());
     expect(view.getByTestId('collection-filter-sort', BEHIND).props.accessibilityLabel).toMatch(
       /Sorted by Recently watched, newest first/,
@@ -346,5 +429,114 @@ describe('at 320pt and the largest text size (C9)', () => {
     ]);
     // Room for the marquee's word beside them, before it has to truncate.
     expect(room).toBeGreaterThan(naturalWidth(view.getByTestId('collection-filter-sort'), 2) * 3);
+  });
+});
+
+/**
+ * **The compact in-page panel** (P17-4, new layout): one 44pt Sort row, one centred row of
+ * filter summaries, one section open at a time, even Reset / Apply, and no Cancel row: a
+ * touch outside and Android Back close it, and both discard the draft.
+ */
+(HONEY ? describe : describe.skip)('the inline panel (P17-4)', () => {
+  type Handler = Parameters<typeof BackHandler.addEventListener>[1];
+  const backHandlers: Handler[] = [];
+  let backSpy: jest.SpyInstance;
+  beforeEach(() => {
+    backHandlers.length = 0;
+    backSpy = jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_, handler) => {
+      backHandlers.push(handler);
+      return {
+        remove: () => {
+          const at = backHandlers.indexOf(handler);
+          if (at >= 0) backHandlers.splice(at, 1);
+        },
+      };
+    });
+  });
+  afterEach(() => backSpy.mockRestore());
+  /** Android Back as the platform runs it: the newest handler first, until one says handled. */
+  const pressBack = () =>
+    [...backHandlers].reverse().some((handler) => (handler as () => boolean | null | undefined)() === true);
+  const openPanel = async (props: React.ComponentProps<typeof Harness> = {}) => {
+    const view = await draw(props);
+    await fireEvent.press(view.getByTestId('collection-filter-sort'));
+    await waitFor(() => expect(view.getByTestId('inline-filters')).toBeTruthy());
+    return view;
+  };
+
+  it('has no Cancel row, and Reset and Apply share one row at equal widths', async () => {
+    const view = await openPanel();
+    expect(view.queryByText('Cancel')).toBeNull();
+    expect(view.queryByLabelText('Close filters')).toBeNull();
+    const actions = view.getByTestId('inline-filter-actions');
+    expect(StyleSheet.flatten(actions.props.style).flexDirection).toBe('row');
+    const cells = actions.props.children as { props: { style: unknown } }[];
+    expect(cells).toHaveLength(2);
+    for (const cell of cells) expect(StyleSheet.flatten(cell.props.style as never)).toMatchObject({ flex: 1 });
+    expect(within(actions).getByText('Reset')).toBeTruthy();
+    expect(within(actions).getByText('Apply')).toBeTruthy();
+  });
+
+  it('opens one section at a time, Sort among them, and says each filter in a word', async () => {
+    const view = await openPanel();
+    const summary = () => view.getByTestId('inline-facet-genre');
+    expect(summary().props.accessibilityValue).toEqual({ text: 'Any' });
+    await fireEvent.press(summary());
+    await fireEvent.press(view.getByRole('checkbox', { name: 'Drama, 2' }));
+    expect(summary().props.accessibilityValue).toEqual({ text: 'Drama' });
+    await fireEvent.press(view.getByRole('checkbox', { name: /^Comedy/ }));
+    // A multi-select reads as its first choice and how many more.
+    expect(summary().props.accessibilityValue).toEqual({ text: 'Drama +1' });
+    expect(summary().props.accessibilityLabel).toBe('Genre, 2 selected');
+    // Sort opens in Genre's place, never beside it.
+    await fireEvent.press(view.getByTestId('inline-sort-row'));
+    expect(view.getByTestId('collection-sort-section')).toBeTruthy();
+    expect(view.queryByRole('checkbox', { name: 'Drama, 2' })).toBeNull();
+    expect(view.getByTestId('inline-sort-row').props.accessibilityState).toMatchObject({ expanded: true });
+    // And the draft held across the switch.
+    expect(summary().props.accessibilityValue).toEqual({ text: 'Drama +1' });
+  });
+
+  it('closes on a touch outside it and discards the draft; a touch inside keeps it', async () => {
+    const seen: CollectionViewState[] = [];
+    const view = await openPanel({ onState: (state) => seen.push(state) });
+    await fireEvent.press(view.getByTestId('inline-facet-genre'));
+    const drama = view.getByRole('checkbox', { name: 'Drama, 2' });
+    // A touch that begins in the panel bubbles to the page with the same native event.
+    const inside = { nativeEvent: { timestamp: 1, identifier: 0, pageX: 10, pageY: 10 } };
+    await fireEvent(view.getByTestId('inline-filters'), 'touchStart', inside);
+    await fireEvent(view.getByTestId('inline-filters').parent!, 'touchStart', inside);
+    await fireEvent.press(drama);
+    expect(view.getByTestId('inline-filters')).toBeTruthy();
+    // Anywhere else on the page: a title row below the panel.
+    const row = view.getAllByText(/^Film/, BEHIND)[0]!;
+    await fireEvent(row, 'touchStart', { nativeEvent: { timestamp: 2, identifier: 0, pageX: 10, pageY: 500 } });
+    await waitFor(() => expect(view.queryByTestId('inline-filters')).toBeNull());
+    expect(seen).toEqual([]);
+    // Reopened, the panel holds what was applied, not the abandoned draft.
+    await fireEvent.press(view.getByTestId('collection-filter-sort'));
+    expect(view.getByTestId('inline-facet-genre').props.accessibilityValue).toEqual({ text: 'Any' });
+  });
+
+  it('toggles closed from its own button, which a touch on is not an outside one', async () => {
+    const view = await openPanel();
+    const button = view.getByTestId('collection-filter-sort');
+    const touch = { nativeEvent: { timestamp: 3, identifier: 0, pageX: 300, pageY: 20 } };
+    await fireEvent(button.parent!, 'touchStart', touch);
+    await fireEvent.press(button);
+    await waitFor(() => expect(view.queryByTestId('inline-filters')).toBeNull());
+  });
+
+  it('closes on Android Back while this screen is on top, and leaves Back alone when covered', async () => {
+    let focused = true;
+    const view = await openPanel({ isFocused: () => focused });
+    focused = false;
+    expect(pressBack()).toBe(false);
+    expect(view.getByTestId('inline-filters')).toBeTruthy();
+    focused = true;
+    expect(pressBack()).toBe(true);
+    await waitFor(() => expect(view.queryByTestId('inline-filters')).toBeNull());
+    // Closed, it holds Back no longer.
+    expect(pressBack()).toBe(false);
   });
 });

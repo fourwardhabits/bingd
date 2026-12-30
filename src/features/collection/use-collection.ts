@@ -58,6 +58,11 @@ export type RankedEntry = {
    * a request per visible row.
    */
   seriesTitle: string | null;
+  /**
+   * Landscape art: the title's backdrop, or for a season its series' (§68). Read only by the
+   * automatic profile cover, which prefers it to a poster. Absent where a read omits it.
+   */
+  backdropPath?: string | null;
   /** `media_items.season_number`, so a row can read "The Last of Us, S1" without parsing. */
   seasonNumber?: number | null;
   /**
@@ -185,6 +190,7 @@ type MediaShape = {
   season_number?: number | null;
   release_date: string | null;
   poster_path: string | null;
+  backdrop_path?: string | null;
   genres: string[] | null;
   runtime_minutes: number | null;
   kind: 'movie' | 'season' | 'series';
@@ -264,7 +270,9 @@ export async function readRankedCollection(
               // WS-TVC (2026-11-13): the parent's `poster_path` and `release_date` ride the
               // embed that already carries its title, so a series ranked only by its seasons
               // has its own poster without another request.
-              'media_items(title, season_number, release_date, poster_path, genres, runtime_minutes, kind, original_language, parent_id, parent:parent_id(title, genres, original_language, poster_path, release_date))',
+              // §68: `backdrop_path` (the season's, else its series') rides the same embed, so
+              // the automatic profile cover can prefer landscape art without another request.
+              'media_items(title, season_number, release_date, poster_path, backdrop_path, genres, runtime_minutes, kind, original_language, parent_id, parent:parent_id(title, genres, original_language, poster_path, backdrop_path, release_date))',
           )
           .eq('user_id', userId)
           .eq('category', category),
@@ -306,6 +314,7 @@ export async function readRankedCollection(
         rankedAt: row.created_at ?? null,
         seriesPosterPath: parentArtwork(shape).posterPath,
         seriesYear: parentArtwork(shape).year,
+        backdropPath: shape.backdrop_path ?? parentArtwork(shape).backdropPath,
       };
     });
 }
@@ -313,10 +322,11 @@ export async function readRankedCollection(
 /** The embedded parent's poster and year, unwrapped; nulls for anything but a season. */
 const parentArtwork = (shape: MediaShape) => {
   const parent = parentOf(shape.parent ?? null) as
-    | { poster_path?: string | null; release_date?: string | null }
+    | { poster_path?: string | null; backdrop_path?: string | null; release_date?: string | null }
     | null;
   return {
     posterPath: parent?.poster_path ?? null,
+    backdropPath: parent?.backdrop_path ?? null,
     year: yearOf(parent?.release_date ?? null),
   };
 };

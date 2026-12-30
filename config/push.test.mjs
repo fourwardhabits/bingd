@@ -271,6 +271,7 @@ function resolveConfig(lane, { variant, env = {} } = {}) {
       // Cleared unless a case sets it, so a developer machine that happens to export one
       // cannot quietly change what this suite is asserting.
       [GOOGLE_SERVICES_ENV]: '',
+      EXPO_PUBLIC_BINGD_HONEY: '0',
       // Present for the same reason, in the other direction. `config/production-lane.cjs`
       // refuses a production build with no anon key, and this suite is about push — a case
       // failing over a missing Supabase variable would be asserting the wrong thing.
@@ -284,6 +285,13 @@ function resolveConfig(lane, { variant, env = {} } = {}) {
 }
 
 describe('the resolved config, per lane', () => {
+  it('assigns a separate Android status mask only to E1 without enabling preview push', () => {
+    const config = resolveConfig('preview', { env: { EXPO_PUBLIC_BINGD_HONEY: '1' } });
+    assert.equal(config.failed, false, config.message);
+    assert.deepEqual(config.plugin, { color: '#773744', icon: './assets/brand/e1/notification.png' });
+    assert.equal(config.googleServicesFile, null);
+  });
+
   /**
    * Preview is now the lane this guards, and the guard got sharper rather than weaker.
    *

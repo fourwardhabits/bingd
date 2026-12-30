@@ -21,9 +21,9 @@ export type GroupPick = {
   watchedCount: number;
   rewatch: boolean;
   source: GroupPickSource;
-  /** Internal ranking only. Never displayed — the visible number is the bingd. score. */
+  /** Internal ranking only. Never displayed. */
   groupScore: number;
-  /** The community score, withheld (null) exactly as the title page would withhold it. */
+  /** Community metadata from the RPC. Never use this in place of a viewer’s own score. */
   communityScore: number | null;
 };
 

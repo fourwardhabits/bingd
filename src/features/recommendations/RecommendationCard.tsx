@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { Avatar, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
 
 import { headlineOf, type TitleRecommendation } from './use-title-recommendations';
 import { relativeTime } from './use-sent-to-you';
@@ -42,6 +42,8 @@ export const quoted = (message: string) => `“${message}”`;
  * opens the list. It is not a conversation, and nothing here replies.
  */
 export function RecommendationCard({ rows, onOpenAll, onReport }: RecommendationCardProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   const lead = headlineOf(rows);
   if (!lead) return null;
 
@@ -96,7 +98,7 @@ export function RecommendationCard({ rows, onOpenAll, onReport }: Recommendation
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   card: {
     gap: theme.space[2],
     paddingHorizontal: theme.space[3],
@@ -111,4 +113,4 @@ const styles = StyleSheet.create({
   stacked: { marginLeft: -theme.space[2] },
   // Takes the width the faces and the chevron leave, so a long name truncates.
   label: { flex: 1 },
-});
+}));

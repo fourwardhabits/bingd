@@ -124,7 +124,7 @@ export function celebrationGrid({
   /** The award's own breakdown rows. Empty for a track that is not about titles. */
   contributing: readonly BreakdownRow[];
   /** Everything the reader has logged, for the fill. */
-  collection: readonly WatchedTitle[];
+  collection: readonly Pick<WatchedTitle, 'mediaItemId' | 'watchedOn' | 'posterPath'>[];
   awardKey: string;
   tierKey: string;
   /**

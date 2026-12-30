@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 
 import { Sheet, SheetDone, Text } from '@/ui/components';
 import { theme } from '@/ui/tokens';
@@ -47,7 +47,16 @@ export function genresThatFit(
  * Before the first measurement it draws the whole list on one clamped line, which is the
  * right answer whenever everything fits and a harmless one for a frame when it does not.
  */
-export function GenreLine({ genres, titleName }: { genres: readonly string[]; titleName: string }) {
+export function GenreLine({
+  genres,
+  titleName,
+  tone = 'secondary',
+}: {
+  genres: readonly string[];
+  titleName: string;
+  /** The genres' ink: quiet by default; the accent on the new layout's title (site v9). */
+  tone?: 'secondary' | 'action';
+}) {
   const [available, setAvailable] = useState(0);
   const [widths, setWidths] = useState<Record<number, number>>({});
   const [separator, setSeparator] = useState(0);
@@ -104,7 +113,7 @@ export function GenreLine({ genres, titleName }: { genres: readonly string[]; ti
         <Text
           testID="genre-line-text"
           variant="footnote"
-          tone="secondary"
+          tone={tone}
           numberOfLines={1}
           style={styles.genres}
           accessibilityLabel={
@@ -137,12 +146,12 @@ export function GenreLine({ genres, titleName }: { genres: readonly string[]; ti
 
       {open ? (
         <Sheet visible onClose={() => setOpen(false)} label={`Genres of ${titleName}`}>
-          <View style={styles.sheet} testID="genre-sheet">
+          <ScrollView style={{flexShrink: 1}} contentContainerStyle={styles.sheet} testID="genre-sheet">
             <Text variant="title2">Genres</Text>
-            <Text variant="body" tone="secondary">
-              {genres.join(SEP)}
-            </Text>
-          </View>
+            {genres.map((genre) => (
+              <Text key={genre} variant="body" tone="secondary">{genre}</Text>
+            ))}
+          </ScrollView>
           {/* The labelled way out every sheet carries: `Sheet` hides its scrim from
               assistive technology on the understanding that this exists. */}
           <SheetDone onPress={() => setOpen(false)} />

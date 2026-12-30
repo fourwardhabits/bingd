@@ -170,3 +170,49 @@ describe('SectionHeader text-size ceiling', () => {
     expect(printed(view, 'DISCOVER PEOPLE').fontSize).toBe(13);
   });
 });
+
+/**
+ * **An editorial heading keeps its distance from its action** (U4 review, new layout). At
+ * 320 with 1.6x text "Recent activity" ended 1.6pt from "See all". With no rule drawn, the
+ * action keeps 12pt from the heading, so the heading wraps first; a rule brings its own 12pt.
+ * The minimal layout's headings are unchanged.
+ */
+const HONEY_LAYOUT = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
+describe('SectionHeader editorial action', () => {
+  const actionStyle = (view: Awaited<ReturnType<typeof render>>) =>
+    StyleSheet.flatten(view.getByRole('button').props.style) as { marginLeft?: number };
+
+  it('keeps 12pt between an editorial heading and its action when no rule is drawn', async () => {
+    const view = await render(
+      <SectionHeader
+        title="Recent activity"
+        editorial
+        actionLabel="See all"
+        onPressAction={jest.fn()}
+      />,
+    );
+    expect(actionStyle(view).marginLeft).toBe(HONEY_LAYOUT ? theme.space[3] : undefined);
+  });
+
+  it('leaves the gap to the rule, and the minimal headings, as they were', async () => {
+    const ruled = await render(
+      <SectionHeader
+        title="Recent activity"
+        editorial
+        rule
+        actionLabel="See all"
+        onPressAction={jest.fn()}
+      />,
+    );
+    expect(actionStyle(ruled).marginLeft).toBeUndefined();
+    const plain = await render(
+      <SectionHeader
+        title="Top ranked"
+        size="large"
+        actionLabel="See all"
+        onPressAction={jest.fn()}
+      />,
+    );
+    expect(actionStyle(plain).marginLeft).toBeUndefined();
+  });
+});

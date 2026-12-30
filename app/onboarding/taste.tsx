@@ -5,7 +5,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  StyleSheet,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -33,7 +32,7 @@ import { diagnosticsAvailable } from '@/features/diagnostics/availability';
 import { track } from '@/lib/analytics';
 import { note } from '@/lib/flight-recorder';
 import { posterUri } from '@/lib/images';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 import {
   Button,
   type BucketId,
@@ -46,6 +45,8 @@ import {
   Text,
   TitleRow,
 } from '@/ui/components';
+import { FirstRunMarksWhatsNew } from '@/features/whats-new/WhatsNewSheet';
+import { HONEY } from '@/ui/tokens/wine';
 
 /**
  * The first five: pick one, rank it, pick the next, five times, then Your First Five.
@@ -159,6 +160,7 @@ import {
  * **Movies only.** A series cannot be ranked and a season is two navigations deep.
  */
 export default function TasteOnboardingScreen() {
+  const styles = useStyles();
   const router = useRouter();
   const profile = useCurrentProfile();
   const advance = useAdvanceStage(profile.id);
@@ -513,6 +515,8 @@ export default function TasteOnboardingScreen() {
   return (
     <Screen>
       <Stack.Screen options={{ headerShown: false }} />
+      {/* §25: setup in this release is the new app; its release notes are for returning accounts. */}
+      {HONEY ? <FirstRunMarksWhatsNew userId={profile.id} /> : null}
       <OnboardingHeader step={payoff ? 'payoff' : 'rank'} />
 
       {payoff ? (
@@ -520,7 +524,7 @@ export default function TasteOnboardingScreen() {
       ) : (
         <>
           <View style={styles.intro}>
-            <Text variant="title1">
+            <Text variant="title1" heading="page" accessibilityRole="header">
               {placed === 0 ? "Pick a movie you've seen" : 'Pick another one'}
             </Text>
             {/* The loop in one sentence, before the first pick (Onboarding 2.0, OB-3):
@@ -977,12 +981,14 @@ function progressLabel(placed: number): { text: string; spoken: string } {
 }
 
 function Progress({ placed }: { placed: number }) {
+  const styles = useStyles();
   const label = progressLabel(placed);
   return (
     <View
       style={styles.progress}
       accessibilityRole="progressbar"
       accessibilityLabel={label.spoken}
+      accessibilityValue={{ min: 0, max: PICK_TARGET, now: placed }}
     >
       {Array.from({ length: PICK_TARGET }, (_, index) => (
         <View
@@ -1016,6 +1022,7 @@ function PickTile({
   posterUri: string | null;
   onPress: () => void;
 }) {
+  const styles = useStyles();
   return (
     <Pressable
       onPress={onPress}
@@ -1058,6 +1065,7 @@ function PickTile({
  * is a picture of.
  */
 function FirstFive({ onContinue }: { onContinue: () => void }) {
+  const styles = useStyles();
   const profile = useCurrentProfile();
   const { data } = useRankedCollection(profile.id, 'movies');
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
@@ -1079,6 +1087,8 @@ function FirstFive({ onContinue }: { onContinue: () => void }) {
               take away. Beta and below only. */}
           <Text
             variant="title1"
+            heading="page"
+            accessibilityRole="header"
             onLongPress={diagnosticsAvailable ? () => setDiagnosticsOpen(true) : undefined}
           >
             Your First Five
@@ -1098,7 +1108,7 @@ function FirstFive({ onContinue }: { onContinue: () => void }) {
               <Poster uri={posterUri(row.posterPath, 'card')} title={row.title} size="xs" />
             </View>
             <View style={styles.rankTitle}>
-              <Text variant="body" numberOfLines={2}>
+              <Text variant="headline">
                 {row.title}
               </Text>
               {row.year ? (
@@ -1134,7 +1144,7 @@ function FirstFive({ onContinue }: { onContinue: () => void }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   intro: {
     paddingHorizontal: theme.layout.gutter,
     paddingTop: theme.space[3],
@@ -1144,10 +1154,10 @@ const styles = StyleSheet.create({
     gap: theme.space[3],
   },
   progress: { flexDirection: 'row', alignItems: 'center', gap: theme.space[2] },
-  pip: { width: 28, height: 6, borderRadius: theme.radius.control },
+  pip: { width: 8, height: 8, borderRadius: 4 },
   pipDone: { backgroundColor: theme.semantic.score },
   pipTodo: { backgroundColor: theme.border.hairline },
-  progressLabel: { marginLeft: theme.space[2] },
+  progressLabel: { marginLeft: theme.space[1], flexShrink: 1 },
   // `space[2]` under the drawn field, as before: 2pt of it is the foot of `SearchField`'s
   // 44pt box, for its clear button's target (A11Y-44, A.2 #11).
   field: { paddingHorizontal: theme.layout.gutter, paddingBottom: theme.space[2] - 2 },
@@ -1173,4 +1183,4 @@ const styles = StyleSheet.create({
   ordinal: { width: 28, textAlign: 'center', color: theme.semantic.score },
   rankPoster: { width: theme.poster.xs.width },
   rankTitle: { flex: 1, gap: 2 },
-});
+}));

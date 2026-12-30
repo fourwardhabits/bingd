@@ -1,3 +1,4 @@
+import {clearCelebrations} from '@/features/awards/celebration-queue';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Session } from '@supabase/supabase-js';
 import { useRouter, useSegments } from 'expo-router';
@@ -215,6 +216,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // device, which no amount of correct RLS prevents once it is already in
       // memory.
       if (!next) {
+        clearCelebrations();
         queryClient.clear();
         // The provider cooldown is per account; the next one to sign in has its own hour.
         clearProviderCooldown();
@@ -235,6 +237,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUnreadable(false);
       setSession(null);
       setSessionLoaded(true);
+      clearCelebrations();
       queryClient.clear();
       clearProviderCooldown();
     });

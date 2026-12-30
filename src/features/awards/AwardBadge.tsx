@@ -1,8 +1,9 @@
+import { ComedyMark } from './v2/ComedyMark';
 import { Image } from 'expo-image';
 import { StyleSheet, View } from 'react-native';
 
 import { Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 
 import type { Badge } from './badges';
 
@@ -11,6 +12,7 @@ export type AwardBadgeProps = {
   /** False draws the locked treatment. */
   earned: boolean;
   size?: number;
+  bare?: boolean;
 };
 
 /**
@@ -31,19 +33,22 @@ export type AwardBadgeProps = {
  * no art yet (`badges.ts`), and a placeholder that changed the row's geometry would make
  * the sheet look half-built rather than half-illustrated.
  */
-export function AwardBadge({ badge, earned, size = theme.layout.awardBadge }: AwardBadgeProps) {
-  const inner = size - theme.space[2];
+export function AwardBadge({ badge, earned, bare = false, size = theme.layout.awardBadge }: AwardBadgeProps) {
+  const styles = useStyles();
+  const inner = bare ? size : size - theme.space[2];
 
   return (
     <View
       style={[
         styles.well,
-        { width: size, height: size, borderRadius: size / 2 },
-        earned ? styles.wellEarned : styles.wellLocked,
+        { width: size, height: size, borderRadius: bare ? 0 : size / 2 },
+        !bare && (earned ? styles.wellEarned : styles.wellLocked),
       ]}
     >
       <View style={earned ? undefined : styles.locked}>
-        {badge.kind === 'art' ? (
+        {badge.kind === 'art' && badge.comedyTier != null ? (
+          <ComedyMark tier={badge.comedyTier} size={inner} />
+        ) : badge.kind === 'art' ? (
           <Image
             source={badge.source}
             style={{ width: inner, height: inner }}
@@ -66,7 +71,7 @@ export function AwardBadge({ badge, earned, size = theme.layout.awardBadge }: Aw
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   well: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -81,4 +86,4 @@ const styles = StyleSheet.create({
   },
   locked: { opacity: 0.32 },
   emoji: { textAlign: 'center' },
-});
+}));

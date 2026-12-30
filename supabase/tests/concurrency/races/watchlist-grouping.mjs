@@ -119,6 +119,52 @@ export default function suite() {
       }
     });
 
+    /**
+     * **WG6. A duplicate save that waited on the actor key cannot restore a title removed
+     * meanwhile** (B1225 WX2). B is saved. The first device saves A and, still uncommitted,
+     * removes B, which withdraws B from the open post. The second device's duplicate save of
+     * B (a new operation) found B's row, inserted nothing, and waited on the key. After the
+     * first commits B's row is gone, so the waiting save must leave B out of the post.
+     */
+    it('WG6: a duplicate save that waited on the actor key cannot restore a title removed meanwhile', async () => {
+      const { db, fx } = ctx;
+      const me = await fx.createUser();
+      const [a, b] = [await fx.createMovie('WG6 A'), await fx.createMovie('WG6 B')];
+      const t1 = await db.session('first');
+      const t2 = await db.session('second');
+      try {
+        await t1.actAs(me);
+        await t2.actAs(me);
+        assert.equal((await call(t1, save, [await newOp(db), b])).status, 'ok');
+
+        await t1.begin();
+        await call(t1, save, [await newOp(db), a]);
+        const p2 = fire(t2, save, [await newOp(db), b]);
+        await t2.awaitBlocked({ on: 'advisory', advisoryKey: await storyKey(me) });
+        await call(t1, `set_watchlist($1, $2, false)`, [await newOp(db), b]);
+        await t1.commit();
+        assert.equal((await p2).rows[0].r.status, 'ok');
+
+        const saved = await db.rows(`select media_item_id from watchlist where user_id = $1`, [me]);
+        assert.deepEqual(
+          saved.map((row) => row.media_item_id),
+          [a],
+          'only A is saved',
+        );
+        const rows = await posts(me);
+        assert.equal(rows.length, 1, 'one post');
+        assert.equal(rows[0].payload.count, 1, 'WG6: B was not put back into the post');
+        const [lead] = await db.rows(`select media_item_id from feed_events where id = $1`, [
+          rows[0].id,
+        ]);
+        assert.equal(lead.media_item_id, a, 'and A heads it');
+      } finally {
+        await t1.rollback().catch(() => {});
+        await t1.end().catch(() => {});
+        await t2.end().catch(() => {});
+      }
+    });
+
     it('WG4: deleting a one-title group’s representative waits for a save joining it, and keeps the post', async () => {
       const { db, fx } = ctx;
       const me = await fx.createUser();

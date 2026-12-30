@@ -1,10 +1,19 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 
 import { StyleSheet } from 'react-native';
 
 import { renderWithProviders } from '@/test-utils/render';
 
+import { ThemeContext, themeNamed } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
+
 import { GoalsSection } from './GoalsSection';
+
+let mockWindow = { width: 390, height: 844, scale: 3, fontScale: 1 };
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => mockWindow,
+}));
 
 /**
  * Independent review, 2026-08-16: **opening Edit and saving deleted both goals.**
@@ -61,6 +70,7 @@ jest.mock('@/lib/supabase', () => ({
 }));
 
 beforeEach(() => {
+  mockWindow = { width: 390, height: 844, scale: 3, fontScale: 1 };
   mockRpcCalls.length = 0;
   for (const key of Object.keys(mockTables)) delete mockTables[key];
   mockNeverSettles = false;
@@ -71,7 +81,7 @@ beforeEach(() => {
 describe('editing a goal that arrived after the first render', () => {
   beforeEach(() => {
     mockTables.watch_goals = [{ category: 'movies', target: 52 }];
-    mockTables.watch_events = [];
+    mockTables.goal_watch_events = [];
   });
 
   it('opens the sheet on the stored target rather than on a blank field', async () => {
@@ -151,7 +161,7 @@ describe('when the goals change on the server while the sheet is open', () => {
    */
   beforeEach(() => {
     mockTables.watch_goals = [{ category: 'movies', target: 52 }];
-    mockTables.watch_events = [];
+    mockTables.goal_watch_events = [];
   });
 
   const openThenRefetchTo = async (target: number) => {
@@ -223,7 +233,7 @@ describe('before the goals have arrived', () => {
 describe('when the goals cannot be read', () => {
   beforeEach(() => {
     mockTables.watch_goals = [{ category: 'movies', target: 52 }];
-    mockTables.watch_events = [];
+    mockTables.goal_watch_events = [];
   });
 
   it('says so, and offers something to do about it', async () => {
@@ -261,7 +271,7 @@ describe('when the goals cannot be read', () => {
 describe('with no goal set', () => {
   it('offers to take one', async () => {
     mockTables.watch_goals = [];
-    mockTables.watch_events = [];
+    mockTables.goal_watch_events = [];
 
     await renderWithProviders(<GoalsSection userId="user-1" year={2026} />);
 
@@ -286,7 +296,7 @@ describe('with no goal set', () => {
 describe('saving with the keyboard up', () => {
   it('creates a goal from one press of Save', async () => {
     mockTables.watch_goals = [];
-    mockTables.watch_events = [];
+    mockTables.goal_watch_events = [];
     await renderWithProviders(<GoalsSection userId="user-1" year={2026} />);
     await waitFor(() => expect(screen.getByText('Set a goal')).toBeTruthy());
     await fireEvent.press(screen.getByText('Set a goal'));
@@ -304,7 +314,7 @@ describe('saving with the keyboard up', () => {
 
   it('edits a goal from one press of Save', async () => {
     mockTables.watch_goals = [{ category: 'movies', target: 52 }];
-    mockTables.watch_events = [];
+    mockTables.goal_watch_events = [];
     await renderWithProviders(<GoalsSection userId="user-1" year={2026} />);
     await waitFor(() => expect(screen.getByText('Edit')).toBeTruthy());
     await fireEvent.press(screen.getByText('Edit'));
@@ -333,7 +343,7 @@ describe('opening a goal into the titles behind it', () => {
   /**
    * One VIEWING, not one collection row (T4, 20261006000100).
    *
-   * The goal reads `watch_events` now, so a title can legitimately appear more than
+   * The goal reads `goal_watch_events` now, so a title can legitimately appear more than
    * once — which is the whole correction: a film watched in 2025 and rewatched in 2026
    * is two rows and two true years, where the cached date held only the later one. The
    * event id is what the read pages on.
@@ -355,7 +365,7 @@ describe('opening a goal into the titles behind it', () => {
       { category: 'movies', target: 52 },
       { category: 'tv_seasons', target: 10 },
     ];
-    mockTables.watch_events = [
+    mockTables.goal_watch_events = [
       watch('m1', 'Sinners', 'movie', '2026-03-04'),
       watch('m2', 'Heat', 'movie', '2026-01-20'),
       // Rule 2: no watch date, so it counts for nothing and must not be listed.
@@ -376,6 +386,19 @@ describe('opening a goal into the titles behind it', () => {
     await fireEvent.press(screen.getByLabelText('Movies, 2 of 52 movies'));
     return onPressTitle;
   };
+
+  (HONEY ? it : it.skip)('edits only Movies without closing the detail', async () => {
+    await openMovies();
+    mockRpcCalls.length=0;
+    await fireEvent.press(screen.getByTestId('goal-sheet-edit'));
+    await fireEvent.changeText(screen.getByDisplayValue('52'),'0');
+    expect(screen.getByRole('button',{name:'Save'})).toBeDisabled();
+    await fireEvent.changeText(screen.getByDisplayValue('0'),'45');
+    await fireEvent.press(screen.getByRole('button',{name:'Save'}));
+    await waitFor(()=>expect(screen.getByTestId('goal-sheet-edit')).toBeTruthy());
+    expect(mockRpcCalls).toEqual([{name:'set_watch_goal',args:{p_year:2026,p_category:'movies',p_target:45}}]);
+    expect(screen.getByText('Sinners')).toBeTruthy();
+  });
 
   it('lists exactly the titles that counted, and nothing the rules refused', async () => {
     await openMovies();
@@ -413,6 +436,24 @@ describe('opening a goal into the titles behind it', () => {
     expect(onPressTitle).toHaveBeenCalledWith('m1');
   });
 
+  it('opens as a full page under a back bar in the new layout, a sheet with Close otherwise', async () => {
+    await openMovies();
+    if (HONEY) {
+      // P17-5: the back bar names the goal; no large title, no Close at the foot.
+      const header = screen.getByTestId('goal-page-header');
+      expect(within(header).queryByText('Movies')).toBeNull();
+      expect(within(screen.getByTestId('goal-sheet-progress')).getByText('Movies')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+      expect(screen.getByTestId('goal-sheet-progress')).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'Back to your profile' }));
+    } else {
+      expect(screen.queryByTestId('goal-page-header')).toBeNull();
+      expect(screen.getByText('Movies in 2026')).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    }
+    await waitFor(() => expect(screen.queryByText('Sinners')).toBeNull());
+  });
+
   it('does not offer the drill-down where there is nowhere to go', async () => {
     await renderWithProviders(<GoalsSection userId="user-1" year={2026} />);
     await waitFor(() => expect(screen.getByText('2 of 52 movies')).toBeTruthy());
@@ -433,7 +474,39 @@ describe('opening a goal into the titles behind it', () => {
 describe('the invitation', () => {
   beforeEach(() => {
     mockTables.watch_goals = [];
-    mockTables.watch_events = [];
+    mockTables.goal_watch_events = [];
+  });
+
+  it.each([
+    [320, 1, 'light', true],
+    [390, 1, 'light', true],
+    [320, 1.6, 'light', false],
+    [390, 1.6, 'light', false],
+    [430, 2, 'light', false],
+    [390, 1, 'dark', false],
+  ] as const)('fits the owner action at %i / %s in %s', async (width, fontScale, name, compact) => {
+    mockWindow = { ...mockWindow, width, fontScale };
+    await renderWithProviders(
+      <ThemeContext.Provider value={themeNamed(name)}>
+        <GoalsSection userId="user-1" streakUserId="user-1" year={2026} headingSize="large" />
+      </ThemeContext.Provider>,
+    );
+    const button = await screen.findByRole('button', { name: 'Set a goal' });
+    if (HONEY && name === 'light') expect(button).toHaveStyle({ minHeight: 48 });
+    if (HONEY && compact) {
+      const row = screen.getByTestId('goals-prompt-heading');
+      expect(within(row).getByText('Your 2026')).toBeTruthy();
+      expect(within(row).getByRole('button', { name: 'Set a goal' })).toBe(button);
+      expect(StyleSheet.flatten(row.props.style)).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
+      expect(screen.queryByTestId('goals-prompt-row')).toBeNull();
+    } else {
+      expect(screen.queryByTestId('goals-prompt-heading')).toBeNull();
+      expect(within(screen.getByTestId('goals-prompt-row')).getByText('Set a goal')).toBeTruthy();
+    }
+    expect(screen.getByText(/Set a goal for how many films/)).toBeTruthy();
+    await fireEvent.press(button);
+    expect(screen.getByLabelText('Movies')).toBeTruthy();
+    expect(mockRpcCalls).toEqual([]);
   });
 
   it('puts Set a goal under its sentence, small, with a 44pt target', async () => {

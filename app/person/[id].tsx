@@ -1,3 +1,4 @@
+import { HONEY } from '@/ui/tokens/wine';
 import { useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Fragment, useMemo, useState } from 'react';
@@ -68,7 +69,7 @@ import {
   type MediumSelectorOption,
 } from '@/ui/components';
 import { coerceSortState, filterSortSpoken } from '@/ui/sort';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 
 /** Which kind of work is listed. There is no All since FU1113-C: one medium at a time. */
 type FilmMedium = 'movie' | 'series';
@@ -126,6 +127,7 @@ const MEDIUM_CHOICES: readonly MediumSelectorOption<FilmMedium>[] = [
  * available rather than imposed.
  */
 export default function PersonScreen() {
+  const styles = useStyles();
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const viewer = useCurrentProfile();
@@ -512,7 +514,7 @@ export default function PersonScreen() {
             </View>
             {identity ? (
               <Text
-                variant="title1"
+                variant="title1" heading="page"
                 accessibilityRole="header"
                 testID={loading ? 'person-preview-name' : 'person-name'}
               >
@@ -593,7 +595,7 @@ export default function PersonScreen() {
                 testID="filmography-header"
                 leading={
                   <Text
-                    variant="sectionHeading"
+                    variant={HONEY ? 'title2' : 'sectionHeading'} heading="section"
                     tone="action"
                     accessibilityRole="header"
                     accessibilityLabel="Filmography"
@@ -973,6 +975,7 @@ function ListNote({
   quiet?: boolean;
   testID?: string;
 }) {
+  const styles = useStyles();
   return (
     <View style={[styles.note, quiet && styles.noteQuiet]} testID={testID}>
       <Text variant={quiet ? 'caption' : 'footnote'} tone={quiet ? 'tertiary' : 'secondary'}>
@@ -998,6 +1001,7 @@ const BIOGRAPHY_LINES = 3;
  * toggle so a screen reader reaches it.
  */
 function Biography({ text, truncated }: { text: string; truncated: boolean }) {
+  const styles = useStyles();
   const body = truncated ? shortened(text) : text;
   const [measured, setMeasured] = useState<{ body: string; lines: number } | null>(null);
   const [open, setOpen] = useState(false);
@@ -1101,7 +1105,7 @@ const PORTRAIT = theme.layout.avatar.lg;
 /** The Paper ring around it. */
 const RING = 3;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   content: { paddingBottom: theme.space[10] },
   /**
    * Who they are: portrait, name, one line of facts.
@@ -1182,4 +1186,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.layout.gutter,
     paddingTop: theme.space[6],
   },
-});
+}));

@@ -60,13 +60,39 @@ beforeEach(() => {
 });
 
 describe('reading the list', () => {
-  it('asks the second version of the function, and maps its two new columns', async () => {
-    mockRpc.mockResolvedValue({ data: [row({ helpful_count: 5, viewer_helpful: true })], error: null });
+  it('asks for a review per watch, and maps each one’s kind, watch and own post', async () => {
+    mockRpc.mockResolvedValue({
+      data: [
+        row({ id: 'review-a', kind: 'title', watch_event_id: 'w1', watch_number: 1, score: '10', feed_event_id: 'post-a' }),
+        row({ id: 'w2', kind: 'watch', watch_event_id: 'w2', watch_number: 2, score: '9.1', feed_event_id: 'post-b' }),
+      ],
+      error: null,
+    });
 
     const { result } = await renderHookWithProviders(() => useTitleReviews(MEDIA, 'top_desc'));
 
     await waitFor(() => expect(result.current.data).toBeDefined());
-    expect(mockRpc).toHaveBeenCalledWith('title_reviews_v2', {
+    expect(mockRpc).toHaveBeenCalledWith('title_reviews_v3', {
+      p_media_item_id: MEDIA,
+      p_sort: 'top_desc',
+      p_limit: 100,
+    });
+    expect(result.current.data?.map((r) => [r.id, r.kind, r.watchNumber, r.score])).toEqual([
+      ['review-a', 'title', 1, 10],
+      ['w2', 'watch', 2, 9.1],
+    ]);
+  });
+
+  it('falls back to the older read against a backend without it, as title reviews', async () => {
+    mockRpc
+      .mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'not found' } })
+      .mockResolvedValueOnce({ data: [row({ helpful_count: 5, viewer_helpful: true })], error: null });
+
+    const { result } = await renderHookWithProviders(() => useTitleReviews(MEDIA, 'top_desc'));
+
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    expect(result.current.data?.[0]?.kind).toBe('title');
+    expect(mockRpc).toHaveBeenLastCalledWith('title_reviews_v2', {
       p_media_item_id: MEDIA,
       p_sort: 'top_desc',
       p_limit: 100,
@@ -112,7 +138,7 @@ describe('marking a review helpful', () => {
     server = { count: 2, mine: false };
     failWrite = false;
     mockRpc = jest.fn(async (name: string, args: Record<string, unknown>) => {
-      if (name === 'title_reviews_v2') {
+      if (name === 'title_reviews_v3') {
         return { data: [row({ helpful_count: server.count, viewer_helpful: server.mine })], error: null };
       }
       if (name === 'set_review_helpful') {
@@ -158,6 +184,20 @@ describe('marking a review helpful', () => {
       p_operation_id: 'op-1',
       p_review_id: 'review-1',
       p_helpful: false,
+    });
+  });
+
+  it('marks a watch’s own review through its own writer', async () => {
+    const { result } = await mount();
+    await waitFor(() => expect(result.current.list.data).toBeDefined());
+
+    result.current.set.mutate({ reviewId: 'w2', helpful: true, kind: 'watch' });
+
+    await waitFor(() => expect(result.current.set.isSuccess).toBe(true));
+    expect(mockRpc).toHaveBeenCalledWith('set_watch_review_helpful', {
+      p_operation_id: 'op-1',
+      p_watch_event_id: 'w2',
+      p_helpful: true,
     });
   });
 

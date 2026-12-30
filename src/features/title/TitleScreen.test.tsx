@@ -1,16 +1,35 @@
 import { Ionicons } from '@expo/vector-icons';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
-import { Alert, Linking, Share, StyleSheet } from 'react-native';
+import { AccessibilityInfo, Alert, Linking, Platform, Share, StyleSheet } from 'react-native';
 
 import { personPreview } from '@/features/person/preview';
 import { renderWithProviders } from '@/test-utils/render';
-import { brand, theme } from '@/ui/tokens';
+import { brand, theme, ThemeContext, themeNamed } from '@/ui/tokens';
 
 // Not colocated with the screen: everything under app/ is pulled into the bundle by
 // expo-router's require.context, which has no exclusion for test files. See
 // app-directory.test.ts.
 import TitleScreen from '../../../app/title/[id]';
+import { resetAccentCacheForTests } from '@/features/title-accent/cache';
+import { titleAccentEnabled } from '@/features/title-accent/enabled';
+import { writePref } from '@/lib/prefs';
+import {
+  BLEND_STEPS,
+  accentFor,
+  blendStep,
+  pairContext,
+} from '@/features/title-accent/pair';
+import { ACCENT_POLICY } from '@/features/title-accent/policy';
+import { contrastRatio } from '@/ui/tokens/contrast';
+import { HONEY } from '@/ui/tokens/wine';
+
+import { resetTitleAccentForTests } from '@/features/title-accent/use-title-accent';
+import { TITLE_ACTION_PRESSED_OPACITY } from '@/features/title/TitleActions';
 import { hydrateTitleLayout, setTitleLayout } from './title-layout';
+
+/** The immersive page's section headings: serif sentence case in the new layout (§68 A2). */
+const ed = (title: string) => (HONEY ? title : title.toUpperCase());
+const HONEY_TITLE = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
 
 const mockPush = jest.fn();
 /**
@@ -390,9 +409,19 @@ beforeEach(() => {
   tableRows.public_profiles = [];
 });
 
+// Cold artwork may reserve the row briefly. A real press needs a visible action.
+const waitForActions = (view: Awaited<ReturnType<typeof renderWithProviders>>) =>
+  waitFor(() => expect(view.getByTestId('title-actions')).toBeVisible());
+
 const open = async () => {
   const view = await renderWithProviders(<TitleScreen />);
-  await waitFor(() => expect(view.getByText(/^Inception/)).toBeTruthy());
+  await waitFor(() => {
+    expect(view.getByText(/^Inception/)).toBeTruthy();
+    // The app keeps the row's footprint on a cold light title while reading the
+    // artwork. Only press it once it is actually visible on screen.
+    const row = view.queryByTestId('title-actions');
+    if (row) expect(row.props.pointerEvents).not.toBe('none');
+  });
   return view;
 };
 
@@ -828,6 +857,9 @@ describe('a title this user has ranked', () => {
     expect(within(scores).queryByText(/^#\d+ in /)).toBeNull();
     expect(within(scores).queryByText(/Watched /)).toBeNull();
 
+    expect(mockSelects.filter(([table, columns]) =>
+      table === 'rankings' && columns.includes('media_items('),
+    )).toHaveLength(0);
     // Where they actually live.
     expect(view.getByTestId('title-context')).toHaveTextContent(/#1 in Movies/);
   });
@@ -989,7 +1021,7 @@ describe('a title this user has ranked', () => {
     expect(view.queryByTestId('title-menu')).toBeNull();
     // Every way to edit is one tap away, and none of them is open on arrival.
     expect(view.getByRole('button', { name: 'Who I watched with' })).toBeTruthy();
-    expect(view.getByRole('button', { name: 'Note' })).toBeTruthy();
+    expect(view.getByRole('button', { name: HONEY?'Private note':'Note' })).toBeTruthy();
     expect(view.getByText('I liked it')).toBeTruthy();
     expect(view.queryByPlaceholderText('What did you think?')).toBeNull();
     expect(
@@ -1005,10 +1037,10 @@ describe('a title this user has ranked', () => {
     const view = await openTitleMenu(await open());
     await fireEvent.press(view.getByLabelText('Edit ranking / note'));
     await waitFor(() =>
-      expect(view.getByLabelText('Note').props.accessibilityState.disabled).toBe(false),
+      expect(view.getByLabelText(HONEY?'Private note':'Note').props.accessibilityState.disabled).toBe(false),
     );
 
-    await fireEvent.press(view.getByRole('button', { name: 'Note' }));
+    await fireEvent.press(view.getByRole('button', { name: HONEY?'Private note':'Note' }));
 
     await waitFor(() =>
       expect(view.getByPlaceholderText('What did you think?').props.value).toBe(
@@ -1027,14 +1059,14 @@ describe('a title this user has ranked', () => {
     const view = await openTitleMenu(await open());
     await fireEvent.press(view.getByLabelText('Edit ranking / note'));
     await waitFor(() =>
-      expect(view.getByLabelText('Note').props.accessibilityState.disabled).toBe(false),
+      expect(view.getByLabelText(HONEY?'Private note':'Note').props.accessibilityState.disabled).toBe(false),
     );
-    await fireEvent.press(view.getByRole('button', { name: 'Note' }));
+    await fireEvent.press(view.getByRole('button', { name: HONEY?'Private note':'Note' }));
     const note = await waitFor(() => view.getByPlaceholderText('What did you think?'));
     const before = writesSent().length;
 
     await fireEvent.changeText(note, 'Better on a second look.');
-    await fireEvent(note, 'blur');
+    if(HONEY)await fireEvent.press(view.getByText('Save private note'));else await fireEvent(note, 'blur');
 
     await waitFor(() => expect(writesSent().slice(before)).toEqual(['save_note']));
     for (const name of [
@@ -1067,14 +1099,14 @@ describe('a title this user has ranked', () => {
     const view = await openTitleMenu(await open());
     await fireEvent.press(view.getByLabelText('Edit ranking / review'));
     await waitFor(() =>
-      expect(view.getByLabelText('Note').props.accessibilityState.disabled).toBe(false),
+      expect(view.getByLabelText(HONEY?'bingd review':'Note').props.accessibilityState.disabled).toBe(false),
     );
-    await fireEvent.press(view.getByRole('button', { name: 'Note' }));
+    await fireEvent.press(view.getByRole('button', { name: HONEY?'bingd review':'Note' }));
     const note = await waitFor(() => view.getByPlaceholderText('What did you think?'));
     const before = writesSent().length;
 
     await fireEvent.changeText(note, 'Even better the second time.');
-    await fireEvent(note, 'blur');
+    if(HONEY)await fireEvent.press(view.getByText('Save review'));else await fireEvent(note, 'blur');
 
     await waitFor(() => expect(writesSent().slice(before)).toEqual(['save_note']));
     // Still a review: the visibility the writing was saved with rides along unchanged.
@@ -1181,8 +1213,13 @@ describe('a title this user has ranked', () => {
 
     dismissals.hold = true;
     await fireEvent.press(view.getByLabelText('Remove from collection'));
-    await waitFor(() => expect(dismissals.pending.length).toBeGreaterThan(0));
-    expect(alertSpy).not.toHaveBeenCalled();
+    if (Platform.OS === 'ios') {
+      await waitFor(() => expect(dismissals.pending.length).toBeGreaterThan(0));
+      expect(alertSpy).not.toHaveBeenCalled();
+    } else {
+      // Android continues without UIKit's dismissal acknowledgement.
+      expect(dismissals.pending).toHaveLength(0);
+    }
 
     dismissals.hold = false;
     await act(async () => {
@@ -1198,9 +1235,14 @@ describe('a title this user has ranked', () => {
 
     dismissals.hold = true;
     await fireEvent.press(view.getByLabelText('Edit ranking / note'));
-    await waitFor(() => expect(dismissals.pending.length).toBeGreaterThan(0));
-    // UIKit would refuse a presentation issued while the menu is still dismissing.
-    expect(view.queryByTestId('log-sheet-scroll')).toBeNull();
+    if (Platform.OS === 'ios') {
+      await waitFor(() => expect(dismissals.pending.length).toBeGreaterThan(0));
+      // UIKit would refuse a presentation issued while the menu is still dismissing.
+      expect(view.queryByTestId('log-sheet-scroll')).toBeNull();
+    } else {
+      // Android continues without UIKit's dismissal acknowledgement.
+      expect(dismissals.pending).toHaveLength(0);
+    }
 
     dismissals.hold = false;
     await act(async () => {
@@ -1508,7 +1550,7 @@ describe('reviews', () => {
   };
 
   it('shows a Bingd reader’s note, under their name and beside their score', async () => {
-    mockRpcResults.title_reviews_v2 = [review];
+    mockRpcResults.title_reviews_v3 = [review];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
 
@@ -1520,7 +1562,7 @@ describe('reviews', () => {
   });
 
   it('names nothing of TMDB’s, because none of it is here any more', async () => {
-    mockRpcResults.title_reviews_v2 = [review];
+    mockRpcResults.title_reviews_v3 = [review];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
 
@@ -1539,7 +1581,7 @@ describe('reviews', () => {
    * report a reader filed about that title would have been silently swallowed.
    */
   it('reports a review by its own id, not by the title or the author', async () => {
-    mockRpcResults.title_reviews_v2 = [review];
+    mockRpcResults.title_reviews_v3 = [review];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
     await waitFor(() => expect(view.getByText('Ada')).toBeTruthy());
@@ -1565,7 +1607,7 @@ describe('reviews', () => {
    * from the row.
    */
   it('offers no Report on the viewer’s own review', async () => {
-    mockRpcResults.title_reviews_v2 = [
+    mockRpcResults.title_reviews_v3 = [
       { ...review, id: 'um-mine', user_id: 'user-1', username: 'sai', display_name: 'Sai' },
     ];
     const view = await open();
@@ -1576,7 +1618,7 @@ describe('reviews', () => {
   });
 
   it('says a review has gone rather than failing, when its author deleted it', async () => {
-    mockRpcResults.title_reviews_v2 = [review];
+    mockRpcResults.title_reviews_v3 = [review];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
     await waitFor(() => expect(view.getByText('Ada')).toBeTruthy());
@@ -1596,7 +1638,7 @@ describe('reviews', () => {
   });
 
   it('opens the reviewer’s profile', async () => {
-    mockRpcResults.title_reviews_v2 = [review];
+    mockRpcResults.title_reviews_v3 = [review];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
 
@@ -1606,7 +1648,7 @@ describe('reviews', () => {
   });
 
   it('masks a spoiler from somebody who has not watched this exact title', async () => {
-    mockRpcResults.title_reviews_v2 = [{ ...review, has_spoilers: true }];
+    mockRpcResults.title_reviews_v3 = [{ ...review, has_spoilers: true }];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
 
@@ -1614,21 +1656,23 @@ describe('reviews', () => {
     expect(view.queryByText('The last twenty minutes are the whole film.')).toBeNull();
   });
 
-  it('shows it once they have watched it, rather than making them reveal it', async () => {
-    // The founder's correction: somebody who has seen the film should not have to tap
-    // through every spoiler on the page.
-    mockRpcResults.title_reviews_v2 = [{ ...review, has_spoilers: true }];
+  it('masks it even once they have watched it, until they ask', async () => {
+    // B1225 supersedes the earlier correction that somebody who has seen the film should
+    // not have to tap: every other author's spoiler is a tap, watched or not.
+    mockRpcResults.title_reviews_v3 = [{ ...review, has_spoilers: true }];
     tableRows.user_media = [{ user_id: 'user-1', media_item_id: 'film-1' }];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
 
-    await waitFor(() =>
-      expect(view.getByText('The last twenty minutes are the whole film.')).toBeTruthy(),
-    );
+    await waitFor(() => expect(view.getByText('Ada')).toBeTruthy());
+    expect(view.queryByText('The last twenty minutes are the whole film.')).toBeNull();
+
+    await fireEvent.press(view.getByLabelText(/^Contains spoilers.*Show the review\.$/));
+    expect(view.getByText('The last twenty minutes are the whole film.')).toBeTruthy();
   });
 
   it('offers the sort only when there is something to sort', async () => {
-    mockRpcResults.title_reviews_v2 = [review];
+    mockRpcResults.title_reviews_v3 = [review];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
 
@@ -1637,7 +1681,7 @@ describe('reviews', () => {
   });
 
   it('sorts by Top first, which is what a first-time reader wants', async () => {
-    mockRpcResults.title_reviews_v2 = [
+    mockRpcResults.title_reviews_v3 = [
       review,
       { ...review, user_id: 'user-3', username: 'bo', display_name: 'Bo' },
     ];
@@ -1654,7 +1698,7 @@ describe('reviews', () => {
   });
 
   it('invites the first one rather than showing an empty box', async () => {
-    mockRpcResults.title_reviews_v2 = [];
+    mockRpcResults.title_reviews_v3 = [];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
 
@@ -1664,7 +1708,7 @@ describe('reviews', () => {
 
   it('offers an unranked reader Write a review too, which opens the first ranking', async () => {
     // Founder, 2026-11-22: the invitation is the same for everybody; the route differs.
-    mockRpcResults.title_reviews_v2 = [];
+    mockRpcResults.title_reviews_v3 = [];
     const view = await open();
     await fireEvent.press(view.getByRole('tab', { name: 'Reviews' }));
 
@@ -1680,7 +1724,7 @@ describe('reviews', () => {
   it('offers a ranked reader the one composer there has ever been', async () => {
     // The log sheet, where the spoiler flag and the visibility are chosen beside the
     // text. A second composer here would be a second content model wearing a button.
-    mockRpcResults.title_reviews_v2 = [];
+    mockRpcResults.title_reviews_v3 = [];
     tableRows.rankings = [
       {
         user_id: 'user-1',
@@ -1955,7 +1999,7 @@ describe('a series', () => {
     await fireEvent.press(view.getByLabelText('I liked it'));
 
     // FU1113-D: the reveal's primary exit is "Update Show Ranking", with no score.
-    const update = await view.findByTestId('reveal-update-show');
+    const update = await view.findByTestId(HONEY ? 'log-update-show' : 'reveal-update-show');
     expect(view.getByRole('button', { name: 'Update Show Ranking' })).toBe(update);
     await fireEvent.press(update);
 
@@ -2021,7 +2065,7 @@ describe('a series', () => {
     await waitFor(() => expect(view.getByLabelText('I liked it')).toBeTruthy());
     await fireEvent.press(view.getByLabelText('I liked it'));
 
-    await fireEvent.press(await view.findByTestId('reveal-add-details'));
+    if (!HONEY) await fireEvent.press(await view.findByTestId('reveal-add-details'));
     const update = await view.findByTestId('log-update-show');
     expect(view.getByTestId('log-keep-show')).toBeTruthy();
     expect(view.queryByRole('button', { name: 'Done' })).toBeNull();
@@ -3734,7 +3778,7 @@ describe('adjusting a ranking versus watching it again', () => {
     // optional rows as the ordinary log, all closed.
     await waitFor(() => expect(view.getByText('How was it?')).toBeTruthy());
     expect(view.getByLabelText(/Who I watched with/)).toBeTruthy();
-    expect(view.getByLabelText(/^Note/)).toBeTruthy();
+    expect(view.getByLabelText(HONEY?'Private note':/^Note/)).toBeTruthy();
     expect(view.getByLabelText(/Watch date/)).toBeTruthy();
     expect(view.queryByPlaceholderText('What did you think?')).toBeNull();
     expect(view.queryByText(/Re-check placement/)).toBeNull();
@@ -3751,6 +3795,72 @@ describe('adjusting a ranking versus watching it again', () => {
     expect(againCalls()[0]![1]).toEqual(
       expect.objectContaining({ p_bucket: 'fine', p_watch_event_id: 'event-2' }),
     );
+  });
+
+  /**
+   * **B403R P: the rewatch's refresh waits for its re-rank** (Astra's speed audit, 2026-12:
+   * 31 invalidations ahead of the first comparison, then the placement's again). The same
+   * hold the first log uses (`open-first.ts`): kept through the session, run once on any
+   * end but a placement, superseded by a placement's own refresh.
+   */
+  describe('the rewatch refresh and its re-rank (B403R P)', () => {
+    const reviewsKey = JSON.stringify(['title-reviews', 'film-1']);
+    const timesRefreshed = (spy: jest.SpyInstance, key = reviewsKey) =>
+      spy.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === key).length;
+
+    it('refreshes nothing before the first comparison, then once when it is closed', async () => {
+      mockRpcResults.log_rewatch_with_details = { status: 'ok', watch_event_id: 'event-2' };
+      mockRpcResults.rank_again = { done: false, session_id: 'again-session', pivot: 'film-2' };
+      const view = await open();
+      await logRewatch(view);
+      await waitFor(() => expect(view.getByText('How was it?')).toBeTruthy());
+      const refreshed = jest.spyOn(view.client, 'invalidateQueries');
+
+      await fireEvent.press(view.getByText('It was fine'));
+      await waitFor(() => expect(againCalls().length).toBe(1));
+      await waitFor(() => expect(view.getAllByLabelText('Close').length).toBeGreaterThan(0));
+      expect(refreshed.mock.calls.length).toBe(0);
+
+      await fireEvent.press(view.getAllByLabelText('Close').at(-1)!);
+      await waitFor(() => expect(timesRefreshed(refreshed)).toBe(1));
+    });
+
+    it('lets a placement stand in for it, so the title is refreshed once, not twice', async () => {
+      mockRpcResults.log_rewatch_with_details = { status: 'ok', watch_event_id: 'event-2' };
+      mockRpcResults.rank_again = {
+        done: true,
+        position: 1,
+        category: 'movies',
+        bucket: 'fine',
+        score: 7,
+        adjustable: false,
+        placement_id: 'placement-2',
+      };
+      const view = await open();
+      await logRewatch(view);
+      await waitFor(() => expect(view.getByText('How was it?')).toBeTruthy());
+      const refreshed = jest.spyOn(view.client, 'invalidateQueries');
+
+      await fireEvent.press(view.getByText('It was fine'));
+      await waitFor(() => expect(againCalls().length).toBe(1));
+      await waitFor(() => expect(timesRefreshed(refreshed)).toBeGreaterThan(0));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(timesRefreshed(refreshed)).toBe(1);
+    });
+
+    it('still refreshes at once when the watch may not have saved, and ranks nothing', async () => {
+      mockRpcErrors.log_rewatch_with_details = { code: '08006', message: 'connection failure' };
+      const view = await open();
+      await logRewatch(view);
+      await waitFor(() => expect(view.getByText('How was it?')).toBeTruthy());
+      const refreshed = jest.spyOn(view.client, 'invalidateQueries');
+
+      await fireEvent.press(view.getByText('It was fine'));
+      await waitFor(() => expect(timesRefreshed(refreshed)).toBe(1));
+      expect(againCalls().length).toBe(0);
+    });
   });
 });
 
@@ -3983,23 +4093,23 @@ describe('pull to refresh and the reviews', () => {
 
     it('on a movie page, refetches the reviews and the count, and shows a new review', async () => {
       let published = false;
-      mockRpcResults.title_reviews_v2 = () => (published ? [otherReview] : []);
+      mockRpcResults.title_reviews_v3 = () => (published ? [otherReview] : []);
       mockRpcResults.title_review_count = () => (published ? 1 : 0);
       const view = await renderWithProviders(<TitleScreen />);
-      await waitFor(() => expect(callsOf('title_reviews_v2')).toBeGreaterThan(0));
+      await waitFor(() => expect(callsOf('title_reviews_v3')).toBeGreaterThan(0));
       await waitFor(() => expect(callsOf('title_review_count')).toBeGreaterThan(0));
       if (layout === 'original') {
         await fireEvent.press(await waitFor(() => view.getByRole('tab', { name: /^Reviews/ })));
       }
       expect(view.queryByText('Published from the other phone.')).toBeNull();
-      const reviewsBefore = callsOf('title_reviews_v2');
+      const reviewsBefore = callsOf('title_reviews_v3');
       const countBefore = callsOf('title_review_count');
 
       // The other account publishes; this reader pulls.
       published = true;
       await pull(view);
 
-      expect(callsOf('title_reviews_v2')).toBeGreaterThan(reviewsBefore);
+      expect(callsOf('title_reviews_v3')).toBeGreaterThan(reviewsBefore);
       expect(callsOf('title_review_count')).toBeGreaterThan(countBefore);
       await waitFor(() => expect(view.getByText('Published from the other phone.')).toBeTruthy());
       expect(view.getAllByText('Second Account').length).toBeGreaterThan(0);
@@ -4040,22 +4150,22 @@ describe('pull to refresh and the reviews', () => {
 
     it('refetches the show’s reviews and count, and shows a new review', async () => {
       let published = false;
-      mockRpcResults.title_reviews_v2 = () => (published ? [otherReview] : []);
+      mockRpcResults.title_reviews_v3 = () => (published ? [otherReview] : []);
       mockRpcResults.title_review_count = () => (published ? 1 : 0);
       const view = await renderWithProviders(<TitleScreen />);
-      await waitFor(() => expect(callsOf('title_reviews_v2')).toBeGreaterThan(0));
+      await waitFor(() => expect(callsOf('title_reviews_v3')).toBeGreaterThan(0));
       await waitFor(() => expect(callsOf('title_review_count')).toBeGreaterThan(0));
       if (layout === 'original') {
         await fireEvent.press(await waitFor(() => view.getByRole('tab', { name: /^Reviews/ })));
       }
       expect(view.queryByText('Published from the other phone.')).toBeNull();
-      const reviewsBefore = callsOf('title_reviews_v2');
+      const reviewsBefore = callsOf('title_reviews_v3');
       const countBefore = callsOf('title_review_count');
 
       published = true;
       await pull(view);
 
-      expect(callsOf('title_reviews_v2')).toBeGreaterThan(reviewsBefore);
+      expect(callsOf('title_reviews_v3')).toBeGreaterThan(reviewsBefore);
       expect(callsOf('title_review_count')).toBeGreaterThan(countBefore);
       await waitFor(() => expect(view.getByText('Published from the other phone.')).toBeTruthy());
       if (layout === 'original') {
@@ -4063,7 +4173,7 @@ describe('pull to refresh and the reviews', () => {
       }
       // The series row, and only the series row: never a season's reviews.
       const asked = mockRpc.mock.calls
-        .filter(([fn]) => fn === 'title_reviews_v2' || fn === 'title_review_count')
+        .filter(([fn]) => fn === 'title_reviews_v3' || fn === 'title_review_count')
         .map(([, args]) => (args as { p_media_item_id?: string }).p_media_item_id);
       expect(new Set(asked)).toEqual(new Set(['series-1']));
     });
@@ -4165,7 +4275,7 @@ describe('a title in the collection that is not ranked', () => {
     await fireEvent.press(view.getByLabelText('Edit log / Add note'));
 
     await waitFor(() => expect(view.getByTestId('log-sheet-scroll')).toBeTruthy());
-    expect(view.getByRole('button', { name: 'Note' })).toBeTruthy();
+    expect(view.getByRole('button', { name: HONEY?'Private note':'Note' })).toBeTruthy();
     expect(view.getByRole('button', { name: 'Who I watched with' })).toBeTruthy();
     expect(writesSent().slice(before)).toEqual([]);
 
@@ -4311,8 +4421,13 @@ describe('Add to list', () => {
 
     dismissals.hold = true;
     await fireEvent.press(view.getByLabelText('Add to list'));
-    await waitFor(() => expect(dismissals.pending.length).toBeGreaterThan(0));
-    expect(view.queryByLabelText('New list')).toBeNull();
+    if (Platform.OS === 'ios') {
+      await waitFor(() => expect(dismissals.pending.length).toBeGreaterThan(0));
+      expect(view.queryByLabelText('New list')).toBeNull();
+    } else {
+      // Android continues without UIKit's dismissal acknowledgement.
+      expect(dismissals.pending).toHaveLength(0);
+    }
 
     dismissals.hold = false;
     await act(async () => {
@@ -4473,7 +4588,7 @@ describe('the immersive title page (experiment)', () => {
       mockStatusBars.length = 0;
       const view = await open();
       await waitFor(() => expect(view.getByTestId('immersive-hero')).toBeTruthy());
-      expect(mockStatusBars.at(-1)).toBe('dark');
+      expect(mockStatusBars.at(-1)).toBe(theme.statusBar);
     });
 
     it('gives the full cast sheet a labelled way out', async () => {
@@ -4639,6 +4754,11 @@ describe('the immersive title page (experiment)', () => {
         const view = await renderWithProviders(<TitleScreen />);
         const section = await waitFor(() => view.getByTestId('immersive-section-episodes'));
 
+        await fireEvent.press(within(section).getByLabelText('See all episodes'));
+        const list = within(view.getByTestId('episode-list-sheet'));
+        expect(list.getByText('Five years after the events of the first season.')).toBeTruthy();
+        await fireEvent.press(within(view.getByTestId('sheet-body')).getByLabelText('Back'));
+        expect(view.queryByTestId('episode-list-sheet')).toBeNull();
         const rail = within(section).getByTestId('episode-rail');
         expect(rail.props.horizontal).toBe(true);
         // The heading sits above the rail's scroller, outside it, with the section's own
@@ -4737,7 +4857,7 @@ describe('the immersive title page (experiment)', () => {
       // Section headings print in capitals; the spoken name keeps the title's case.
       // Final title refinement (2026-11-06): Trailers before Reviews, Similar before the
       // details, which are a closed disclosure at the foot.
-      const headings = ['ABOUT', 'CAST', 'TRAILERS', 'REVIEWS', 'SIMILAR', 'MORE DETAILS'];
+      const headings = [ed('About'), ed('Cast'), ed('Trailers'), ed('Reviews'), ed('Similar'), ed('More details')];
       for (const heading of headings) expect(at(heading)).toBeGreaterThan(-1);
       for (let i = 1; i < headings.length; i++) {
         expect(at(headings[i - 1]!)).toBeLessThan(at(headings[i]!));
@@ -4756,10 +4876,16 @@ describe('the immersive title page (experiment)', () => {
       expect(
         within(view.getByTestId('immersive-module')).getByTestId('title-director'),
       ).toBeTruthy();
-      // Under the metadata, and the genres above both.
+      // Under the metadata. The genres sit above both; in the new layout they follow the
+      // facts on the same wrapping line, in the accent, as the study's (§68 D3).
       const order = readingOrder(view.toJSON());
       const at = (text: string) => order.findIndex((t) => t.includes(text));
-      expect(at('Science Fiction')).toBeLessThan(at('2010 · '));
+      if (HONEY_TITLE) {
+        expect(at('2010 · ')).toBeLessThan(at('Science Fiction'));
+        expect(at('Science Fiction')).toBeLessThan(at('Directed by'));
+      } else {
+        expect(at('Science Fiction')).toBeLessThan(at('2010 · '));
+      }
       expect(at('2010 · ')).toBeLessThan(at('Directed by'));
       // Details states what the module does not.
       const details = within(view.getByTestId('immersive-section-details'));
@@ -5053,8 +5179,8 @@ describe('the immersive title page (experiment)', () => {
     });
 
     /**
-     * **Where to Watch keeps to its own space** (independent review 1): its seam (28pt since the
-     * marquee cohesion sprint, the same as every section's) is its
+     * **Where to Watch keeps to its own space** (independent review 1): its seam
+     * (35pt, the same as every section's) is its
      * own row's top padding. It was a negative margin, which laid the row's Pressable over
      * the synopsis above it and its More control.
      */
@@ -5070,11 +5196,11 @@ describe('the immersive title page (experiment)', () => {
       const view = await open();
       const row = await waitFor(() => view.getByTestId('where-to-watch'));
 
-      expect(StyleSheet.flatten(row.props.style)).toMatchObject({ paddingTop: 28 });
-      // Every section sits 28pt below the one before it.
+      expect(StyleSheet.flatten(row.props.style)).toMatchObject({ paddingTop: 35 });
+      // Every section sits 35pt below the one before it.
       expect(
         StyleSheet.flatten(view.getByTestId('immersive-section-cast').props.style).paddingTop,
-      ).toBe(28);
+      ).toBe(35);
       // Nothing between the row and the page pulls it upward.
       let node = row.parent;
       while (node && node.props?.testID !== 'immersive-section-cast') {
@@ -5209,6 +5335,7 @@ describe('the immersive title page (experiment)', () => {
         const control = await waitFor(() => view.getByTestId('title-action-ranked'));
         expect(within(control).getByText('Log rewatch')).toBeTruthy();
 
+        await waitForActions(view);
         await fireEvent.press(control);
         await waitFor(() => expect(view.getByTestId('rewatch-bucket-choices')).toBeTruthy());
         expect(rewatchCalls()).toHaveLength(0);
@@ -5281,20 +5408,25 @@ describe('the immersive title page (experiment)', () => {
         dismissals.hold = true;
         await fireEvent.press(view.getByText('I liked it'));
         await waitFor(() => expect(rewatchCalls()).toHaveLength(1));
-        await waitFor(() => expect(dismissals.pending.length).toBeGreaterThan(0));
-        // Inside the slide-out: the comparisons have not opened yet.
-        expect(againCalls()).toHaveLength(0);
+        if (Platform.OS === 'ios') {
+          await waitFor(() => expect(dismissals.pending.length).toBeGreaterThan(0));
+          // Inside the slide-out: the comparisons have not opened yet.
+          expect(againCalls()).toHaveLength(0);
 
-        // The page counts as covered while the sheet is still presented — as UIKit, which
-        // normally ignores touches during the transition — so the press is made on the
-        // hidden control on purpose: this guards the state, not the platform.
-        shows.hold = true;
-        await fireEvent.press(
-          view.getByTestId('title-action-ranked', { includeHiddenElements: true }),
-        );
-        // No presentation was issued over the dismissing sheet.
-        expect(shows.pending).toHaveLength(0);
-        shows.hold = false;
+          // The page counts as covered while the sheet is still presented — as UIKit, which
+          // normally ignores touches during the transition — so the press is made on the
+          // hidden control on purpose: this guards the state, not the platform.
+          shows.hold = true;
+          await fireEvent.press(
+            view.getByTestId('title-action-ranked', { includeHiddenElements: true }),
+          );
+          // No presentation was issued over the dismissing sheet.
+          expect(shows.pending).toHaveLength(0);
+          shows.hold = false;
+        } else {
+          // Android continues without UIKit's dismissal acknowledgement.
+          expect(dismissals.pending).toHaveLength(0);
+        }
 
         dismissals.hold = false;
         await act(async () => {
@@ -5435,6 +5567,12 @@ describe('the immersive title page (experiment)', () => {
         ];
         const view = await open();
         await waitFor(() => expect(view.getByTestId('title-action-ranked')).toBeTruthy());
+        if(HONEY) {
+          expect(view.queryByText('Watch history')).toBeNull();
+          await openTitleMenu(view);
+          await waitFor(()=>expect(view.getByText('Watch history')).toBeTruthy());
+          expect(menuRows(view).slice(0,2)).toEqual(['Add to list','Watch history']);
+        }
         const row = await waitFor(() => view.getByRole('button', { name: 'Watch history' }));
         await fireEvent.press(row);
         expect(mockPush).toHaveBeenCalledWith('/title/film-1/history');
@@ -5530,6 +5668,19 @@ describe('the immersive title page (experiment)', () => {
         return within(await waitFor(() => view.getByTestId('reviews-sheet-list')));
       };
       /**
+       * The reader's own review card, where the layout pins it: first in the page's preview
+       * on the fallback; on the new layout (P17) only on the full page, opened by See all.
+       */
+      const ownCard = async (view: Awaited<ReturnType<typeof open>>) => {
+        if (!HONEY_TITLE) {
+          return waitFor(() =>
+            within(view.getByTestId('reviews-preview')).getByTestId('your-review'),
+          );
+        }
+        const sheet = await sheetOf(view);
+        return waitFor(() => sheet.getByTestId('your-review'));
+      };
+      /**
        * The sheet's order is chosen from its heading row (founder QA, 2026-11-16): the
        * compact control names the current order and opens grouped choices in place.
        */
@@ -5553,12 +5704,12 @@ describe('the immersive title page (experiment)', () => {
       const reviewsCalledWith = (sort: string) =>
         mockRpc.mock.calls.some(
           ([name, args]) =>
-            name === 'title_reviews_v2' && (args as { p_sort?: string }).p_sort === sort,
+            name === 'title_reviews_v3' && (args as { p_sort?: string }).p_sort === sort,
         );
 
       it('previews the two most helpful under the Cast, three lines each', async () => {
         tableRows.media_cache = [credits];
-        mockRpcResults.title_reviews_v2 = [reviewBy(1), reviewBy(2), reviewBy(3)];
+        mockRpcResults.title_reviews_v3 = [reviewBy(1), reviewBy(2), reviewBy(3)];
         mockRpcResults.title_review_count = 3;
         const view = await open();
         const preview = within(await waitFor(() => view.getByTestId('reviews-preview')));
@@ -5569,20 +5720,20 @@ describe('the immersive title page (experiment)', () => {
         expect(preview.getAllByTestId('review-preview')).toHaveLength(2);
         // Read as the Most Helpful list, at the server's ceiling.
         expect(mockRpc).toHaveBeenCalledWith(
-          'title_reviews_v2',
+          'title_reviews_v3',
           expect.objectContaining({ p_sort: 'top_desc', p_limit: 100 }),
         );
         // Reviews sits after the Cast, and before Similar and the details.
         const order = readingOrder(view.toJSON());
-        expect(order.indexOf('CAST')).toBeLessThan(order.indexOf('REVIEWS'));
-        expect(order.indexOf('REVIEWS')).toBeLessThan(order.indexOf('SIMILAR'));
-        expect(order.indexOf('SIMILAR')).toBeLessThan(order.indexOf('MORE DETAILS'));
+        expect(order.indexOf(ed('Cast'))).toBeLessThan(order.indexOf(ed('Reviews')));
+        expect(order.indexOf(ed('Reviews'))).toBeLessThan(order.indexOf(ed('Similar')));
+        expect(order.indexOf(ed('Similar'))).toBeLessThan(order.indexOf(ed('More details')));
         expect(view.getByRole('button', { name: 'See all 3 reviews' })).toBeTruthy();
       });
 
       it('leads with your published review and its Edit, then one other', async () => {
         withNote('public');
-        mockRpcResults.title_reviews_v2 = [
+        mockRpcResults.title_reviews_v3 = [
           reviewBy(1),
           {
             ...reviewBy(9),
@@ -5595,6 +5746,26 @@ describe('the immersive title page (experiment)', () => {
         mockRpcResults.title_review_count = 3;
         const view = await open();
         const preview = within(await waitFor(() => view.getByTestId('reviews-preview')));
+        if (HONEY_TITLE) {
+          // P17: the preview pins nothing: the first two in the server's order, yours among
+          // them as a row; your review is pinned, with its Edit and score, on the full page.
+          await waitFor(() => expect(preview.getByText('Review number 1.')).toBeTruthy());
+          expect(preview.queryByTestId('your-review')).toBeNull();
+          expect(preview.getAllByText('My own words on it.')).toHaveLength(1);
+          expect(preview.getAllByTestId('review-preview')).toHaveLength(2);
+          expect(preview.queryByText('Review number 2.')).toBeNull();
+          const mine = await ownCard(view);
+          const stack = within(within(mine).getByTestId('review-card-stack'));
+          expect(stack.getByLabelText('8.4 out of 10')).toBeTruthy();
+          expect(stack.getByTestId('edit-review')).toBeTruthy();
+          const list = within(view.getByTestId('reviews-sheet-list'));
+          // Pinned once, not listed again; the others are.
+          expect(list.getAllByText('My own words on it.')).toHaveLength(1);
+          expect(list.getByText('Review number 2.')).toBeTruthy();
+          await fireEvent.press(within(mine).getByTestId('edit-review'));
+          await waitFor(() => expect(view.getByLabelText('How was it?')).toBeTruthy());
+          return;
+        }
         const mine = await waitFor(() => preview.getByTestId('your-review'));
 
         // The shared card (FU1113-F): name and date, no "Your review" label on top.
@@ -5622,20 +5793,148 @@ describe('the immersive title page (experiment)', () => {
         await waitFor(() => expect(view.getByLabelText('How was it?')).toBeTruthy());
       });
 
+      it('opens Watch History on the watch your own watch review belongs to (B403R)', async () => {
+        mockRpcResults.title_reviews_v3 = [
+          reviewBy(1),
+          {
+            ...reviewBy(8),
+            id: 'w2',
+            kind: 'watch',
+            watch_event_id: 'w2',
+            watch_number: 2,
+            user_id: 'user-1',
+            note: 'B: kinder second time',
+          },
+        ];
+        mockRpcResults.title_review_count = 2;
+        const view = await open();
+        await waitFor(() => expect(view.getByText('B: kinder second time')).toBeTruthy());
+        // Edit is on your own cards in See all; B is the only one of yours here.
+        await fireEvent.press(view.getByRole('button', { name: 'See all 2 reviews' }));
+        const edits = await waitFor(() => view.getAllByTestId('edit-review'));
+        expect(edits).toHaveLength(1);
+
+        // Hold the actual native dismissal boundary. The renderer can still carry the
+        // old subtree while onDismiss runs, even though the dismissal has completed.
+        type Held = { hold: boolean; pending: (() => void)[] };
+        const dismissals = (globalThis as unknown as { __modalDismissals: Held }).__modalDismissals;
+        expect(view.getByTestId('reviews-sheet')).toBeTruthy();
+        mockPush.mockClear();
+        dismissals.hold = true;
+        await fireEvent.press(edits[0]!);
+        if (Platform.OS === 'ios') {
+          expect(mockPush).not.toHaveBeenCalled();
+          await waitFor(() => expect(dismissals.pending.length).toBeGreaterThan(0));
+          expect(mockPush).not.toHaveBeenCalled();
+        } else {
+          // Android continues without UIKit's dismissal acknowledgement.
+          expect(mockPush).toHaveBeenCalledWith('/title/film-1/history?edit=w2');
+        }
+
+        dismissals.hold = false;
+        await act(async () => {
+          for (const finish of dismissals.pending.splice(0)) finish();
+        });
+        await waitFor(() => expect(view.queryByTestId('reviews-sheet')).toBeNull());
+        await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/title/film-1/history?edit=w2'));
+        expect(mockPush).toHaveBeenCalledTimes(1);
+      });
+
+      // P17 review: the helpful list a beat behind, one watch review twice and no row for
+      // the title review. Counted once each, the title review after the listed one.
+      (HONEY ? it : it.skip)(
+        'counts a doubled watch review once and appends your unlisted public review after it (P17)',
+        async () => {
+          withNote('public', 'My own title words.');
+          const watch = {
+            ...reviewBy(8),
+            id: 'w2',
+            kind: 'watch',
+            watch_event_id: 'w2',
+            watch_number: 2,
+            user_id: 'user-1',
+            note: 'B: kinder second time',
+          };
+          mockRpcResults.title_reviews_v3 = [watch, { ...watch }];
+          mockRpcResults.title_review_count = 0;
+          const view = await open();
+          const preview = within(await waitFor(() => view.getByTestId('reviews-preview')));
+          await waitFor(() => expect(preview.getByText('My own title words.')).toBeTruthy());
+          expect(preview.getAllByText('B: kinder second time')).toHaveLength(1);
+          const cards = preview.queryAllByTestId(/^(review-preview|your-review)$/);
+          expect(cards.map((card) => card.props.testID)).toEqual(['review-preview', 'your-review']);
+          expect(within(cards[0]!).getByText('B: kinder second time')).toBeTruthy();
+          expect(within(cards[1]!).getByText('My own title words.')).toBeTruthy();
+          expect(view.getByRole('button', { name: 'See all 2 reviews' })).toBeTruthy();
+        },
+      );
+
+      /**
+       * §62 open defect 1: Android has no `onDismiss` for a `Modal`, so a hand-off that waits
+       * for it never runs. The dismissal is held for the whole test and never released —
+       * which is what Android does — and the editor must still be pushed, exactly once, even
+       * when the pencil is tapped again while the sheet slides away.
+       */
+      it('opens the chosen watch editor from See all on Android without waiting for onDismiss (§62)', async () => {
+        const { Platform } = jest.requireActual<typeof import('react-native')>('react-native');
+        const original = Platform.OS;
+        Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+        try {
+          mockRpcResults.title_reviews_v3 = [
+            reviewBy(1),
+            {
+              ...reviewBy(8),
+              id: 'w2',
+              kind: 'watch',
+              watch_event_id: 'w2',
+              watch_number: 2,
+              user_id: 'user-1',
+              note: 'B: kinder second time',
+            },
+          ];
+          mockRpcResults.title_review_count = 2;
+          const view = await open();
+          await waitFor(() => expect(view.getByText('B: kinder second time')).toBeTruthy());
+          await fireEvent.press(view.getByRole('button', { name: 'See all 2 reviews' }));
+          const edits = await waitFor(() => view.getAllByTestId('edit-review'));
+          expect(edits).toHaveLength(1);
+
+          type Held = { hold: boolean; pending: (() => void)[] };
+          const dismissals = (globalThis as unknown as { __modalDismissals: Held })
+            .__modalDismissals;
+          mockPush.mockClear();
+          dismissals.hold = true;
+          await fireEvent.press(edits[0]!);
+          await waitFor(() =>
+            expect(mockPush).toHaveBeenCalledWith('/title/film-1/history?edit=w2'),
+          );
+          // A second tap while the sheet is still sliding away routes nothing more.
+          const again = view.queryAllByTestId('edit-review');
+          if (again[0]) await fireEvent.press(again[0]);
+          expect(mockPush).toHaveBeenCalledTimes(1);
+          // The dismissal that iOS would report must not route a second time either.
+          await act(async () => {
+            dismissals.hold = false;
+            for (const finish of dismissals.pending.splice(0)) finish();
+          });
+          expect(mockPush).toHaveBeenCalledTimes(1);
+        } finally {
+          Object.defineProperty(Platform, 'OS', { value: original, configurable: true });
+        }
+      });
+
       /**
        * QA1114-REVIEWS §2: the own card's score is the RPC row's — the number every other
        * reader sees — and not the page's own band arithmetic, even where they differ.
        */
       it('scores your own review with your title_reviews_v2 row, not a local number', async () => {
         withNote('public');
-        mockRpcResults.title_reviews_v2 = [
+        mockRpcResults.title_reviews_v3 = [
           { ...reviewBy(9), user_id: 'user-1', note: 'My own words on it.', score: '6.2' },
         ];
         mockRpcResults.title_review_count = 1;
         const view = await open();
-        const mine = await waitFor(() =>
-          within(view.getByTestId('reviews-preview')).getByTestId('your-review'),
-        );
+        const mine = await ownCard(view);
         await waitFor(() =>
           expect(
             within(within(mine).getByTestId('review-card-stack')).getByLabelText('6.2 out of 10'),
@@ -5656,14 +5955,12 @@ describe('the immersive title page (experiment)', () => {
             note_updated_at: '2026-10-02T10:00:00.000Z',
           },
         ];
-        mockRpcResults.title_reviews_v2 = [
+        mockRpcResults.title_reviews_v3 = [
           { ...reviewBy(9), user_id: 'user-1', note: 'Public, never ranked.', score: null },
         ];
         mockRpcResults.title_review_count = 1;
         const view = await open();
-        const mine = await waitFor(() =>
-          within(view.getByTestId('reviews-preview')).getByTestId('your-review'),
-        );
+        const mine = await ownCard(view);
         expect(within(mine).getByText('Public, never ranked.')).toBeTruthy();
         expect(within(mine).queryByTestId('review-card-score')).toBeNull();
         expect(within(mine).getByTestId('edit-review')).toBeTruthy();
@@ -5671,7 +5968,7 @@ describe('the immersive title page (experiment)', () => {
 
       it('never shows a private note as a review, anywhere', async () => {
         withNote('private', 'Only for me.');
-        mockRpcResults.title_reviews_v2 = [reviewBy(1)];
+        mockRpcResults.title_reviews_v3 = [reviewBy(1)];
         mockRpcResults.title_review_count = 1;
         const view = await open();
         await waitFor(() => expect(view.getByText('Review number 1.')).toBeTruthy());
@@ -5684,7 +5981,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('masks a spoiler review in the preview for a reader who has not seen it', async () => {
-        mockRpcResults.title_reviews_v2 = [
+        mockRpcResults.title_reviews_v3 = [
           { ...reviewBy(7), note: 'The top keeps spinning.', has_spoilers: true },
         ];
         mockRpcResults.title_review_count = 1;
@@ -5697,7 +5994,7 @@ describe('the immersive title page (experiment)', () => {
 
       it('says No reviews yet, with a compact Write a review for a ranked reader', async () => {
         ranked();
-        mockRpcResults.title_reviews_v2 = [];
+        mockRpcResults.title_reviews_v3 = [];
         mockRpcResults.title_review_count = 0;
         const view = await open();
         const empty = await waitFor(() => view.getByTestId('reviews-preview-empty'));
@@ -5711,7 +6008,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('offers an unranked reader the same Write a review, in the founder’s words', async () => {
-        mockRpcResults.title_reviews_v2 = [];
+        mockRpcResults.title_reviews_v3 = [];
         mockRpcResults.title_review_count = 0;
         const view = await open();
         const empty = await waitFor(() => view.getByTestId('reviews-preview-empty'));
@@ -5723,7 +6020,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('keeps the section when the read fails, with Try again, never "No reviews yet"', async () => {
-        mockRpcErrors.title_reviews_v2 = { code: '08006', message: 'connection failure' };
+        mockRpcErrors.title_reviews_v3 = { code: '08006', message: 'connection failure' };
         mockRpcResults.title_review_count = 0;
         const view = await open();
         const section = await waitFor(() => view.getByTestId('immersive-section-reviews'));
@@ -5735,7 +6032,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('draws no "From your circle" line any more', async () => {
-        mockRpcResults.title_reviews_v2 = [reviewBy(7)];
+        mockRpcResults.title_reviews_v3 = [reviewBy(7)];
         mockRpcResults.title_review_count = 1;
         const view = await open();
         await waitFor(() => expect(view.getByTestId('reviews-preview')).toBeTruthy());
@@ -5744,7 +6041,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('lists every review in the sheet, once, Most Helpful first, and closes on Close', async () => {
-        mockRpcResults.title_reviews_v2 = [reviewBy(1), reviewBy(2), reviewBy(3)];
+        mockRpcResults.title_reviews_v3 = [reviewBy(1), reviewBy(2), reviewBy(3)];
         mockRpcResults.title_review_count = 3;
         const view = await open();
         const sheet = await sheetOf(view);
@@ -5759,12 +6056,17 @@ describe('the immersive title page (experiment)', () => {
         expect(sheet.getAllByTestId('review-card')).toHaveLength(3);
         expect(sheet.getByLabelText("Report Reader 1's review")).toBeTruthy();
 
-        await fireEvent.press(view.getByRole('button', { name: 'Close' }));
+        // P17: the full page's back chevron; the fallback's pinned Close.
+        await fireEvent.press(
+          HONEY_TITLE
+            ? view.getByLabelText('Back to the title')
+            : view.getByRole('button', { name: 'Close' }),
+        );
         await waitFor(() => expect(view.queryByTestId('reviews-sheet')).toBeNull());
       });
 
       it('marks a review helpful from the sheet, on the real vote', async () => {
-        mockRpcResults.title_reviews_v2 = [reviewBy(1), reviewBy(2)];
+        mockRpcResults.title_reviews_v3 = [reviewBy(1), reviewBy(2)];
         mockRpcResults.title_review_count = 2;
         mockRpcResults.set_review_helpful = { helpful_count: 1, viewer_helpful: true };
         const view = await open();
@@ -5786,9 +6088,9 @@ describe('the immersive title page (experiment)', () => {
        * the same cache entry the page's preview reads, so closing the sheet shows the page
        * already agreeing.
        */
-      it('is the standard sheet with a pinned Close, and its vote shows on the page', async () => {
+      it('is the standard sheet with a pinned Close (a full page, P17), and its vote shows on the page', async () => {
         let voted = false;
-        mockRpcResults.title_reviews_v2 = () => [
+        mockRpcResults.title_reviews_v3 = () => [
           { ...reviewBy(1), helpful_count: voted ? 1 : 0, viewer_helpful: voted },
         ];
         mockRpcResults.title_review_count = 1;
@@ -5801,9 +6103,17 @@ describe('the immersive title page (experiment)', () => {
         expect(within(view.getByTestId('reviews-preview')).queryByText(/found this helpful/)).toBeNull();
 
         const sheet = await sheetOf(view);
-        // Close is the DismissFooter, outside the scrolling cards.
-        const footer = view.getByTestId('dismiss-footer');
-        expect(within(footer).getByRole('button', { name: 'Close' })).toBeTruthy();
+        // Close is the DismissFooter, outside the scrolling cards; on the new layout's full
+        // page (P17) the back bar above them, and no footer.
+        const footer = HONEY_TITLE ? null : view.getByTestId('dismiss-footer');
+        if (footer) {
+          expect(within(footer).getByRole('button', { name: 'Close' })).toBeTruthy();
+        } else {
+          expect(view.queryByTestId('dismiss-footer')).toBeNull();
+          expect(view.getByTestId('reviews-page-header')).toBeTruthy();
+          const body = StyleSheet.flatten(view.getByTestId('sheet-body').props.style);
+          expect(body.flex).toBe(1);
+        }
         expect(within(view.getByTestId('reviews-sheet-list')).queryByTestId('dismiss-footer')).toBeNull();
 
         await fireEvent.press(sheet.getByRole('button', { name: 'Mark review helpful' }));
@@ -5812,7 +6122,11 @@ describe('the immersive title page (experiment)', () => {
         );
         expect(sheet.getByRole('button', { name: 'Remove helpful' })).toBeTruthy();
 
-        await fireEvent.press(within(footer).getByRole('button', { name: 'Close' }));
+        await fireEvent.press(
+          footer
+            ? within(footer).getByRole('button', { name: 'Close' })
+            : view.getByLabelText('Back to the title'),
+        );
         await waitFor(() => expect(view.queryByTestId('reviews-sheet')).toBeNull());
         const preview = within(view.getByTestId('reviews-preview'));
         await waitFor(() => expect(preview.getByText('1 person found this helpful')).toBeTruthy());
@@ -5821,7 +6135,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('orders by Newest on the server, and Oldest on a second tap', async () => {
-        mockRpcResults.title_reviews_v2 = [reviewBy(1), reviewBy(2)];
+        mockRpcResults.title_reviews_v3 = [reviewBy(1), reviewBy(2)];
         mockRpcResults.title_review_count = 2;
         const view = await open();
         const sheet = await sheetOf(view);
@@ -5838,7 +6152,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('orders by Rating over the complete list, highest first, then lowest', async () => {
-        mockRpcResults.title_reviews_v2 = [
+        mockRpcResults.title_reviews_v3 = [
           { ...reviewBy(1), score: '6.1' },
           { ...reviewBy(2), score: '9.4' },
           { ...reviewBy(3), score: null },
@@ -5870,7 +6184,7 @@ describe('the immersive title page (experiment)', () => {
         expect(
           mockRpc.mock.calls
             .slice(calls)
-            .filter(([name]) => name === 'title_reviews_v2')
+            .filter(([name]) => name === 'title_reviews_v3')
             .every(([, args]) => (args as { p_sort: string }).p_sort === 'top_desc'),
         ).toBe(true);
 
@@ -5887,7 +6201,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('never offers Rating over a list the server may have cut short', async () => {
-        mockRpcResults.title_reviews_v2 = Array.from({ length: 100 }, (_, n) =>
+        mockRpcResults.title_reviews_v3 = Array.from({ length: 100 }, (_, n) =>
           reviewBy(n + 1),
         );
         mockRpcResults.title_review_count = 140;
@@ -5909,7 +6223,7 @@ describe('the immersive title page (experiment)', () => {
           ...reviewBy(n + 1),
           score: String((n % 9) + 1),
         }));
-        mockRpcResults.title_reviews_v2 = () =>
+        mockRpcResults.title_reviews_v3 = () =>
           full ? [...ninetyNine, { ...reviewBy(100), score: '9.9' }] : ninetyNine;
         mockRpcResults.title_review_count = 99;
         mockRpcResults.set_review_helpful = { helpful_count: 1, viewer_helpful: true };
@@ -5932,7 +6246,7 @@ describe('the immersive title page (experiment)', () => {
       });
 
       it('keeps Following as a filter inside the sheet', async () => {
-        mockRpcResults.title_reviews_v2 = (args: { p_sort: string }) =>
+        mockRpcResults.title_reviews_v3 = (args: { p_sort: string }) =>
           args.p_sort === 'following' ? [reviewBy(7)] : [reviewBy(1), reviewBy(2)];
         mockRpcResults.title_review_count = 2;
         const view = await open();
@@ -5945,7 +6259,7 @@ describe('the immersive title page (experiment)', () => {
 
       it('pins your own review at the top of the sheet, with Edit', async () => {
         withNote('public');
-        mockRpcResults.title_reviews_v2 = [
+        mockRpcResults.title_reviews_v3 = [
           reviewBy(1),
           {
             ...reviewBy(9),
@@ -6281,6 +6595,7 @@ describe('the four-control row, on both layouts and every kind', () => {
       view.getByTestId(isRanked ? 'title-action-ranked' : 'title-action-rank'),
     );
 
+    await waitForActions(view);
     const cluster = within(view.getByTestId('title-actions'));
     expect(cluster.getAllByRole('button').map((node) => node.props.testID)).toEqual([
       isRanked ? 'title-action-ranked' : 'title-action-rank',
@@ -6318,6 +6633,7 @@ describe('the four-control row, on both layouts and every kind', () => {
     const view = await renderWithProviders(<TitleScreen />);
     const save = await waitFor(() => view.getByTestId('title-action-save'));
 
+    await waitForActions(view);
     await fireEvent.press(save);
 
     await waitFor(() =>
@@ -6418,7 +6734,7 @@ describe('reviews on a whole show', () => {
   };
   const reviewReadsFor = () =>
     mockRpc.mock.calls
-      .filter(([fn]) => fn === 'title_reviews_v2' || fn === 'title_review_count')
+      .filter(([fn]) => fn === 'title_reviews_v3' || fn === 'title_review_count')
       .map(([, args]) => (args as { p_media_item_id?: string }).p_media_item_id);
 
   beforeEach(() => {
@@ -6445,7 +6761,7 @@ describe('reviews on a whole show', () => {
     });
 
     it('reads the reviews of the series row itself, never of its seasons', async () => {
-      mockRpcResults.title_reviews_v2 = [];
+      mockRpcResults.title_reviews_v3 = [];
       mockRpcResults.title_review_count = 0;
       await openShow();
       await waitFor(() => expect(reviewReadsFor().length).toBeGreaterThanOrEqual(2));
@@ -6453,7 +6769,7 @@ describe('reviews on a whole show', () => {
     });
 
     it('on an unranked show with no reviews, invites the first with Write a review', async () => {
-      mockRpcResults.title_reviews_v2 = [];
+      mockRpcResults.title_reviews_v3 = [];
       mockRpcResults.title_review_count = 0;
       const view = await openShow();
       await fireEvent.press(await waitFor(() => view.getByRole('tab', { name: 'Reviews' })));
@@ -6465,7 +6781,7 @@ describe('reviews on a whole show', () => {
     });
 
     it('shows a community review with its score and count, and votes Helpful on it', async () => {
-      mockRpcResults.title_reviews_v2 = [showReview];
+      mockRpcResults.title_reviews_v3 = [showReview];
       mockRpcResults.title_review_count = 1;
       mockRpcResults.set_review_helpful = { helpful_count: 3, viewer_helpful: true };
       const view = await openShow();
@@ -6489,7 +6805,7 @@ describe('reviews on a whole show', () => {
     it('lists your own show review first, with your score, and says Edit your review', async () => {
       const mine = ownShowReview();
       // The server put it second; the page leads with it.
-      mockRpcResults.title_reviews_v2 = [showReview, mine];
+      mockRpcResults.title_reviews_v3 = [showReview, mine];
       mockRpcResults.title_review_count = 2;
       const view = await openShow();
       await fireEvent.press(await waitFor(() => view.getByRole('tab', { name: 'Reviews (2)' })));
@@ -6506,7 +6822,7 @@ describe('reviews on a whole show', () => {
     });
 
     it('masks a spoiler on the show for a reader who logged only one of its seasons', async () => {
-      mockRpcResults.title_reviews_v2 = [{ ...showReview, has_spoilers: true }];
+      mockRpcResults.title_reviews_v3 = [{ ...showReview, has_spoilers: true }];
       mockRpcResults.title_review_count = 1;
       // Having seen Season 1 does not unmask the whole show: the rule is the exact item.
       tableRows.user_media = [{ user_id: 'user-1', media_item_id: 'season-zb-1' }];
@@ -6517,16 +6833,16 @@ describe('reviews on a whole show', () => {
       expect(view.queryByText('Bao Zakeruga carried the whole run.')).toBeNull();
     });
 
-    it('shows that spoiler to a reader who logged the show itself', async () => {
-      mockRpcResults.title_reviews_v2 = [{ ...showReview, has_spoilers: true }];
+    it('masks that spoiler for a reader who logged the show itself, too', async () => {
+      mockRpcResults.title_reviews_v3 = [{ ...showReview, has_spoilers: true }];
       mockRpcResults.title_review_count = 1;
+      // Having logged the whole show is not consent to its spoilers either (B1225).
       tableRows.user_media = [{ user_id: 'user-1', media_item_id: 'series-zb' }];
       const view = await openShow();
       await fireEvent.press(await waitFor(() => view.getByRole('tab', { name: 'Reviews (1)' })));
 
-      await waitFor(() =>
-        expect(view.getByText('Bao Zakeruga carried the whole run.')).toBeTruthy(),
-      );
+      await waitFor(() => expect(view.getByText('Kiyo')).toBeTruthy());
+      expect(view.queryByText('Bao Zakeruga carried the whole run.')).toBeNull();
     });
   });
 
@@ -6544,7 +6860,7 @@ describe('reviews on a whole show', () => {
         { ...credits, media_item_id: 'series-zb' },
         { ...videos, media_item_id: 'series-zb' },
       ];
-      mockRpcResults.title_reviews_v2 = [showReview];
+      mockRpcResults.title_reviews_v3 = [showReview];
       mockRpcResults.title_review_count = 1;
       const view = await openShow();
       await waitFor(() => expect(view.getByTestId('immersive-section-trailers')).toBeTruthy());
@@ -6552,7 +6868,7 @@ describe('reviews on a whole show', () => {
 
       const order = readingOrder(view.toJSON());
       const at = (word: string) => order.indexOf(word);
-      const headings = ['SEASONS', 'CAST', 'TRAILERS', 'REVIEWS', 'SIMILAR'];
+      const headings = [ed('Seasons'), ed('Cast'), ed('Trailers'), ed('Reviews'), ed('Similar')];
       for (const heading of headings) expect(at(heading)).toBeGreaterThan(-1);
       for (let i = 1; i < headings.length; i++) {
         expect(at(headings[i - 1]!)).toBeLessThan(at(headings[i]!));
@@ -6560,11 +6876,11 @@ describe('reviews on a whole show', () => {
     });
 
     it('on a show with no reviews, keeps the section: No reviews yet, the line, Write a review', async () => {
-      mockRpcResults.title_reviews_v2 = [];
+      mockRpcResults.title_reviews_v3 = [];
       mockRpcResults.title_review_count = 0;
       const view = await openShow();
       const section = await waitFor(() => view.getByTestId('immersive-section-reviews'));
-      expect(within(section).getByText('REVIEWS')).toBeTruthy();
+      expect(within(section).getByText(ed('Reviews'))).toBeTruthy();
       const empty = await waitFor(() => within(section).getByTestId('reviews-preview-empty'));
       expect(within(empty).getByText('No reviews yet')).toBeTruthy();
       expect(within(empty).getByText('Be the first to review this show.')).toBeTruthy();
@@ -6574,29 +6890,72 @@ describe('reviews on a whole show', () => {
 
     it('shows your own show review first, with your score, and the community’s behind See all', async () => {
       const mine = ownShowReview();
-      mockRpcResults.title_reviews_v2 = [showReview, mine];
+      mockRpcResults.title_reviews_v3 = [showReview, mine];
       mockRpcResults.title_review_count = 2;
       const view = await openShow();
       const preview = within(await waitFor(() => view.getByTestId('reviews-preview')));
-      const own = await waitFor(() => preview.getByTestId('your-review'));
-      expect(within(own).getByText('My Zatch, my words.')).toBeTruthy();
-      expect(within(own).getByLabelText('8.5 out of 10')).toBeTruthy();
-      expect(within(own).getByTestId('edit-review')).toBeTruthy();
+      if (HONEY_TITLE) {
+        // P17: both in the preview, in the server's order, nothing pinned there.
+        await waitFor(() => expect(preview.getByText('My Zatch, my words.')).toBeTruthy());
+        expect(preview.queryByTestId('your-review')).toBeNull();
+        expect(preview.getAllByTestId('review-preview')).toHaveLength(2);
+      } else {
+        const own = await waitFor(() => preview.getByTestId('your-review'));
+        expect(within(own).getByText('My Zatch, my words.')).toBeTruthy();
+        expect(within(own).getByLabelText('8.5 out of 10')).toBeTruthy();
+        expect(within(own).getByTestId('edit-review')).toBeTruthy();
+      }
 
       await fireEvent.press(view.getByRole('button', { name: 'See all 2 reviews' }));
       const sheet = within(await waitFor(() => view.getByTestId('reviews-sheet-list')));
+      if (HONEY_TITLE) {
+        // Yours pinned on the full page, with your score and its Edit.
+        const own = await waitFor(() => sheet.getByTestId('your-review'));
+        expect(within(own).getByText('My Zatch, my words.')).toBeTruthy();
+        expect(within(own).getByLabelText('8.5 out of 10')).toBeTruthy();
+        expect(within(own).getByTestId('edit-review')).toBeTruthy();
+      }
       expect(sheet.getByText('Bao Zakeruga carried the whole run.')).toBeTruthy();
       expect(sheet.getByHintText('Tells Kiyo their review helped')).toBeTruthy();
     });
 
     it('masks a spoiler in the preview for a reader who has not logged the show', async () => {
-      mockRpcResults.title_reviews_v2 = [{ ...showReview, has_spoilers: true }];
+      mockRpcResults.title_reviews_v3 = [{ ...showReview, has_spoilers: true }];
       mockRpcResults.title_review_count = 1;
       tableRows.user_media = [{ user_id: 'user-1', media_item_id: 'season-zb-2' }];
       const view = await openShow();
       const row = await waitFor(() => view.getByTestId('review-preview-body'));
       expect(within(row).queryByText(/Bao Zakeruga/)).toBeNull();
       expect(row.props.accessibilityLabel).toMatch(/Contains spoilers$/);
+    });
+
+    it('opens a spoiler revealed in the Reviews sheet in the preview drawn beneath it', async () => {
+      // One tap per review, wherever it is drawn (B1225): the sheet and the preview are two
+      // surfaces showing the same review by its id, and the preview is already mounted.
+      mockRpcResults.title_reviews_v3 = [
+        {
+          ...showReview,
+          id: 'review-zeon',
+          note: 'Zeon was the twin all along.',
+          has_spoilers: true,
+        },
+        ownShowReview(),
+      ];
+      mockRpcResults.title_review_count = 2;
+      const view = await openShow();
+      // The spoiler is the server's first; on the new layout yours is a second preview row.
+      const previewBody = await waitFor(() => view.getAllByTestId('review-preview-body')[0]!);
+      expect(within(previewBody).queryByText(/Zeon was the twin/)).toBeNull();
+
+      await fireEvent.press(view.getByRole('button', { name: 'See all 2 reviews' }));
+      const sheet = within(await waitFor(() => view.getByTestId('reviews-sheet-list')));
+      await fireEvent.press(sheet.getByLabelText(/^Contains spoilers.*Show the review\.$/));
+      expect(sheet.getByText(/Zeon was the twin/)).toBeTruthy();
+
+      // Beneath the sheet, and so possibly hidden from assistive technology while it is up.
+      const beneath = { includeHiddenElements: true } as const;
+      const preview = within(view.getByTestId('reviews-preview', beneath));
+      expect(preview.getAllByText(/Zeon was the twin/, beneath).length).toBeGreaterThan(0);
     });
   });
 
@@ -6621,7 +6980,7 @@ describe('reviews on a whole show', () => {
     });
 
     it('reads its own reviews, says "this season", and never asks for the show’s', async () => {
-      mockRpcResults.title_reviews_v2 = [];
+      mockRpcResults.title_reviews_v3 = [];
       mockRpcResults.title_review_count = 0;
       const view = await renderWithProviders(<TitleScreen />);
       await waitFor(() => expect(view.getByText(/^Season 1/)).toBeTruthy());
@@ -6824,7 +7183,7 @@ describe('Write a review, routed', () => {
   beforeEach(async () => {
     await hydrateTitleLayout();
     await setTitleLayout('immersive');
-    mockRpcResults.title_reviews_v2 = [];
+    mockRpcResults.title_reviews_v3 = [];
     mockRpcResults.title_review_count = 0;
     mockRpcResults.save_note = { status: 'ok', note_version: '2026-11-22T10:00:00.000Z' };
   });
@@ -6843,14 +7202,14 @@ describe('Write a review, routed', () => {
       const field = await composer(view);
       expect(field.props.autoFocus).toBe(true);
       // A new note from this door starts as a review.
-      expect(caption(view)).not.toBe('Only you can read this.');
+      if(HONEY)expect(view.getByText('Save review')).toBeTruthy();else expect(caption(view)).not.toBe('Only you can read this.');
       // The sheet the ⋯ menu's Edit ranking / Add note opens, not Log another watch.
       expect(view.getByLabelText('How was it?')).toBeTruthy();
 
-      const reviewReads = mockRpc.mock.calls.filter(([fn]) => fn === 'title_reviews_v2').length;
+      const reviewReads = mockRpc.mock.calls.filter(([fn]) => fn === 'title_reviews_v3').length;
       const countReads = mockRpc.mock.calls.filter(([fn]) => fn === 'title_review_count').length;
       await fireEvent.changeText(field, 'Worth every episode.');
-      await fireEvent(field, 'blur');
+      if(HONEY)await fireEvent.press(view.getByText('Save review'));else await fireEvent(field, 'blur');
 
       await waitFor(() => expect(notesSaved()).toHaveLength(1));
       expect(notesSaved()[0]).toMatchObject({
@@ -6863,7 +7222,7 @@ describe('Write a review, routed', () => {
       expect(sentAny(NOT_A_REVIEW)).toEqual([]);
       // And the section and its count refresh without a pull.
       await waitFor(() =>
-        expect(mockRpc.mock.calls.filter(([fn]) => fn === 'title_reviews_v2').length).toBeGreaterThan(
+        expect(mockRpc.mock.calls.filter(([fn]) => fn === 'title_reviews_v3').length).toBeGreaterThan(
           reviewReads,
         ),
       );
@@ -6878,13 +7237,13 @@ describe('Write a review, routed', () => {
 
   const reviewReadsOf = () =>
     mockRpc.mock.calls
-      .filter(([fn]) => fn === 'title_reviews_v2' || fn === 'title_review_count')
+      .filter(([fn]) => fn === 'title_reviews_v3' || fn === 'title_review_count')
       .map(([, args]) => (args as { p_media_item_id?: string }).p_media_item_id);
 
   it('shows a saved review first, at once, with the reader’s score', async () => {
     seedOwn('movie', { ranked: true });
     let saved = false;
-    mockRpcResults.title_reviews_v2 = () =>
+    mockRpcResults.title_reviews_v3 = () =>
       saved
         ? [
             {
@@ -6929,11 +7288,29 @@ describe('Write a review, routed', () => {
     await pressWrite(view);
     const field = await composer(view);
     await fireEvent.changeText(field, 'Mine, just now.');
-    await fireEvent(field, 'blur');
+    if(HONEY)await fireEvent.press(view.getByText('Save review'));else await fireEvent(field, 'blur');
 
     await waitFor(() => expect(saved).toBe(true));
     // The reader closes the sheet onto the page, which has already caught up: no pull.
     await fireEvent.press(view.getByRole('button', { name: 'Close' }));
+    if (HONEY_TITLE) {
+      // P17: the preview pins nothing, so yours is a row in the server's order, already
+      // there and already carrying your score; it is pinned first on the full page.
+      const preview = within(view.getByTestId('reviews-preview'));
+      const row = await waitFor(() =>
+        preview.getAllByTestId('review-preview').find((card) => within(card).queryByText('Mine, just now.'))!,
+      );
+      expect(within(row).getByLabelText('9.6 out of 10')).toBeTruthy();
+      expect(preview.queryByTestId('your-review')).toBeNull();
+      await fireEvent.press(view.getByRole('button', { name: 'See all 2 reviews' }));
+      const sheet = within(await waitFor(() => view.getByTestId('reviews-sheet-list')));
+      const own = await waitFor(() => sheet.getByTestId('your-review'));
+      expect(within(own).getByText('Mine, just now.')).toBeTruthy();
+      expect(within(own).getByLabelText('9.6 out of 10')).toBeTruthy();
+      const order = readingOrder(view.getByTestId('reviews-sheet-list'));
+      expect(order.indexOf('Mine, just now.')).toBeLessThan(order.indexOf('Somebody else’s.'));
+      return;
+    }
     const own = await waitFor(() =>
       within(view.getByTestId('reviews-preview')).getByTestId('your-review'),
     );
@@ -6953,7 +7330,7 @@ describe('Write a review, routed', () => {
     await waitFor(() => expect(field.props.value).toBe('First take.'));
     expect(field.props.autoFocus).toBe(true);
     await fireEvent.changeText(field, 'Second take.');
-    await fireEvent(field, 'blur');
+    if(HONEY)await fireEvent.press(view.getByText('Save review'));else await fireEvent(field, 'blur');
 
     await waitFor(() => expect(notesSaved()).toHaveLength(1));
     expect(notesSaved()[0]).toMatchObject({
@@ -6975,10 +7352,10 @@ describe('Write a review, routed', () => {
 
     const field = await composer(view);
     await waitFor(() => expect(field.props.value).toBe('Only for me.'));
-    expect(caption(view)).toBe('Only you can read this.');
+    if(HONEY)expect(view.getByText('Save private note')).toBeTruthy();else expect(caption(view)).toBe('Only you can read this.');
     // Editing it keeps it private.
     await fireEvent.changeText(field, 'Only for me, edited.');
-    await fireEvent(field, 'blur');
+    if(HONEY)await fireEvent.press(view.getByText('Save private note'));else await fireEvent(field, 'blur');
     await waitFor(() => expect(notesSaved()).toHaveLength(1));
     expect(notesSaved()[0]).toMatchObject({
       fn: 'save_note',
@@ -6987,7 +7364,12 @@ describe('Write a review, routed', () => {
     });
 
     // Publishing is the reader's own tap, and only then.
-    await fireEvent.press(view.getByLabelText('Share this note as a public review'));
+    if(HONEY){
+      await fireEvent.press(view.getByRole('button',{name:'bingd review'}));
+      expect(notesSaved()).toHaveLength(1);
+      await act(async()=>{alertSpy.mock.calls.at(-1)?.[2]?.find(b=>b.text==='Continue')?.onPress?.();});
+      await fireEvent.press(view.getByText('Save review'));
+    } else await fireEvent.press(view.getByLabelText('Share this note as a public review'));
     await waitFor(() => expect(notesSaved()).toHaveLength(2));
     expect(notesSaved()[1]).toMatchObject({ fn: 'save_note', p_note_visibility: 'public' });
     expect(sentAny(NOT_A_REVIEW)).toEqual([]);
@@ -7021,16 +7403,16 @@ describe('Write a review, routed', () => {
       await fireEvent.press(loved);
 
       // The reveal's exit names what the reader came for.
-      const exit = await view.findByTestId('reveal-add-details');
-      expect(within(exit).getByText('Write a review')).toBeTruthy();
+      const exit = HONEY?null:await view.findByTestId('reveal-add-details');
+      if(exit)expect(within(exit).getByText('Write a review')).toBeTruthy();
       const before = mockRpc.mock.calls.length;
-      await fireEvent.press(exit);
+      if(exit)await fireEvent.press(exit);
 
       const field = await composer(view);
       expect(field.props.autoFocus).toBe(true);
-      expect(caption(view)).not.toBe('Only you can read this.');
+      if(HONEY)expect(view.getByText('Save review')).toBeTruthy();else expect(caption(view)).not.toBe('Only you can read this.');
       await fireEvent.changeText(field, 'Ranked it, then said why.');
-      await fireEvent(field, 'blur');
+      if(HONEY)await fireEvent.press(view.getByText('Save review'));else await fireEvent(field, 'blur');
 
       await waitFor(() => expect(notesSaved()).toHaveLength(1));
       expect(notesSaved()[0]).toMatchObject({
@@ -7053,13 +7435,13 @@ describe('Write a review, routed', () => {
     const view = await openPage('movie');
     await pressWrite(view);
     await fireEvent.press(await waitFor(() => view.getByLabelText('I liked it')));
-    await fireEvent.press(await view.findByTestId('reveal-add-details'));
+    if(!HONEY)await fireEvent.press(await view.findByTestId('reveal-add-details'));
 
     const field = await composer(view);
     await waitFor(() => expect(field.props.value).toBe('Kept to myself.'));
-    expect(caption(view)).toBe('Only you can read this.');
+    if(HONEY)expect(view.getByText('Save private note')).toBeTruthy();else expect(caption(view)).toBe('Only you can read this.');
     await fireEvent.changeText(field, 'Kept to myself, still.');
-    await fireEvent(field, 'blur');
+    if(HONEY)await fireEvent.press(view.getByText('Save private note'));else await fireEvent(field, 'blur');
     await waitFor(() => expect(notesSaved().length).toBeGreaterThan(0));
     for (const call of notesSaved()) expect(call.p_note_visibility).not.toBe('public');
   });
@@ -7070,7 +7452,7 @@ describe('Write a review, routed', () => {
     const view = await openPage('movie');
     await pressWrite(view);
     await fireEvent.press(await waitFor(() => view.getByLabelText('I liked it')));
-    await view.findByTestId('reveal-add-details');
+    await view.findByTestId(HONEY?'log-sheet-scroll':'reveal-add-details');
     await fireEvent.press(view.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(view.queryByTestId('reveal-add-details')).toBeNull());
 
@@ -7084,11 +7466,12 @@ describe('Write a review, routed', () => {
     tableRows.user_media = [];
     rankingLands('movie');
     const view = await openPage('movie');
+    await waitForActions(view);
     await fireEvent.press(await waitFor(() => view.getByTestId('title-action-rank')));
     await fireEvent.press(await waitFor(() => view.getByLabelText('I liked it')));
-    const exit = await view.findByTestId('reveal-add-details');
+    if(!HONEY){const exit = await view.findByTestId('reveal-add-details');
     expect(within(exit).getByText('Add details')).toBeTruthy();
-    await fireEvent.press(exit);
+    await fireEvent.press(exit);}
     await waitFor(() => expect(view.getByTestId('log-sheet-scroll')).toBeTruthy());
     // The post-rank sheet opens on nothing, as it always has.
     expect(view.queryByPlaceholderText('What did you think?')).toBeNull();
@@ -7123,7 +7506,7 @@ describe('a title page opening', () => {
         expect.arrayContaining([
           'community_score',
           'following_score',
-          'title_reviews_v2',
+          'title_reviews_v3',
           'title_review_count',
         ]),
       );
@@ -7178,7 +7561,7 @@ describe('a title page opening', () => {
   it('sends what is drawn above the tabs before what is drawn below them', async () => {
     holdReadsOf('media_items');
     const view = await renderWithProviders(<TitleScreen />);
-    await waitFor(() => expect(mockAsked).toContain('title_reviews_v2'));
+    await waitFor(() => expect(mockAsked).toContain('title_reviews_v3'));
 
     const at = (request: string) => {
       const index = mockAsked.indexOf(request);
@@ -7199,12 +7582,614 @@ describe('a title page opening', () => {
     // The trailers, the tab's count and availability ahead of what is drawn far below.
     const above = ['media_cache:videos', 'title_review_count', 'watch-providers'];
     for (const first of above) {
-      for (const second of ['watch_events', 'title_reviews_v2']) {
+      for (const second of ['watch_events', 'title_reviews_v3']) {
         expect(at(first)).toBeLessThan(at(second));
       }
     }
 
     releaseReadsOf('media_items');
     await waitFor(() => expect(view.getByText(/^Inception/)).toBeTruthy());
+  });
+});
+
+/**
+ * **One upcoming-release notice on an unreleased movie** (founder brief, 2026-11-29): the
+ * founder met an unreleased film with no runtime and could not tell whether the page was
+ * incomplete. The rules are `release-status.test.ts`; this is that the page draws them,
+ * once, with no Watchlist control and no action of its own inside it.
+ */
+describe('an upcoming movie', () => {
+  // Always ahead and never a placeholder day, so the label is a known literal.
+  const nextYear = new Date().getFullYear() + 1;
+  const nextJune = `${nextYear}-06-15`;
+
+  it('says when it is coming, from the release-awareness date for the reader’s market', async () => {
+    const date = nextJune;
+    tableRows.media_items = [{ ...film, release_date: date, runtime_minutes: null, fetched_at: new Date().toISOString() }];
+    mockRpcResults.title_release_status = {
+      state: 'scheduled',
+      scheduled_date: date,
+      region: 'US',
+      viewer_region: 'US',
+      observed_at: new Date().toISOString(),
+      read_at: new Date().toISOString(),
+      tmdb_status: 'Post Production',
+    };
+    const view = await open();
+
+    await waitFor(() => expect(view.getByTestId('release-status-label')).toBeTruthy());
+    expect(view.getByTestId('release-status-label').props.children).toBe(`Coming June 15, ${nextYear}`);
+    expect(view.getAllByTestId('release-status')).toHaveLength(1);
+    // No second Watchlist control, and no action that does nothing.
+    expect(within(view.getByTestId('release-status')).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('says it is to be announced when nothing has a date', async () => {
+    tableRows.media_items = [{ ...film, release_date: null, runtime_minutes: null }];
+    mockRpcResults.title_release_status = {
+      state: 'announced',
+      scheduled_date: null,
+      region: 'US',
+      viewer_region: 'US',
+      observed_at: new Date().toISOString(),
+      read_at: new Date().toISOString(),
+      tmdb_status: 'In Production',
+    };
+    const view = await open();
+
+    await waitFor(() =>
+      expect(view.getByText('Release date to be announced')).toBeTruthy(),
+    );
+  });
+
+  it('draws nothing for a released film, and does not ask for its release status', async () => {
+    const view = await open();
+    await waitFor(() => expect(view.getByTestId('title-action-rank')).toBeTruthy());
+
+    expect(view.queryByTestId('release-status')).toBeNull();
+    expect(mockRpc.mock.calls.some(([name]) => name === 'title_release_status')).toBe(false);
+  });
+
+  it('asks, and says coming, for a film that premiered abroad and opens here later', async () => {
+    const past = new Date();
+    past.setDate(past.getDate() - 60);
+    const premiered = `${past.getFullYear()}-${String(past.getMonth() + 1).padStart(2, '0')}-${String(past.getDate()).padStart(2, '0')}`;
+    const date = nextJune;
+    tableRows.media_items = [{ ...film, release_date: premiered, fetched_at: new Date().toISOString() }];
+    mockRpcResults.title_release_status = {
+      state: 'scheduled',
+      scheduled_date: date,
+      region: 'US',
+      viewer_region: 'US',
+      observed_at: new Date().toISOString(),
+      read_at: new Date().toISOString(),
+      tmdb_status: 'Released',
+    };
+    const view = await open();
+
+    await waitFor(() => expect(view.getByTestId('release-status-label')).toBeTruthy());
+    expect(view.getByTestId('release-status-label').props.children).toBe(`Coming June 15, ${nextYear}`);
+  });
+
+  it('falls back to the catalogue when the backend has no release-status read yet', async () => {
+    tableRows.media_items = [{ ...film, release_date: `${new Date().getFullYear() + 2}-12-31` }];
+    mockRpcErrors.title_release_status = { code: 'PGRST202', message: 'not found' };
+    const view = await open();
+
+    await waitFor(() =>
+      expect(view.getByText(`Coming in ${new Date().getFullYear() + 2}`)).toBeTruthy(),
+    );
+  });
+
+  it('shows no Released date in the expanded details while the notice holds the day back (B1225)', async () => {
+    const year = new Date().getFullYear() + 2;
+    tableRows.media_items = [{ ...film, release_date: `${year}-12-31` }];
+    mockRpcErrors.title_release_status = { code: 'PGRST202', message: 'not found' };
+    const view = await open();
+    await waitFor(() => expect(view.getByText(`Coming in ${year}`)).toBeTruthy());
+
+    // Expanded, in whichever layout the page draws: More details, or the Details tab.
+    const more = view.queryByRole('button', { name: 'More details' });
+    const tab = more
+      ? null
+      : (view.queryByRole('tab', { name: 'Details' }) ??
+        view.queryByRole('button', { name: 'Details' }));
+    expect(more ?? tab).not.toBeNull();
+    await fireEvent.press((more ?? tab)!);
+    if (more) expect(view.getByTestId('more-details')).toBeTruthy();
+
+    expect(view.queryAllByLabelText(/^Released: /)).toHaveLength(0);
+    expect(view.queryAllByText('Released')).toHaveLength(0);
+    expect(view.queryAllByText(new RegExp(`December 31,? ${year}|31 December ${year}`))).toHaveLength(0);
+  });
+
+  it('gives no day from a stale account market the device has left', async () => {
+    tableRows.media_items = [{ ...film, release_date: null, runtime_minutes: null }];
+    mockRpcResults.title_release_status = {
+      state: 'scheduled',
+      scheduled_date: nextJune,
+      region: 'GB',
+      viewer_region: 'GB',
+      observed_at: new Date().toISOString(),
+      read_at: new Date().toISOString(),
+      tmdb_status: 'Post Production',
+    };
+    const view = await open();
+    await waitFor(() => expect(view.getByTestId('release-status-label')).toBeTruthy());
+    expect(view.getByTestId('release-status-label').props.children).toBe('Release date to be announced');
+  });
+
+  it('re-reads the release date on pull to refresh', async () => {
+    const read = {
+      state: 'scheduled',
+      scheduled_date: nextJune,
+      region: 'US',
+      viewer_region: 'US',
+      observed_at: new Date().toISOString(),
+      read_at: new Date().toISOString(),
+      tmdb_status: 'Post Production',
+    };
+    tableRows.media_items = [{ ...film, release_date: nextJune, fetched_at: new Date().toISOString() }];
+    mockRpcResults.title_release_status = read;
+    const view = await open();
+    await waitFor(() =>
+      expect(view.getByTestId('release-status-label').props.children).toBe(`Coming June 15, ${nextYear}`),
+    );
+    mockRpcResults.title_release_status = { ...read, scheduled_date: `${nextYear}-07-10` };
+    const refreshControl = (screenView: Awaited<ReturnType<typeof open>>) =>
+      screenView
+      .root!.queryAll(() => true)
+      .map((node) => node as never as { props?: Record<string, any> })
+      .find((node) => node.props?.refreshControl)?.props?.refreshControl;
+    await act(async () => {
+      await refreshControl(view).props.onRefresh();
+    });
+    await waitFor(() =>
+      expect(view.getByTestId('release-status-label').props.children).toBe(`Coming July 10, ${nextYear}`),
+    );
+  });
+
+  it('gives no day from a read made long before it was ingested', async () => {
+    const longAgo = new Date();
+    longAgo.setMonth(longAgo.getMonth() - 3);
+    tableRows.media_items = [{ ...film, release_date: null, runtime_minutes: null }];
+    mockRpcResults.title_release_status = {
+      state: 'scheduled',
+      scheduled_date: nextJune,
+      region: 'US',
+      viewer_region: 'US',
+      observed_at: new Date().toISOString(),
+      read_at: longAgo.toISOString(),
+      tmdb_status: 'Post Production',
+    };
+    const view = await open();
+    await waitFor(() => expect(view.getByTestId('release-status-label')).toBeTruthy());
+    expect(view.getByTestId('release-status-label').props.children).toBe(`Coming in ${nextYear}`);
+  });
+});
+
+/**
+ * **The accent on the real title page: arrival and a theme change** (§65.4.6, L5c).
+ *
+ * Light keeps the sampled colour on the primary action. Dark also draws its wash, and
+ * on a first Dark open both blend in together. Changing appearance reuses the same hue
+ * immediately, with no repeated blend or second sample.
+ */
+jest.mock('@/features/title-accent/sample', () => {
+  const actual = jest.requireActual('@/features/title-accent/sample');
+  return { ...actual, sampleArtwork: (...args: unknown[]) => mockSampleArtwork(...args) };
+});
+const mockSampleArtwork = jest.fn();
+
+// With the accent's own switch off (EXPO_PUBLIC_BINGD_TITLE_ACCENT=0) there is nothing to blend.
+(titleAccentEnabled() ? describe : describe.skip)('the title accent, as the page draws it (L5c)', () => {
+  const COPPER = { hue: 55, chroma: 0.1 };
+  const accentIn = (scheme: 'light' | 'dark') =>
+    accentFor(COPPER, pairContext(themeNamed(scheme), TITLE_ACTION_PRESSED_OPACITY))!;
+  // Inject Dark only to verify the dormant palette. The app opens in Light.
+  const themedPage = (scheme: 'light' | 'dark') => (
+    <ThemeContext.Provider value={themeNamed(scheme)}>
+      <TitleScreen />
+    </ThemeContext.Provider>
+  );
+  const page = (scheme: 'light' | 'dark' = 'light') => renderWithProviders(themedPage(scheme));
+  const SEEN = { includeHiddenElements: true } as const;
+  const rankFill = (view: View) =>
+    StyleSheet.flatten(view.getByTestId('title-action-rank').props.style).backgroundColor;
+  const wash = (view: View) => {
+    const node = view.queryByTestId('title-accent-wash', SEEN);
+    if (!node) return null;
+    const style = StyleSheet.flatten(node.props.style);
+    return { opacity: style.opacity as number, image: String(style.experimental_backgroundImage) };
+  };
+  const loadBackdrop = async (view: View) => {
+    const image = view
+      .root!.queryAll(() => true)
+      .find((node) => {
+        const source = node.props?.source as { uri?: string }[] | { uri?: string } | undefined;
+        const uri = Array.isArray(source) ? source[0]?.uri : source?.uri;
+        return typeof node.props?.onLoad === 'function' && String(uri).includes('/backdrop.jpg');
+      });
+    expect(image).toBeTruthy();
+    await act(async () => {
+      image!.props.onLoad({
+        nativeEvent: { cacheType: 'none', source: { url: '', width: 1280, height: 720 } },
+      });
+    });
+  };
+  const tick = () =>
+    act(async () => {
+      jest.advanceTimersByTime(ACCENT_POLICY.blendMs / BLEND_STEPS);
+    });
+
+  beforeEach(async () => {
+    // The device's copy too: an earlier case's remembered hue must not be read back here.
+    await writePref(`titleAccent.v${ACCENT_POLICY.version}`, []);
+    resetAccentCacheForTests();
+    resetTitleAccentForTests();
+    mockSampleArtwork.mockReset();
+    mockSampleArtwork.mockResolvedValue(COPPER);
+    jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('on a watched Light title Log rewatch and the rank line take the artwork colour (P17)', async () => {
+    await setTitleLayout('immersive');
+    tableRows.rankings = [
+      { user_id: 'user-1', media_item_id: 'film-1', position: 1, category: 'movies', bucket: 'loved' },
+    ];
+    tableRows.user_media = [
+      { user_id: 'user-1', media_item_id: 'film-1', bucket: 'loved', watched_on: '2026-08-12' },
+    ];
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+    const view = await page();
+    const button = await waitFor(() => view.getByTestId('title-action-ranked'));
+    const line = await waitFor(() => view.getByTestId('title-rank'));
+    const genre = view.getByTestId('genre-line-text');
+    expect(view.queryByTestId('title-context')).toBeNull();
+    const light = themeNamed('light');
+    const checkIdentity = () => {
+      expect(StyleSheet.flatten(genre.props.style).color).toBe(light.text.secondary);
+      // P17: Light's art fades into Cream; it still draws no wash.
+      expect(view.getByTestId('immersive-fade')).toBeTruthy();
+      expect(wash(view)).toBeNull();
+    };
+    const lineInk = () => StyleSheet.flatten(line.props.style).color as string;
+    expect(StyleSheet.flatten(button.props.style).backgroundColor).toBe(light.text.primary);
+    expect(lineInk()).toBe(light.text.primary);
+    expect(view.getByTestId('title-actions')).toHaveStyle({ opacity: 0 });
+    expect(line).toHaveStyle({ opacity: 0 });
+    checkIdentity();
+    await loadBackdrop(view);
+    for (let step = 0; step <= BLEND_STEPS; step++) await tick();
+    expect(mockSampleArtwork).toHaveBeenCalledTimes(1);
+    expect(StyleSheet.flatten(view.getByTestId('title-actions').props.style).opacity).not.toBe(0);
+    expect(line).toHaveStyle({ opacity: 1 });
+    const accent = accentIn('light');
+    expect(StyleSheet.flatten(button.props.style).backgroundColor).toBe(accent.fill);
+    // The rank line takes the same fill where it reads as text on the page, else Maroon,
+    // and whichever it draws holds 4.5:1 on the page.
+    const readable = Array.from({ length: BLEND_STEPS }, (_, i) =>
+      contrastRatio(blendStep(light.semantic.action, accent.fill, (i + 1) / BLEND_STEPS), light.surface.base),
+    ).every((ratio) => ratio >= 4.5);
+    expect(StyleSheet.flatten(view.getByTestId('immersive-score-you-value').props.style).color).toBe(lineInk());
+    expect(lineInk()).toBe(readable ? accent.fill : brand.maroon);
+    expect(contrastRatio(lineInk(), light.surface.base)).toBeGreaterThanOrEqual(4.5);
+    checkIdentity();
+  });
+
+  it('first uncached open in Dark: the wash and Rank blend in together, once', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+    const view = await page('dark');
+    await waitFor(() => expect(view.getByText(/^Inception/)).toBeTruthy());
+    const dark = themeNamed('dark');
+    const accent = accentIn('dark');
+    expect(rankFill(view)).toBe(dark.semantic.action);
+    expect(wash(view)).toBeNull();
+
+    await loadBackdrop(view);
+    expect(mockSampleArtwork).toHaveBeenCalledTimes(1);
+    // The first frame with an accent: neither has moved yet.
+    expect(rankFill(view)).toBe(dark.semantic.action);
+    expect(wash(view)).toBeNull();
+    for (let step = 1; step <= BLEND_STEPS; step++) {
+      await tick();
+      expect(rankFill(view)).toBe(blendStep(dark.semantic.action, accent.fill, step / BLEND_STEPS));
+      expect(wash(view)?.opacity).toBeCloseTo(step / BLEND_STEPS);
+    }
+    expect(wash(view)?.image).toContain(accent.wash);
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(wash(view)?.opacity).toBe(1);
+    expect(rankFill(view)).toBe(accent.fill);
+  });
+
+  it('a theme change recolours both at once, with no replay and no second sample', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+    const view = await page();
+    await waitFor(() => expect(view.getByText(/^Inception/)).toBeTruthy());
+    await loadBackdrop(view);
+    for (let step = 0; step <= BLEND_STEPS; step++) await tick();
+    expect(rankFill(view)).toBe(accentIn('light').fill);
+
+    for (const scheme of ['dark', 'light', 'dark'] as const) {
+      await view.rerender(themedPage(scheme));
+      // At once: the other appearance's pair from the same hue, at full strength.
+      expect(rankFill(view)).toBe(accentIn(scheme).fill);
+      const expectedWash = scheme === 'dark'
+        ? { opacity: 1, image: expect.stringContaining(accentIn(scheme).wash) }
+        : null;
+      expect(wash(view)).toEqual(expectedWash);
+      // And it stays there: no step of a replayed blend is ever drawn.
+      for (let step = 0; step <= BLEND_STEPS; step++) {
+        await tick();
+        expect(rankFill(view)).toBe(accentIn(scheme).fill);
+        expect(wash(view)).toEqual(expectedWash);
+      }
+    }
+    expect(mockSampleArtwork).toHaveBeenCalledTimes(1);
+  });
+
+  it('offline with a remembered accent: there at once, and a theme change only recolours', async () => {
+    // A first open samples and remembers; the next open (offline) reads the memory.
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+    let view = await page();
+    await waitFor(() => expect(view.getByText(/^Inception/)).toBeTruthy());
+    await loadBackdrop(view);
+    for (let step = 0; step <= BLEND_STEPS; step++) await tick();
+    await view.unmount();
+    mockSampleArtwork.mockReset();
+    mockSampleArtwork.mockResolvedValue(undefined);
+
+    view = await page();
+    await waitFor(() => expect(view.getByText(/^Inception/)).toBeTruthy());
+    expect(rankFill(view)).toBe(accentIn('light').fill);
+    expect(wash(view)).toBeNull();
+    await loadBackdrop(view);
+    await view.rerender(themedPage('dark'));
+    expect(rankFill(view)).toBe(accentIn('dark').fill);
+    expect(wash(view)?.opacity).toBe(1);
+    // Nothing replays: every later step is the same full-strength pair.
+    for (let step = 0; step <= BLEND_STEPS; step++) {
+      await tick();
+      expect(rankFill(view)).toBe(accentIn('dark').fill);
+      expect(wash(view)?.opacity).toBe(1);
+    }
+    expect(mockSampleArtwork).not.toHaveBeenCalled();
+  });
+
+  it('offline with nothing remembered: the theme’s own colour, and no wash, in both modes', async () => {
+    mockSampleArtwork.mockResolvedValue(undefined);
+    const view = await page();
+    await waitFor(() => expect(view.getByText(/^Inception/)).toBeTruthy());
+    await loadBackdrop(view);
+    expect(rankFill(view)).toBe(brand.maroon);
+    expect(wash(view)).toBeNull();
+    await view.rerender(themedPage('dark'));
+    expect(rankFill(view)).toBe(themeNamed('dark').semantic.action);
+    expect(wash(view)).toBeNull();
+    expect(mockSampleArtwork).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * The open title head keeps rank, facts, genres and watch history under the artwork.
+ * Only the broad primary action inherits a sampled colour in Light.
+ */
+describe('the open title head (new layout)', () => {
+  const it68 = HONEY_TITLE ? it : it.skip;
+  const rn = jest.requireActual('react-native') as typeof import('react-native');
+  let dims: jest.SpyInstance;
+  const flat = (node: { props: { style?: unknown } }) =>
+    StyleSheet.flatten(node.props.style as never) as Record<string, unknown>;
+  /** A Pressable's style for its resting state. */
+  const resting = (node: { props: { style?: unknown } }) => {
+    const style = node.props.style as unknown;
+    return StyleSheet.flatten(
+      (typeof style === 'function' ? style({ pressed: false }) : style) as never,
+    ) as Record<string, unknown>;
+  };
+  const rankedAt = (position: number) => {
+    tableRows.rankings = Array.from({ length: 12 }, (_, i) => ({
+      user_id: 'user-1',
+      media_item_id: i + 1 === position ? 'film-1' : `other-${i}`,
+      position: i + 1,
+      category: 'movies',
+      bucket: 'loved',
+    }));
+    tableRows.user_media = [
+      {
+        user_id: 'user-1',
+        media_item_id: 'film-1',
+        bucket: 'loved',
+        watched_on: '2026-08-12',
+        note: null,
+        note_visibility: 'private',
+        note_has_spoilers: false,
+      },
+    ];
+  };
+
+  beforeEach(async () => {
+    // This suite checks the default fill. Isolate it from the preceding artwork tests.
+    await writePref(`titleAccent.v${ACCENT_POLICY.version}`, []);
+    resetAccentCacheForTests();
+    resetTitleAccentForTests();
+    mockSampleArtwork.mockReset().mockResolvedValue(undefined);
+    dims = jest
+      .spyOn(rn, 'useWindowDimensions')
+      .mockReturnValue({ width: 390, height: 844, scale: 3, fontScale: 1 });
+    await hydrateTitleLayout();
+    await setTitleLayout('immersive');
+    tableRows.media_items = [{ ...film, certification: 'PG-13' }];
+    tableRows.media_cache = [credits];
+  });
+  afterEach(async () => {
+    dims.mockRestore();
+    await setTitleLayout('original');
+  });
+
+  it68('sets the name in Playfair at 44 with room for descenders at 390', async () => {
+    const view = await open();
+    const name = flat(await waitFor(() => view.getByTestId('title-name')));
+    expect(name.fontFamily).toBe('PlayfairDisplay_700Bold');
+    expect(name.color).toBe(theme.text.primary);
+    expect(name.fontSize).toBe(44);
+    expect(name.letterSpacing).toBe(-2.2);
+    expect([52, 59]).toContain(name.lineHeight);
+  });
+
+  it68('says the overall top-ten placement below the name, in the accent, and not in the watch line', async () => {
+    rankedAt(7);
+    const view = await open();
+    const rankLine = await waitFor(() => view.getByTestId('title-rank'));
+    expect(rankLine).toHaveTextContent('#7 in Movies');
+    expect(flat(rankLine).color).toBe(theme.semantic.action);
+    // Below the name in the head (the top bar's own copy of the name comes first in the tree).
+    const order = readingOrder(view.toJSON());
+    const name = order.findLastIndex((t) => t === 'Inception');
+    expect(order.findIndex((t) => t.includes('#7 in Movies'))).toBe(name + 1);
+    expect(view.queryByTestId('title-context')).toBeNull();
+    expect(view.getAllByText(/#7 in Movies/)).toHaveLength(1);
+  });
+
+  it68('says no placement outside the top ten', async () => {
+    rankedAt(12);
+    const outside = await open();
+    await waitFor(() => expect(outside.getByTestId('title-action-ranked')).toBeTruthy());
+    expect(outside.queryByTestId('title-rank')).toBeNull();
+  });
+
+  it68('says no placement, and no watch line, for an unranked title', async () => {
+    const unranked = await open();
+    await waitFor(() => expect(unranked.getByTestId('title-action-rank')).toBeTruthy());
+    expect(unranked.queryByTestId('title-rank')).toBeNull();
+    expect(unranked.queryByTestId('title-context')).toBeNull();
+  });
+
+  it68('wraps the facts and genres together above the director', async () => {
+    const view = await open();
+    const facts = await waitFor(() => view.getByTestId('title-facts'));
+    expect(within(facts).getByTestId('title-meta')).toHaveTextContent('2010 · PG-13 · 148 min');
+    const genres = within(facts).getByTestId('genre-line-text');
+    expect(genres).toHaveTextContent('Science Fiction · Action');
+    expect(flat(genres).color).toBe(theme.scheme === 'light' ? theme.text.secondary : theme.semantic.action);
+    expect(flat(facts)).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
+    const director = await waitFor(() => view.getByTestId('title-director'));
+    expect(director).toHaveTextContent('Directed by Christopher Nolan');
+    expect(flat(director).color).toBe(theme.text.secondary);
+  });
+
+  it68('fills one broad pill for Rank, 44pt and fully rounded, with the icons in full 44pt boxes', async () => {
+    const view = await open();
+    const rank = await waitFor(() => view.getByTestId('title-action-rank'));
+    const style = resting(rank);
+    expect(style.backgroundColor).toBe(theme.semantic.action);
+    expect(style.minHeight).toBe(44);
+    expect(style.borderRadius).toBe(theme.radius.full);
+    expect(rank.props.hitSlop).toBeUndefined();
+    expect(flat(within(rank).getByTestId('title-action-rank-label')).color).toBe(
+      theme.semantic.actionText,
+    );
+    for (const id of ['title-action-save', 'title-action-recommend', 'title-action-more']) {
+      const icon = resting(view.getByTestId(id));
+      expect(icon.width).toBe(44);
+      expect(view.getByTestId(id).props.hitSlop).toBeUndefined();
+    }
+  });
+
+  it68('gives the pill its own row when its label would not fit beside the icons', async () => {
+    rankedAt(1);
+    const wide = await open();
+    const wrap = await waitFor(() => wide.getByTestId('title-action-rank-wrap'));
+    expect(flat(wrap).flexBasis).toBeUndefined();
+    expect(flat(wide.getByTestId('title-actions')).flexWrap).toBe('nowrap');
+  });
+
+  it68('at 320 and a large text size, the pill takes the row and the icons follow', async () => {
+    rankedAt(1);
+    dims.mockReturnValue({ width: 320, height: 640, scale: 2, fontScale: 1.6 });
+    const view = await open();
+    const wrap = await waitFor(() => view.getByTestId('title-action-rank-wrap'));
+    expect(flat(wrap).flexBasis).toBe('100%');
+    expect(flat(view.getByTestId('title-actions')).flexWrap).toBe('wrap');
+    expect(flat(view.getByTestId('title-genres-wrap')).flexBasis).toBe('100%');
+    // The label is whole and the icons keep their 44pt boxes.
+    expect(within(view.getByTestId('title-action-ranked')).getByText('Log rewatch')).toBeTruthy();
+    expect(resting(view.getByTestId('title-action-more')).width).toBe(44);
+  });
+
+  it68('keeps Log rewatch the same broad filled pill on a ranked title', async () => {
+    rankedAt(1);
+    const view = await open();
+    const control = await waitFor(() => view.getByTestId('title-action-ranked'));
+    expect(within(control).getByText('Log rewatch')).toBeTruthy();
+    const style = resting(control);
+    expect(style.backgroundColor).toBe(theme.semantic.action);
+    expect(style.borderRadius).toBe(theme.radius.full);
+    expect(flat(within(control).getByTestId('title-action-rank-label')).color).toBe(
+      theme.semantic.actionText,
+    );
+    // The reader's own score is the large open numeral in the score row, once.
+    const own = await waitFor(() => view.getByTestId('immersive-score-you-value'));
+    expect(own).toHaveTextContent('10.0');
+    // P17-1: the restored Lilita One score face, as on every score in the app.
+    expect(flat(own).fontFamily).toBe('LilitaOne_400Regular');
+    expect(view.getAllByLabelText('10.0 out of 10')).toHaveLength(1);
+  });
+
+  it68('draws the open artwork without a card and fades it into the page in both modes', async () => {
+    const view = await open();
+    await waitFor(() => expect(view.getByTestId('immersive-art')).toBeTruthy());
+    // P17-1: "Fade art into page" in Light too, not Dark alone.
+    expect(view.getByTestId('immersive-fade')).toBeTruthy();
+    const module = flat(view.getByTestId('immersive-module'));
+    expect(module.borderWidth).toBeUndefined();
+    expect(module.borderRadius).toBeUndefined();
+    expect(flat(view.getByTestId('immersive-art')).height).toBe(289);
+    expect(flat(view.getByTestId('immersive-module-row')).paddingHorizontal).toBe(19);
+  });
+
+  it68('opens a season’s series from its name, and keeps the season line in the facts', async () => {
+    mockOpenId = 'season-1';
+    tableRows.media_items = [
+      {
+        ...film,
+        id: 'season-1',
+        kind: 'season',
+        title: 'Season 1',
+        season_number: 1,
+        episode_count: 8,
+        parent: { id: 'show-1', title: 'Severance', poster_path: null, backdrop_path: null },
+      },
+    ];
+    // A season's name is its series', so wait on the name itself rather than `Inception`.
+    const view = await renderWithProviders(<TitleScreen />);
+    await waitFor(() => expect(view.getByTestId('title-name')).toBeTruthy());
+    const series = await waitFor(() =>
+      view.getByLabelText('Severance, the series this belongs to'),
+    );
+    await fireEvent.press(series);
+    expect(mockPush).toHaveBeenCalledWith('/title/show-1');
+    expect(within(view.getByTestId('title-facts')).getByTestId('title-meta')).toHaveTextContent(
+      /Season 1/,
+    );
+  });
+
+  it68('steps a long name down and never cuts it', async () => {
+    const long = 'Dr. Strangelove or: How I Learned to Stop Worrying and Love the Bomb';
+    tableRows.media_items = [{ ...film, title: long }];
+    const view = await renderWithProviders(<TitleScreen />);
+    const name = await waitFor(() => view.getByTestId('title-name'));
+    expect(name).toHaveTextContent(long);
+    const size = flat(name).fontSize as number;
+    expect(size).toBeLessThan(44);
+    expect(size).toBeGreaterThanOrEqual(24);
+    expect(name.props.ellipsizeMode).toBeUndefined();
+    expect(name.props.numberOfLines).toBeUndefined();
+    expect(name.props.textBreakStrategy).toBe('balanced');
   });
 });

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 
 import { activityMetadata } from '@/features/feed/activity';
 import { useCredits } from '@/features/title/use-credits';
@@ -11,7 +11,7 @@ import { backdropUri, posterUri, stillUri } from '@/lib/images';
 import { queryKeys } from '@/lib/query';
 import { supabase } from '@/lib/supabase';
 import { compactName } from '@/lib/titles';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 import {
   Button,
   ClampedText,
@@ -189,6 +189,7 @@ function useTitleRecall(mediaItemId: string | null) {
 }
 
 export function TitleRecallSheet({ mediaItemId, onClose }: TitleRecallSheetProps) {
+  const styles = useStyles();
   const recall = useTitleRecall(mediaItemId);
   const credits = useCredits(mediaItemId);
 
@@ -495,7 +496,7 @@ export function TitleRecallSheet({ mediaItemId, onClose }: TitleRecallSheetProps
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   /**
    * **The body shrinks, so Back to ranking cannot be pushed off the sheet** (founder,
    * physical iOS preview, 2026-09-14).
@@ -556,4 +557,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.layout.gutter,
     paddingTop: theme.space[2],
   },
-});
+}));

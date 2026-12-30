@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 
 /**
  * **The Feed post's card** (refined card feed, founder spec 2026-11-22, Concept B).
@@ -62,6 +62,7 @@ export function FeedPostSurface({
   style,
   testID = 'feed-post-surface',
 }: FeedPostSurfaceProps) {
+  const styles = useStyles();
   return (
     <View style={[styles.surface, leading && styles.leading, style]} testID={testID}>
       {row ? <View style={styles.row}>{children}</View> : children}
@@ -72,7 +73,7 @@ export function FeedPostSurface({
 /** What a row-shaped child's own closing rule measures (`ActivityRow`, `FollowStoryRow`). */
 const ROW_RULE = StyleSheet.hairlineWidth * 2;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   surface: {
     marginHorizontal: FEED_CARD.margin,
     marginBottom: FEED_CARD.between,
@@ -87,4 +88,4 @@ const styles = StyleSheet.create({
     marginHorizontal: -(theme.layout.gutter - FEED_CARD.inset),
     marginBottom: -ROW_RULE,
   },
-});
+}));

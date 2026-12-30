@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
-import { theme } from '../tokens';
+import { theme, createThemedStyles, useTheme } from '../tokens';
 import { Text } from './Text';
 
 export type FilterIconButtonProps = {
@@ -41,6 +41,8 @@ export function FilterIconButton({
   accessibilityHint,
   announceCount = true,
 }: FilterIconButtonProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   const on = activeCount > 0 && !disabled;
   const spoken = on && announceCount ? `${accessibilityLabel}, ${activeCount} on` : accessibilityLabel;
   const ink = disabled
@@ -83,7 +85,7 @@ export function FilterIconButton({
 /** The count bubble's diameter: a caption numeral and 2pt either side. */
 const COUNT = theme.space[4];
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   cell: {
     width: theme.layout.minTapTarget,
     height: theme.layout.minTapTarget,
@@ -107,4 +109,4 @@ const styles = StyleSheet.create({
   // A caption numeral set solid in the bubble; the bubble, not the line, sets its height.
   countText: { lineHeight: COUNT },
   pressed: { opacity: 0.6 },
-});
+}));

@@ -1,16 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { Stack, useRouter } from 'expo-router';
-import { useRef, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Alert, ScrollView, Switch, View } from 'react-native';
 
 import { useCurrentProfile } from '@/features/auth';
-import { newOperationId } from '@/features/collection/writes';
-import { revokeInviteLink } from '@/features/invite';
 import { useMyBlocks, useSocialWrites } from '@/features/profile/use-social';
 import { useAccountWrites } from '@/features/settings/use-account';
 import { supabase } from '@/lib/supabase';
 import { EmptyState, Screen, SectionHeader, Text, UserRow } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
 
 /**
  * Privacy.
@@ -42,6 +39,8 @@ import { theme } from '@/ui/tokens';
  * "make my profile private", which is a label that describes itself.
  */
 export default function PrivacyScreen() {
+  const theme = useTheme();
+  const styles = useStyles();
   const profile = useCurrentProfile();
   const router = useRouter();
   const { setVisibility, busy } = useAccountWrites();
@@ -111,51 +110,6 @@ export default function PrivacyScreen() {
     await visibility.refetch();
   };
 
-  /**
-   * One operation id per *decision*, held across the retries a failure invites.
-   *
-   * The rule `lib/operation-intent.ts` states, and it matters more here than most
-   * places: a revocation that commits and loses its reply has already rotated the link,
-   * and a retry carrying a fresh id would rotate it a **second** time — detaching
-   * everybody who was given the one in between. The held id is answered
-   * `already_applied` instead, with the link that is live now.
-   */
-  const replaceIntent = useRef<string | null>(null);
-  const [replacing, setReplacing] = useState(false);
-
-  const replaceLink = async () => {
-    if (replacing) return;
-    setReplacing(true);
-    try {
-      const operationId = (replaceIntent.current ??= newOperationId());
-      const result = await revokeInviteLink(operationId);
-      if (result.outcome === 'failed') {
-        Alert.alert('Could not replace your link', result.message);
-        // Held only when the outcome was never established, so the retry is recognised
-        // as the same decision rather than as a second rotation.
-        if (!result.changed) replaceIntent.current = null;
-        return;
-      }
-      replaceIntent.current = null;
-      Alert.alert(
-        'Your invite link has been replaced',
-        'The old link no longer works. Share the new one from anywhere you would normally invite somebody.',
-      );
-    } finally {
-      setReplacing(false);
-    }
-  };
-
-  const confirmReplaceLink = () =>
-    Alert.alert(
-      'Replace your invite link?',
-      'Anybody still holding the old link will not be able to use it, and there is no way to bring it back. People who already joined on it stay attributed to you.',
-      [
-        { text: 'Keep it', style: 'cancel' },
-        { text: 'Replace', style: 'destructive', onPress: () => void replaceLink() },
-      ],
-    );
-
   return (
     /**
      * **No top edge** (founder QA, 2026-11-12), the Settings root's fix for the same reason
@@ -168,20 +122,31 @@ export default function PrivacyScreen() {
 
       <ScrollView contentContainerStyle={styles.page}>
         <View style={styles.section}>
-          <SectionHeader title="Who can see you" />
+          <SectionHeader editorial title="Your profile" />
+          <View style={styles.explain}>
+            <Text variant="caption" tone="tertiary">
+              bingd.app/u/{profile.username}
+            </Text>
+          </View>
+          <View style={styles.explain}>
+            <Text
+              variant="callout"
+              tone="action"
+              onPress={() => router.push(`/u/${profile.username}`)}
+              accessibilityRole="button"
+              accessibilityLabel="Open your public profile"
+            >
+              View your public profile
+            </Text>
+          </View>
+        </View>
+        <View style={styles.section}>
+          <SectionHeader editorial title="Who can see you" />
           <View style={styles.card}>
             <View style={styles.switchRow}>
               <View style={styles.switchCopy}>
-                <Text variant="body">Private account</Text>
-                <Text variant="footnote" tone="secondary">
-                  {unavailable
-                    ? visibility.isError
-                      ? 'We could not read your current setting.'
-                      : 'Checking your current setting…'
-                    : isPrivate
-                      ? 'People have to ask before they can follow you.'
-                      : 'Anyone can follow you and see your activity.'}
-                </Text>
+                <Text variant="body">{unavailable?'Account visibility':isPrivate?'Private account':'Public account'}</Text>
+                {unavailable && <Text variant="footnote" tone="secondary">{visibility.isError?'We could not read your setting.':'Checking your setting…'}</Text>}
               </View>
               <Switch
                 value={isPrivate}
@@ -214,70 +179,17 @@ export default function PrivacyScreen() {
               </View>
             ) : null}
 
-            {/* **Private hides what you have, not who you are.**
-                This block used to say a private profile "does not appear in search",
-                and that stopped being true on 2026-08-19, when `search_users` moved
-                to `can_discover_profile` so that somebody can be found and asked to
-                follow without any of their content being readable. A privacy screen
-                that overstates the protection is worse than one that says nothing:
-                it is the sentence somebody decides what to write against.
-
-                Branching on `known` rather than on `isPrivate`, because `isPrivate`
-                is false while the read is still in flight, and describing the wrong
-                setting to somebody reading a privacy screen is the whole defect the
-                switch above already guards against. */}
             <View style={styles.explain}>
-              {known === 'private' ? (
-                <>
-                  <Text variant="caption" tone="tertiary">
-                    People can still find you by name or @handle and ask to follow — being
-                    private hides what you have, not who you are. Until you approve
-                    somebody, your ranked titles, watchlist, reviews and activity stay
-                    hidden. People you already approved stay approved; remove them from
-                    your followers if you want them gone.
-                  </Text>
-                  {/* **The link-only lists sentence** (lists-prd.md §F.4).
-
-                      The PRD asks for it on "the private-profile confirmation", and
-                      there is none: going *private* is the protective direction and has
-                      never had a dialog — only going public does, because that one
-                      changes other people's access. Inventing a confirmation for the
-                      safe direction would put friction on the act this screen exists to
-                      make easy.
-
-                      So it lives in the standing explanation instead, which is better
-                      for what the sentence is actually for: an alert is read once, at a
-                      moment the reader is thinking about something else, and this is
-                      here every time they come back to check what private means.
-
-                      Its own paragraph rather than a clause, because it is a fact about
-                      a different object. Link-only is an **object-level** share and
-                      deliberately does not follow the profile — that is the whole of
-                      §F.4, and somebody who has just gone private is exactly the person
-                      entitled to be surprised by it. */}
-                  <Text variant="caption" tone="tertiary">
-                    Lists you have shared by link stay viewable by anyone holding the
-                    link. Make a list private, or delete it, to stop that.
-                  </Text>
-                </>
-              ) : null}
-              {known === 'public' ? (
-                <Text variant="caption" tone="tertiary">
-                  Anyone on bingd can see your ranked titles and their scores, your
-                  watchlist and your activity, along with any note you have shared as a
-                  review.
-                </Text>
-              ) : null}
-              <Text variant="caption" tone="tertiary">
-                Your watch dates are never shown to anybody, and a note stays yours
-                alone unless you share it as a review. That is true on both settings.
-              </Text>
+              <Text variant="footnote" tone="secondary">Public · Anyone on bingd can follow you and see your scores, watchlist, reviews and activity.</Text>
+              <Text variant="footnote" tone="secondary">Private · Only approved followers see that content. Current followers stay. People can still find you by name or @handle.</Text>
+              <Text variant="footnote" tone="secondary">Shared lists are visible to anyone with the link.</Text>
+              <Text variant="caption" tone="tertiary">Your watch dates are never shown to anybody. Private notes stay private.</Text>
             </View>
           </View>
         </View>
 
         <View style={styles.section}>
-          <SectionHeader title="Blocked accounts" />
+          <SectionHeader editorial title="Blocked accounts" />
           {blocks.isPending ? null : blocks.data?.length ? (
             <>
               {blocks.data.map((account) => (
@@ -323,69 +235,12 @@ export default function PrivacyScreen() {
           )}
         </View>
 
-        {/**
-         * The safety valve for a link that has gone somewhere it should not.
-         *
-         * A personal invite link is reusable, never expires and is meant to be pasted
-         * into group chats — so the one thing it needs and did not have is a way to
-         * take it back. PRD §17's token model has promised "revoke and regenerate from
-         * Settings" since v0.6; `invite_tokens.revoked_at` has existed since
-         * 20260813001300 with no writer, and independent review 26 found the gap at
-         * the moment it started to matter, because 20260819000500 is what made a
-         * leaked link worth anything.
-         *
-         * Confirmed, and the confirmation names the cost rather than asking "are you
-         * sure": replacing the link detaches everybody who already holds it, and that
-         * is not recoverable. Same rule as blocking (api.md §3).
-         */}
-        <View style={styles.section}>
-          <SectionHeader title="Your invite link" />
-          <View style={styles.explain}>
-            <Text variant="caption" tone="tertiary">
-              Your personal invite link never expires and anybody can use it. Replace it
-              if it has ended up somewhere you did not intend — the old link stops
-              working, and people who already joined on it stay attributed to you.
-            </Text>
-          </View>
-          <View style={styles.explain}>
-            <Text
-              variant="callout"
-              tone="action"
-              onPress={confirmReplaceLink}
-              accessibilityRole="button"
-              accessibilityLabel="Replace your invite link"
-            >
-              {replacing ? 'Replacing…' : 'Replace my invite link'}
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.section}>
-          <SectionHeader title="Your profile" />
-          <View style={styles.explain}>
-            <Text variant="caption" tone="tertiary">
-              Your public page is bingd.app/u/{profile.username}. Open it to see what a
-              visitor sees.
-            </Text>
-          </View>
-          <View style={styles.explain}>
-            <Text
-              variant="callout"
-              tone="action"
-              onPress={() => router.push(`/u/${profile.username}`)}
-              accessibilityRole="button"
-              accessibilityLabel="Open your public profile"
-            >
-              View your public profile
-            </Text>
-          </View>
-        </View>
       </ScrollView>
     </Screen>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   page: { paddingBottom: theme.space[10] },
   section: { paddingTop: theme.space[5], gap: theme.space[1] },
   card: {
@@ -407,4 +262,4 @@ const styles = StyleSheet.create({
     paddingTop: theme.space[2],
     gap: theme.space[2],
   },
-});
+}));

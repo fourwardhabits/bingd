@@ -28,6 +28,7 @@ jest.mock('@/features/auth', () => ({
 }));
 
 jest.mock('./avatar', () => ({
+  pickLocalAvatar: async () => ({ outcome: 'picked', uri: 'file:///preview.jpg' }),
   pickAndUploadAvatar: (...args: unknown[]) => mockPick(...(args as [])),
   removeAvatar: (...args: unknown[]) => mockRemove(...(args as [])),
 }));
@@ -50,6 +51,17 @@ const styleOf = (node: Node) => {
 };
 
 describe('the profile picture actions', () => {
+  it('previews a new photo or removal without an upload or a deletion', async () => {
+    const draft = jest.fn();
+    const view = await renderWithProviders(<AvatarPicker onDraft={draft} />);
+    await fireEvent.press(view.getByRole('button', { name: 'Change' }));
+    await waitFor(() => expect(draft).toHaveBeenCalledWith('file:///preview.jpg'));
+    await fireEvent.press(view.getByRole('button', { name: 'Remove' }));
+    expect(draft).toHaveBeenLastCalledWith(null);
+    expect(mockPick).not.toHaveBeenCalled();
+    expect(mockRemove).not.toHaveBeenCalled();
+  });
+
   it('puts Remove (secondary) on the left and Change (Maroon) on the right, in one row', async () => {
     const view = await renderWithProviders(<AvatarPicker />);
     const row = view.getByTestId('avatar-actions');

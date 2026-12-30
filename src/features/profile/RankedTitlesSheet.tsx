@@ -1,3 +1,5 @@
+import {PageBackHeader} from '@/ui/components';
+import {HONEY} from '@/ui/tokens/wine';
 import { useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
@@ -467,15 +469,16 @@ export function RankedTitlesSheet({
   const backToTop = () => scroll.current?.scrollTo({ y: 0, animated: false });
 
   return (
-    <Sheet
+    <Sheet fullPage={HONEY}
       visible
       onClose={onClose}
       label={whose}
       // The densest list in the app's sheets: the standard 85% (FU1113-B), kept while its
       // tabs, sorts and filters change what is in it.
       size="standard"
-      footer={<DismissFooter onPress={onClose} />}
+      footer={HONEY?undefined:<DismissFooter onPress={onClose} />}
     >
+      {HONEY && <PageBackHeader title="" backLabel="Back to profile" onBack={onClose}/>}
       {/**
        * **One heading row** (FU1113-C): whose collection on the left; Movies / TV and the
        * Filters & Sort icon on the right, in `BrowseControlsRow`, so the controls keep their
@@ -613,7 +616,7 @@ export function RankedTitlesSheet({
                       accessibilityLabel={seasonAverageLabel(row.score)}
                       testID="ranked-row-average-badge"
                     >
-                      <ScoreBadge score={row.score} variant="outlined" />
+                      <ScoreBadge seasonAverage score={row.score} variant="outlined" />
                     </View>
                   ) : (
                     <ScoreBadge score={row.score} bucket={row.bucket} variant="filled" />

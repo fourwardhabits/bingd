@@ -6,8 +6,10 @@ import { supabase } from '@/lib/supabase';
 /**
  * Which exact media items the signed-in user has watched.
  *
- * This is the whole input to spoiler masking, and the word *exact* is the feature.
- * A `user_media` row is per media item, and a season is its own media item, so:
+ * It no longer decides spoiler masking (B1225): `shouldMask` below masks every other
+ * author's spoiler whatever this set holds. For what it does still answer, the word
+ * *exact* is the feature. A `user_media` row is per media item, and a season is its own
+ * media item, so:
  *
  *   - having watched Season 1 says nothing about Season 2;
  *   - having watched any season says nothing about the series;
@@ -45,15 +47,15 @@ export function useWatched(userId: string, options: { enabled?: boolean } = {}) 
     // so a set already in the cache is still returned while it waits.
     enabled: (options.enabled ?? true) && Boolean(userId),
     // The set changes only when this user logs something, and every log invalidates
-    // the collection key. A minute of staleness costs a spoiler being masked for a
-    // viewer who has just this moment watched the thing.
+    // the collection key. A minute of staleness costs a title logged this moment reading
+    // as unwatched for up to that minute.
     staleTime: 60_000,
     queryFn: async (): Promise<Set<string>> => {
       // Read to exhaustion (`lib/read-all.ts`). PostgREST caps an unbounded select at
       // 1,000 rows, and a *set* silently missing its thousand-and-first member is a
       // question this module answers wrongly — the film you watched last night would
-      // stay masked because the read stopped before reaching it. It fails in the safe
-      // direction, which is exactly why nobody would ever report it.
+      // read as unwatched because the read stopped before reaching it. It fails quietly,
+      // which is exactly why nobody would ever report it.
       const { data, error } = await readAllByKey<{ media_item_id: string }>(
         (cursor, limit) =>
           after(
@@ -72,35 +74,33 @@ export function useWatched(userId: string, options: { enabled?: boolean } = {}) 
 }
 
 /**
- * Whether spoilers about `mediaItemId` should be hidden from this viewer.
+ * Whether somebody's writing is behind a tap for this viewer (B1225).
  *
- * Three inputs, and the order they are checked in matters:
+ *   1. A note not marked as spoiling anything is not masked.
+ *   2. The author sees their own writing, always — and only when this screen actually
+ *      knows who both of them are. An unknown viewer is nobody's author, however the
+ *      two empty ids compare.
+ *   3. Everything else marked as a spoiler is masked, for every reader, whatever they
+ *      have watched or ranked: the film, that season, the whole show around it. Having
+ *      seen something is not having asked to read somebody else's spoilers about it.
  *
- *   1. The author sees their own writing, always. Masking someone's own note is
- *      absurd and would also be the first thing they reported as a bug.
- *   2. A note not marked as spoiling anything is not masked.
- *   3. Otherwise it comes down to whether this viewer has watched this exact thing.
- *
- * `watched` being undefined — the query has not landed — resolves to *masked*. The
- * failure modes are not symmetric: a mask shown to someone who has seen the film is
- * one extra tap, and an unmask shown to someone who has not is the thing the feature
- * exists to prevent.
+ * The tap is the reader's own, and `SpoilerNote` remembers it for that reader and those
+ * exact words (`spoiler-reveals.ts`). `mediaItemId` and `watched` are still accepted, so
+ * every call site reads as it did, and neither is consulted.
  */
 export function shouldMask({
   hasSpoilers,
-  mediaItemId,
   viewerId,
   authorId,
-  watched,
 }: {
   hasSpoilers: boolean;
-  mediaItemId: string | null;
-  viewerId: string;
-  authorId: string;
-  watched: Set<string> | undefined;
+  /** Not consulted (B1225). */
+  mediaItemId?: string | null;
+  viewerId: string | null | undefined;
+  authorId: string | null | undefined;
+  /** Not consulted (B1225): watching is not consent to somebody else's spoilers. */
+  watched?: Set<string> | undefined;
 }): boolean {
   if (!hasSpoilers) return false;
-  if (viewerId === authorId) return false;
-  if (!mediaItemId) return true;
-  return !watched?.has(mediaItemId);
+  return !(viewerId && authorId && viewerId === authorId);
 }

@@ -1,9 +1,11 @@
 import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
+import { showFacet } from '@/test-utils/filter-facets';
 import { StyleSheet } from 'react-native';
 
 import { expectRowFitsNarrow } from '@/test-utils/narrow-row';
 import { prefStore } from '@/test-utils/prefs-store';
 import { renderWithProviders } from '@/test-utils/render';
+import { HONEY } from '@/ui/tokens/wine';
 import { theme } from '@/ui/tokens';
 
 // Not colocated with the screen: everything under app/ is pulled into the bundle by
@@ -200,6 +202,20 @@ const choose = async (view: View, name: 'Poster view' | 'List view') => {
   await fireEvent.press(within(view.getByTestId('for-you-view-mode')).getByRole('radio', { name }));
 };
 
+
+/**
+ * Opens the filters and their first section. P17: the inline panel opens with every section
+ * closed, under one row of summaries; the minimal layout's sheet shows them all at once.
+ */
+const openFilters = async (view: Awaited<ReturnType<typeof renderWithProviders>>) => {
+  await fireEvent.press(view.getByTestId('for-you-filters'));
+  if (HONEY) {
+    const summary = await waitFor(() => view.getByTestId('inline-filter-summary'));
+    await fireEvent.press(within(summary).getAllByRole('button')[0]!);
+  }
+  await waitFor(() => expect(view.getByTestId('collection-filter-scroll')).toBeTruthy());
+};
+
 describe('the control row (C2)', () => {
   it('keeps Movies | TV in the header, and puts the view toggle and Filters opposite the marquee', async () => {
     const view = await open();
@@ -221,10 +237,11 @@ describe('the control row (C2)', () => {
 
   it('opens the filter sheet from the icon, with no Sort in it', async () => {
     const view = await open();
-    await fireEvent.press(view.getByTestId('for-you-filters'));
-    await waitFor(() => expect(view.getByTestId('collection-filter-scroll')).toBeTruthy());
+    await openFilters(view);
     expect(view.queryByTestId('collection-sort-section')).toBeNull();
     expect(view.queryByRole('header', { name: 'Sort' })).toBeNull();
+    // P17: and no Sort row on the inline panel either: the wall's order is its own.
+    expect(view.queryByTestId('inline-sort-row')).toBeNull();
     expect(view.getByText('Apply')).toBeTruthy();
   });
 
@@ -257,15 +274,23 @@ describe('the wall asks for its posters at the size it draws them', () => {
 
   it('requests w342, first screen first', async () => {
     const cobalt = SLATE[0] as { posterPath: string | null };
+    const amber = SLATE[1] as { posterPath: string | null };
     cobalt.posterPath = '/cobalt.jpg';
+    amber.posterPath = '/amber.jpg';
     try {
       const view = await open();
-      await waitFor(() => expect(posters(view)).toHaveLength(1));
+      await waitFor(() => expect(posters(view)).toHaveLength(2));
       expect(posters(view)).toEqual([
-        { uri: 'https://image.tmdb.org/t/p/w342/cobalt.jpg', priority: 'high' },
+        // The new layout's lead is not a wall tile (§16): with no still, its poster stands
+        // whole in a 201pt frame, which takes w500 at 3x. Every wall tile stays w342.
+        HONEY
+          ? { uri: 'https://image.tmdb.org/t/p/w500/cobalt.jpg', priority: 'high' }
+          : { uri: 'https://image.tmdb.org/t/p/w342/cobalt.jpg', priority: 'high' },
+        { uri: 'https://image.tmdb.org/t/p/w342/amber.jpg', priority: 'high' },
       ]);
     } finally {
       cobalt.posterPath = null;
+      amber.posterPath = null;
     }
   });
 });
@@ -284,16 +309,21 @@ describe('list mode is the wall, drawn as rows (C3)', () => {
     const rows = within(view.getByTestId('for-you-list'))
       .getAllByTestId(/^for-you-row-actions-/)
       .map((node) => String(node.props.testID).replace('for-you-row-actions-', ''));
-    expect(rows).toEqual(SLATE.map((item) => item.mediaItemId));
+    // The new layout draws the first title as the lead above the wall (L3c), so the rows
+    // start at the second; the drawn order, lead included, is still the slate's.
+    expect(rows).toEqual((HONEY ? SLATE.slice(1) : SLATE).map((item) => item.mediaItemId));
   });
 
   it('draws the poster thumbnail, the title, the year and the kind on each row', async () => {
     const view = await open();
     await choose(view, 'List view');
     const list = await view.findByTestId('for-you-list');
-    expect(within(list).getByText('Cobalt (2003)')).toBeTruthy();
-    expect(within(list).getAllByText('Movie')).toHaveLength(SLATE.length);
-    expect(within(list).getByLabelText('Cobalt, 2003, Movie')).toBeTruthy();
+    // In the new layout the first title is the lead, so the list's first row is the second.
+    const first = HONEY ? 'Amber' : 'Cobalt';
+    const year = HONEY ? 2019 : 2003;
+    expect(within(list).getByText(`${first} (${year})`)).toBeTruthy();
+    expect(within(list).getAllByText('Movie')).toHaveLength(SLATE.length - (HONEY ? 1 : 0));
+    expect(within(list).getByLabelText(`${first}, ${year}, Movie`)).toBeTruthy();
   });
 
   it('opens the title from a row, as the poster does', async () => {
@@ -342,12 +372,17 @@ describe('list mode is the wall, drawn as rows (C3)', () => {
   it('gives every row control a 44pt target', async () => {
     const view = await open();
     await choose(view, 'List view');
-    for (const label of ['Save Cobalt to watchlist', 'Not interested in Cobalt']) {
+    // A list row's own controls: in the new layout Cobalt leads above the list (its corner
+    // boxes are 44pt themselves, LeadTitleReflow.test.tsx), so the first row is Amber.
+    const row = HONEY ? 'Amber' : 'Cobalt';
+    for (const label of [`Save ${row} to watchlist`, `Not interested in ${row}`]) {
       const control = await view.findByLabelText(label);
       const slop = control.props.hitSlop as number;
       expect(theme.layout.icon.md + slop * 2).toBeGreaterThanOrEqual(theme.layout.minTapTarget);
     }
-    const style = StyleSheet.flatten(view.getByTestId('for-you-row-actions-rec-c').props.style);
+    const style = StyleSheet.flatten(
+      view.getByTestId(`for-you-row-actions-${HONEY ? 'rec-a' : 'rec-c'}`).props.style,
+    );
     expect(style.flexDirection).toBe('row');
   });
 });
@@ -457,8 +492,8 @@ describe('at 320pt and the largest text size (C9)', () => {
 
   it('still fits with Clear beside Filters while filters are on, the toggle still rightmost', async () => {
     const view = await open();
-    await fireEvent.press(view.getByTestId('for-you-filters'));
-    await waitFor(() => expect(view.getByTestId('collection-filter-scroll')).toBeTruthy());
+    await openFilters(view);
+    await showFacet(view, 'Genre');
     await fireEvent.press(view.getAllByRole('checkbox')[0]!);
     await fireEvent.press(view.getByText('Apply'));
     await waitFor(() => expect(view.getByTestId('for-you-clear-filters')).toBeTruthy());
@@ -494,8 +529,8 @@ describe('the trailing order (QA 11-14 §5)', () => {
 
   it('is Filters, Clear all, then the view toggle while filters are on', async () => {
     const view = await open();
-    await fireEvent.press(view.getByTestId('for-you-filters'));
-    await waitFor(() => expect(view.getByTestId('collection-filter-scroll')).toBeTruthy());
+    await openFilters(view);
+    await showFacet(view, 'Genre');
     await fireEvent.press(view.getAllByRole('checkbox')[0]!);
     await fireEvent.press(view.getByText('Apply'));
     await waitFor(() => expect(view.getByTestId('for-you-clear-filters')).toBeTruthy());

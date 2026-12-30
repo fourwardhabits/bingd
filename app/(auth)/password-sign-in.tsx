@@ -63,7 +63,7 @@ export default function PasswordSignInScreen() {
   return (
     <Screen airy includeBottomInset>
       <View style={styles.intro}>
-        <Text variant="title1">Sign in with password</Text>
+        <Text variant="title1" heading="page" accessibilityRole="header">Sign in with password</Text>
         {/* Says who this is for, so somebody who arrived by curiosity leaves again
             instead of trying to guess a password they were never given. */}
         <Text variant="body" tone="secondary">

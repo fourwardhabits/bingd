@@ -33,22 +33,26 @@ export function useWatchlistToggle(
   const [busy, setBusy] = useState<string | null>(null);
 
   const toggle = async (mediaItemId: string) => {
-    if (inFlight.current) return;
+    // B1225 WX2: only from a settled read of the watchlist (not loading, failed or being
+    // read again), and held until it has been read again after the write.
+    if (inFlight.current || !watchlist.isSuccess || watchlist.isFetching) return;
     inFlight.current = mediaItemId;
     setBusy(mediaItemId);
+    try {
+      const present = !saved.has(mediaItemId);
+      const outcome = await setWatchlist({ operationId: newOperationId(), mediaItemId, present });
 
-    const present = !saved.has(mediaItemId);
-    const outcome = await setWatchlist({ operationId: newOperationId(), mediaItemId, present });
-    inFlight.current = null;
-    setBusy(null);
-
-    if (present && outcome.outcome === 'ok') {
-      track({ name: 'watchlist_added', props: { surface } });
+      if (present && outcome.outcome === 'ok') {
+        track({ name: 'watchlist_added', props: { surface } });
+      }
+      if (mustReconcile(outcome)) {
+        await invalidateAfterWatchlistChange(queryClient, userId);
+      }
+      return outcome;
+    } finally {
+      inFlight.current = null;
+      setBusy(null);
     }
-    if (mustReconcile(outcome)) {
-      invalidateAfterWatchlistChange(queryClient, userId);
-    }
-    return outcome;
   };
 
   /** Null while the watchlist has not been read, which hides a row's bookmark. */

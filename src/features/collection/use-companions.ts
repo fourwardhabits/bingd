@@ -51,9 +51,10 @@ const toPerson = (profile: ProfileShape): Person => ({
  * Filtering blocks a second time on the client would mean reading the block graph,
  * which the schema deliberately does not expose (20260813001900).
  */
-export function useTaggablePeople(userId: string) {
+export function useTaggablePeople(userId: string, enabled = true) {
   return useQuery({
     queryKey: ['taggable', userId],
+    enabled,
     staleTime: 5 * 60_000,
     queryFn: async (): Promise<Person[]> => {
       // Every edge the viewer is an end of, in one request per page, read to exhaustion

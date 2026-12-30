@@ -114,11 +114,15 @@ jest.mock('@/features/title/use-enrichment', () => ({
 
 /** The one provider call the tab can make, and the only thing it is allowed to cost. */
 const mockCacheSimilar = jest.fn();
+const mockCacheSimilarForYou = jest.fn();
 const mockFetchWatchProviders = jest.fn();
 const mockFetchSeasonEpisodes = jest.fn();
 jest.mock('@/lib/tmdb-adapter', () => ({
   ...jest.requireActual('@/lib/tmdb-adapter'),
-  cacheSimilar: (...args: unknown[]) => mockCacheSimilar(...args),
+  // The tab's own action since #398. The For You action is mocked separately so a test
+  // can prove the tab no longer reaches it.
+  cacheSimilarTitle: (...args: unknown[]) => mockCacheSimilar(...args),
+  cacheSimilar: (...args: unknown[]) => mockCacheSimilarForYou(...args),
   fetchWatchProviders: (...args: unknown[]) => mockFetchWatchProviders(...args),
   fetchSeasonEpisodes: (...args: unknown[]) => mockFetchSeasonEpisodes(...args),
 }));
@@ -189,10 +193,10 @@ const candidate = (
   ...overrides,
 });
 
-/** A fresh `similar` facet on `mediaItemId`, holding `ids` in the provider's order. */
-const facet = (mediaItemId: string, ids: string[]) => ({
+/** A fresh `similar_title` facet on `mediaItemId`, holding `ids` in the facet's order. */
+const facet = (mediaItemId: string, ids: string[], name: 'similar_title' | 'similar' = 'similar_title') => ({
   media_item_id: mediaItemId,
-  facet: 'similar',
+  facet: name,
   payload: { ids },
   expires_at: new Date(Date.now() + 7 * 86400000).toISOString(),
 });
@@ -213,6 +217,8 @@ beforeEach(() => {
   mockTrack.mockReset();
   mockCacheSimilar.mockReset();
   mockCacheSimilar.mockResolvedValue({ id: 'film-1', written: 0 });
+  mockCacheSimilarForYou.mockReset();
+  mockCacheSimilarForYou.mockResolvedValue({ id: 'film-1', written: 0 });
   mockFetchWatchProviders.mockReset();
   mockFetchWatchProviders.mockResolvedValue({ region: 'US', link: null, providers: [] });
   mockFetchSeasonEpisodes.mockReset();
@@ -261,9 +267,9 @@ const textOf = (node: unknown): string => {
   return Array.isArray(children) ? children.map(textOf).join('') : '';
 };
 
-/** How many times the `similar` facet itself was read, whoever it was read for. */
+/** How many times the tab's facet itself was read, whoever it was read for. */
 const facetReads = () =>
-  reads.filter((read) => read.table === 'media_cache' && read.filters.facet === 'similar');
+  reads.filter((read) => read.table === 'media_cache' && read.filters.facet === 'similar_title');
 
 /**
  * The candidate names the grid is showing, in the order it is showing them.
@@ -455,7 +461,7 @@ describe('Similar, on a film', () => {
     tableRows.media_cache = [
       {
         media_item_id: 'film-1',
-        facet: 'similar',
+        facet: 'similar_title',
         payload: { claimed_at: new Date().toISOString() },
         expires_at: new Date(Date.now() + 2 * 60_000).toISOString(),
       },
@@ -650,6 +656,140 @@ describe('Similar, on a film', () => {
  * these pin the client half of it, and in particular that nothing anywhere picks a
  * season out of a similar series.
  */
+describe('the title page\u2019s own facet (#398)', () => {
+  const three = [candidate(1), candidate(2), candidate(3)];
+
+  it('reads similar_title, not For You\u2019s similar, when both exist', async () => {
+    tableRows.media_items = [film, ...three];
+    tableRows.media_cache = [
+      facet('film-1', ['cand-3', 'cand-1'], 'similar_title'),
+      facet('film-1', ['cand-1', 'cand-2', 'cand-3'], 'similar'),
+    ];
+
+    const view = await open();
+
+    await waitFor(() => expect(names(view)).toEqual(['Candidate 3', 'Candidate 1']));
+    expect(mockCacheSimilar).not.toHaveBeenCalled();
+    expect(mockCacheSimilarForYou).not.toHaveBeenCalled();
+  });
+
+  it('fills its own facet when cold and never calls For You\u2019s action', async () => {
+    tableRows.media_items = [film, ...three];
+    tableRows.media_cache = [facet('film-1', ['cand-1', 'cand-2', 'cand-3'], 'similar')];
+    mockCacheSimilar.mockImplementation(async () => {
+      tableRows.media_cache!.push(facet('film-1', ['cand-2'], 'similar_title'));
+      return { id: 'film-1', written: 1, source: 'blend' };
+    });
+
+    const view = await open();
+
+    await waitFor(() => expect(names(view)).toEqual(['Candidate 2']));
+    expect(mockCacheSimilar).toHaveBeenCalledWith('film-1');
+    expect(mockCacheSimilarForYou).not.toHaveBeenCalled();
+  });
+
+  it('falls back to similar when the adapter predates similar-title (BG400)', async () => {
+    const { AdapterError } = jest.requireActual('@/lib/tmdb-adapter');
+    tableRows.media_items = [film, ...three];
+    tableRows.media_cache = [facet('film-1', ['cand-1', 'cand-2'], 'similar')];
+    mockCacheSimilar.mockRejectedValue(new AdapterError('BG400', 'Unknown action: similar-title'));
+
+    const view = await open();
+
+    await waitFor(() => expect(names(view)).toEqual(['Candidate 1', 'Candidate 2']));
+    // The old facet was warm, so the fallback cost no For You fill either.
+    expect(mockCacheSimilarForYou).not.toHaveBeenCalled();
+  });
+
+  it('does not fall back on any other adapter failure', async () => {
+    const { AdapterError } = jest.requireActual('@/lib/tmdb-adapter');
+    tableRows.media_items = [film, ...three];
+    tableRows.media_cache = [facet('film-1', ['cand-1'], 'similar')];
+    mockCacheSimilar.mockRejectedValue(new AdapterError('BG429', 'Too many requests'));
+
+    const view = await open();
+
+    await waitFor(() => expect(view.getByText('Could not load similar titles')).toBeTruthy());
+  });
+
+  // IQA round 1 (2026-12-19). The adapter now also answers BG400 when the database does not
+  // know `similar_title` (rolled back, or not yet migrated). With `similar` cold, the
+  // fallback must fill it through For You's own action, once, and show it.
+  it('falls back to a cold similar by filling it once through For You\u2019s action', async () => {
+    const { AdapterError } = jest.requireActual('@/lib/tmdb-adapter');
+    tableRows.media_items = [film, ...three];
+    tableRows.media_cache = [];
+    mockCacheSimilar.mockRejectedValue(new AdapterError('BG400', 'similar-title is not available on this backend'));
+    mockCacheSimilarForYou.mockImplementation(async () => {
+      tableRows.media_cache!.push(facet('film-1', ['cand-2', 'cand-3'], 'similar'));
+      return { id: 'film-1', written: 2 };
+    });
+
+    const view = await open();
+
+    await waitFor(() => expect(names(view)).toEqual(['Candidate 2', 'Candidate 3']));
+    expect(mockCacheSimilar).toHaveBeenCalledTimes(1);
+    expect(mockCacheSimilarForYou).toHaveBeenCalledTimes(1);
+    expect(mockCacheSimilarForYou).toHaveBeenCalledWith('film-1');
+    // Its own facet first, then For You's on the way back. (Credits and videos are other
+    // tabs' reads of the same table, so they are left out of the comparison.)
+    const facetsRead = reads
+      .filter((r) => r.table === 'media_cache' && String(r.filters.facet).startsWith('similar'))
+      .map((r) => r.filters.facet);
+    expect(facetsRead[0]).toBe('similar_title');
+    expect(new Set(facetsRead)).toEqual(new Set(['similar_title', 'similar']));
+  });
+
+  it.each([
+    ['BG500', 'Something went wrong'],
+    ['BG502', 'The catalogue provider is unavailable'],
+    ['BG404', 'No such title'],
+    ['BG401', 'Sign in to search titles'],
+  ])('does not mask %s as a fallback: the error state shows, For You\u2019s action is never called', async (code, message) => {
+    const { AdapterError } = jest.requireActual('@/lib/tmdb-adapter');
+    tableRows.media_items = [film, ...three];
+    tableRows.media_cache = [facet('film-1', ['cand-1'], 'similar')];
+    mockCacheSimilar.mockRejectedValue(new AdapterError(code, message));
+
+    const view = await open();
+
+    await waitFor(() => expect(view.getByText('Could not load similar titles')).toBeTruthy());
+    expect(mockCacheSimilarForYou).not.toHaveBeenCalled();
+    expect(view.queryByText('Candidate 1')).toBeNull();
+  });
+
+  it('does not mask a failure that is not an adapter error at all', async () => {
+    tableRows.media_items = [film, ...three];
+    tableRows.media_cache = [facet('film-1', ['cand-1'], 'similar')];
+    mockCacheSimilar.mockRejectedValue(new TypeError('Network request failed'));
+
+    const view = await open();
+
+    await waitFor(() => expect(view.getByText('Could not load similar titles')).toBeTruthy());
+    expect(mockCacheSimilarForYou).not.toHaveBeenCalled();
+  });
+
+  it('a BG400 fallback onto a similar somebody is filling is the quiet error, not an empty tab', async () => {
+    const { AdapterError } = jest.requireActual('@/lib/tmdb-adapter');
+    tableRows.media_items = [film, ...three];
+    tableRows.media_cache = [
+      {
+        media_item_id: 'film-1',
+        facet: 'similar',
+        payload: { claimed_at: new Date().toISOString() },
+        expires_at: new Date(Date.now() + 2 * 60_000).toISOString(),
+      },
+    ];
+    mockCacheSimilar.mockRejectedValue(new AdapterError('BG400', 'Unknown action: similar-title'));
+
+    const view = await open();
+
+    await waitFor(() => expect(view.getByText('Could not load similar titles')).toBeTruthy());
+    expect(view.queryByText('No similar titles yet')).toBeNull();
+    expect(mockCacheSimilarForYou).not.toHaveBeenCalled();
+  });
+});
+
 describe('Similar, on television', () => {
   const series = {
     ...film,

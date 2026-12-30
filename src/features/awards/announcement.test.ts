@@ -1,3 +1,6 @@
+// These assertions cover the legacy catalog used with the preview layout off.
+jest.mock('@/ui/tokens/wine', () => ({ ...jest.requireActual('@/ui/tokens/wine'), HONEY: false }));
+
 import { awardAnnouncement } from './announcement';
 import { evaluate } from './progress';
 import { AWARD_TRACKS, type AwardFacts, type WatchedTitle } from './tracks';

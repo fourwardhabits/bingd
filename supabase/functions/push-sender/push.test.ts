@@ -95,8 +95,8 @@ Deno.test('the congratulations is the one actorless push, and names the award', 
   );
   assert(content, 'award_earned produced no push');
   // The founder's copy (physical QA, 2026-09-14): the tier earned, then what it took.
-  assertEquals(content.title, 'You earned Seedling 🎉');
-  assertEquals(content.body, 'Kept 25 titles on your watchlist');
+  assertEquals(content.title, 'You earned Ticket Keeper Bronze 🎉');
+  assertEquals(content.body, 'Saved 10 titles on your watchlist');
   assertEquals(content.data.kind, 'award_earned');
   assertEquals(content.data.actorUsername, null);
   assertEquals(content.data.mediaItemId, null);
@@ -106,7 +106,7 @@ Deno.test('the congratulations is the one actorless push, and names the award', 
   assertEquals(content.data.awardTier, 'seedling');
 });
 
-Deno.test('a metal tier is named by its family, as the inbox row names it', () => {
+Deno.test('a known metal tier carries the current title, metal and threshold', () => {
   const content = contentFor(
     job({
       type: 'award_earned',
@@ -118,8 +118,8 @@ Deno.test('a metal tier is named by its family, as the inbox row names it', () =
       award_tier_label: 'Bronze',
     }),
   );
-  assertEquals(content?.title, 'You earned Movie Muncher 🎉');
-  assertEquals(content?.body, 'Watched 50 movies');
+  assertEquals(content?.title, 'You earned Small Pop Bronze 🎉');
+  assertEquals(content?.body, 'Watched 5 movies');
 });
 
 Deno.test('an award the sender does not know says its name, never its key', () => {
@@ -940,9 +940,9 @@ Deno.test('theatrical: on or after the day there is nothing to say', () => {
 Deno.test('watchlist social: two names at most, counted as sent', () => {
   const say = (names: string[], count: number) =>
     contentFor(proactive('watchlist_social', { actor_names: names, actor_count: count }))?.body ?? null;
-  assertEquals(say(['Ravi', 'Eric'], 2), 'Ravi and Eric watched it. It’s on your Watchlist.');
-  assertEquals(say(['Ravi', 'Eric'], 3), 'Ravi, Eric and 1 other watched it. It’s on your Watchlist.');
-  assertEquals(say(['Ravi', 'Eric'], 6), 'Ravi, Eric and 4 others watched it. It’s on your Watchlist.');
+  assertEquals(say(['Ravi', 'Eric'], 2), 'Ravi and Eric watched it. Ask what they thought.');
+  assertEquals(say(['Ravi', 'Eric'], 3), 'Ravi, Eric and 1 other watched it. Ask what they thought.');
+  assertEquals(say(['Ravi', 'Eric'], 6), 'Ravi, Eric and 4 others watched it. Ask what they thought.');
   assertEquals(say(['Ravi'], 1), null, 'one friend is never a push');
 });
 

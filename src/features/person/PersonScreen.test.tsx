@@ -8,6 +8,7 @@ import { TitleRowActions } from '@/features/collection/TitleRowActions';
 import { forgetPersonPreviews, rememberPersonPreview } from '@/features/person/preview';
 import { expectRowFitsNarrow, naturalWidth } from '@/test-utils/narrow-row';
 import { renderWithProviders } from '@/test-utils/render';
+import { HONEY } from '@/ui/tokens/wine';
 import { heroFrameHeight } from '@/ui/components';
 import { theme } from '@/ui/tokens';
 
@@ -896,17 +897,24 @@ describe('the refined person page', () => {
     const header = view.getByTestId('filmography-header');
     const heading = within(view.getByTestId('filmography-header-leading')).getByLabelText('Filmography');
     expect(StyleSheet.flatten(heading.props.style).fontSize).toBe(
-      theme.typography.sectionHeading.fontSize,
+      HONEY ? theme.typography.title2.fontSize : theme.typography.sectionHeading.fontSize,
     );
     expect(heading.props.accessibilityRole).toBe('header');
     expect(
       within(view.getByTestId('filmography-header-trailing')).getByTestId('filmography-medium'),
     ).toBeTruthy();
-    expect(StyleSheet.flatten(header.props.style)).toMatchObject({ flexDirection: 'row', flexWrap: 'nowrap' });
+    // The new layout at this suite's enlarged text reflows rather than squeezing (§65 QA).
+    expect(StyleSheet.flatten(header.props.style)).toMatchObject({
+      flexDirection: 'row',
+      flexWrap: HONEY ? 'wrap' : 'nowrap',
+    });
 
     // Row 2: Cast / Crew as quiet text tabs on the left, the Filters & Sort icon on the right.
     const controls = view.getByTestId('filmography-controls');
-    expect(StyleSheet.flatten(controls.props.style)).toMatchObject({ flexDirection: 'row', flexWrap: 'nowrap' });
+    expect(StyleSheet.flatten(controls.props.style)).toMatchObject({
+      flexDirection: 'row',
+      flexWrap: HONEY ? 'wrap' : 'nowrap',
+    });
     const tabs = within(view.getByTestId('filmography-controls-leading'));
     expect(tabs.getByRole('tab', { name: 'Cast' })).toBeTruthy();
     expect(tabs.getByRole('tab', { name: 'Crew' })).toBeTruthy();

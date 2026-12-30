@@ -148,7 +148,7 @@ export const SECTIONS: readonly NotificationSection[] = [
    */
   {
     key: 'watching',
-    title: 'Watching',
+    title: 'Discovery',
     masterLabel: 'All Watching notifications',
     settings: [
       {

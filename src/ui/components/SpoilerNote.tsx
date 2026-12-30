@@ -1,12 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { type SpoilerIdentity, useSpoilerReveal } from '@/features/collection/spoiler-reveals';
 import { segmentMentions } from '@/features/feed/mentions';
 
-import { theme } from '../tokens';
+import { createThemedStyles, useTheme } from '../tokens';
 import { ClampedText } from './ClampedText';
 import { Text } from './Text';
+
+/** For the rows that hand an identity through to this component. */
+export type { SpoilerIdentity };
 
 export type SpoilerNoteProps = {
   text: string;
@@ -38,6 +41,16 @@ export type SpoilerNoteProps = {
   mentions?: readonly { id: string; username: string; handle?: string | null }[];
   /** Where a tapped name goes. Without it nothing is a link, however many mentions. */
   onPressMention?: (username: string) => void;
+  /**
+   * Which piece of writing this is and who is reading it, so that a reveal is remembered
+   * (B1225): for this signed-in reader, this review or comment, and these exact words, on
+   * every surface that draws it — across navigation and a restart on this device.
+   *
+   * A review's id is `user_media.id` for the title's review and `watch_events.id` for one
+   * viewing's, the ids every surface reads; a comment's is its own. Omit it, or have no
+   * reader, and a reveal lasts for this mount and these words only.
+   */
+  identity?: SpoilerIdentity | null;
 };
 
 /**
@@ -54,9 +67,13 @@ export type SpoilerNoteProps = {
  * amount of visual covering that makes leaked text safe, so the text is simply not
  * there until the viewer asks for it.
  *
- * Revealing is local and per-mount. Nothing is written, so it changes what this
- * person sees on this screen and touches neither the author's note nor any record of
- * who has read it.
+ * Revealing is the reader's own and stays on this device. With an `identity` it is
+ * remembered for that reader, that review or comment and those exact words: every copy
+ * already mounted opens with it, and it is still open after navigating or restarting.
+ * What is kept is a salted digest — never the words, the ids or who read them — and
+ * nothing reaches the server, the author's note or any record of who has read it
+ * (`spoiler-reveals.ts`). Edited words, another account, an unknown reader or a row
+ * reused for different writing are masked again.
  */
 export function SpoilerNote({
   text,
@@ -67,10 +84,13 @@ export function SpoilerNote({
   noun = 'review',
   mentions,
   onPressMention,
+  identity,
 }: SpoilerNoteProps) {
-  const [revealed, setRevealed] = useState(false);
+  const theme = useTheme();
+  const styles = useStyles();
+  const spoiler = useSpoilerReveal(identity, text, masked);
 
-  if (masked && !revealed) {
+  if (masked && !spoiler.revealed) {
     return (
       <Pressable
         accessibilityRole="button"
@@ -79,7 +99,7 @@ export function SpoilerNote({
             ? `Contains spoilers for ${titleForLabel}. Show the ${noun}.`
             : `Contains spoilers. Show the ${noun}.`
         }
-        onPress={() => setRevealed(true)}
+        onPress={spoiler.reveal}
         style={({ pressed }) => [styles.mask, pressed && styles.pressed]}
       >
         <Ionicons
@@ -188,7 +208,7 @@ export function SpoilerNote({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   note: { gap: theme.space[1] },
   marker: { flexDirection: 'row', alignItems: 'center', gap: theme.space[1] },
   mask: {
@@ -210,4 +230,4 @@ const styles = StyleSheet.create({
   mention: { fontWeight: '600' },
   reveal: { marginLeft: 'auto' },
   pressed: { opacity: 0.7 },
-});
+}));

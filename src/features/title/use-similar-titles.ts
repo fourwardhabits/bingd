@@ -5,7 +5,7 @@ import { useMyScores, type MyScore } from '@/features/collection/use-score';
 import { posterUri } from '@/lib/images';
 import { supabase } from '@/lib/supabase';
 import { compactName } from '@/lib/titles';
-import { cacheSimilar } from '@/lib/tmdb-adapter';
+import { AdapterError, cacheSimilar, cacheSimilarTitle } from '@/lib/tmdb-adapter';
 import type { PosterTile } from '@/ui/components';
 
 /**
@@ -76,7 +76,17 @@ export type SimilarSource = {
 };
 
 /**
- * The titles TMDB associates with this one, in TMDB's own order.
+ * The titles TMDB associates with this one, in the order the `similar_title` facet holds.
+ *
+ * ## Since #398 (2026-12-11)
+ *
+ * This tab reads its own facet, `similar_title`, through the adapter's `similar-title`
+ * action. For You keeps `similar`. While the `similar.title_blend` switch is off, the new
+ * facet is a copy of `similar`, and everything below about provider order holds as
+ * written. With the switch on, the facet is the adapter's bounded thematic blend
+ * (`supabase/functions/tmdb-adapter/similar-title.ts`). The blend happens server-side and
+ * per title, never per reader, so the rule that this tab is not personalised still stands:
+ * the client walks the ids in the order it receives them.
  *
  * ## What is reused, and what is deliberately not built
  *
@@ -351,8 +361,27 @@ async function similarIds(
   facetId: string | null,
   sourceId: string,
 ): Promise<{ owner: string | null; ids: string[] }> {
+  try {
+    return await idsFrom(facetId, sourceId, TITLE_FACET);
+  } catch (cause) {
+    // An adapter that predates `similar-title` refuses the action as a bad request. The
+    // page then reads what it read before #398, so the client can ship ahead of the
+    // function, and a rolled-back function costs nothing but the blend.
+    if (cause instanceof AdapterError && cause.code === 'BG400') {
+      return idsFrom(facetId, sourceId, 'similar');
+    }
+    throw cause;
+  }
+}
+
+async function idsFrom(
+  facetId: string | null,
+  sourceId: string,
+  facet: Facet,
+): Promise<{ owner: string | null; ids: string[] }> {
+  const fill = facet === TITLE_FACET ? cacheSimilarTitle : cacheSimilar;
   if (facetId) {
-    const first = await readFacet(facetId);
+    const first = await readFacet(facetId, facet);
     if (first.state === 'ready') return { owner: facetId, ids: first.ids };
     // Somebody already holds the claim, and we know it before spending anything. Calling
     // the adapter here would be asking a question whose answer we are already looking at:
@@ -364,11 +393,11 @@ async function similarIds(
   // The **source** id, not the facet's. The adapter takes what the reader is looking at
   // and resolves a season to its series itself, which is both the call the server
   // documents and the only way to learn the owner when the parent embed is missing.
-  const filled = await cacheSimilar(sourceId);
+  const filled = await fill(sourceId);
   const owner = facetId ?? filled.id ?? null;
   if (!owner) return { owner: null, ids: [] };
 
-  const second = await readFacet(owner);
+  const second = await readFacet(owner, facet);
   if (second.state === 'ready') return { owner, ids: second.ids };
   if (second.state === 'filling') throw new ClaimHeld();
   // Cold after our own attempt: the adapter declined to ask — no tmdb id, or a malformed
@@ -396,12 +425,22 @@ type FacetState =
   | { state: 'cold' }
   | { state: 'filling' };
 
-async function readFacet(facetId: string): Promise<FacetState> {
+/**
+ * **The title page reads its own facet, `similar_title`** (#398), never For You's `similar`.
+ *
+ * The adapter's `similar.title_blend` switch decides what the facet holds: a copy of
+ * `similar` while off, a thematic blend while on. Either way this tab and For You no longer
+ * share an order, so tuning one cannot move the other.
+ */
+export const TITLE_FACET = 'similar_title';
+type Facet = typeof TITLE_FACET | 'similar';
+
+async function readFacet(facetId: string, facet: Facet = TITLE_FACET): Promise<FacetState> {
   const { data, error } = await supabase
     .from('media_cache')
     .select('payload, expires_at')
     .eq('media_item_id', facetId)
-    .eq('facet', 'similar')
+    .eq('facet', facet)
     .maybeSingle();
   if (error) throw error;
 

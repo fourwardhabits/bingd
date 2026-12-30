@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet } from 'react-native';
 
 import { theme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 /**
  * **A control row on the narrowest phone at the largest text size, without a layout engine.**
@@ -139,6 +140,28 @@ export function expectRowFitsNarrow(
   const row = getByTestId(rowID);
   const leading = getByTestId(`${rowID}-leading`);
   const trailing = getByTestId(`${rowID}-trailing`);
+
+  /**
+   * **The new layout at enlarged text reflows instead** (§65 QA: at 320 and 390pt × 1.6 the
+   * marquee ran under Filters in a web check, and a zero-minimum marquee wrapped one word
+   * over three lines). The marquee keeps its natural width up to the whole row; the tools
+   * keep theirs, never shrink, and move to a right-aligned line of their own when the two
+   * do not fit. So nothing overlaps and nothing is squeezed, and every control is still a
+   * 44pt target. The minimal layout never takes this branch.
+   */
+  if ((styleOf(row) as { flexWrap?: string }).flexWrap === 'wrap') {
+    expect(HONEY).toBe(true);
+    expect(styleOf(row)).toMatchObject({ flexDirection: 'row' });
+    expect(styleOf(leading)).toMatchObject({ flexBasis: 'auto', flexShrink: 0, maxWidth: '100%' });
+    expect(styleOf(trailing)).toMatchObject({ flexWrap: 'nowrap', flexShrink: 0, marginLeft: 'auto' });
+    const targets = tapTargets(trailing);
+    expect(targets.length).toBeGreaterThan(0);
+    for (const target of targets) {
+      expect({ ...target, ok: target.width >= theme.layout.minTapTarget && target.height >= theme.layout.minTapTarget }).toMatchObject({ ok: true });
+    }
+    const style = styleOf(row);
+    return { room: NARROW_WIDTH - 2 * (style.paddingHorizontal ?? 0), targets };
+  }
 
   expect(styleOf(row)).toMatchObject({ flexDirection: 'row', flexWrap: 'nowrap' });
   expect(styleOf(trailing)).toMatchObject({ flexWrap: 'nowrap', flexShrink: 0 });

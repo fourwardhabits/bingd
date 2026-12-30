@@ -28,6 +28,12 @@ export type AdapterSearchResult = {
   genres: string[];
   runtime_minutes: number | null;
   season_count?: number;
+  /**
+   * Why the adapter put this row here when its title alone does not say (B403Q): the
+   * original language a qualified search matched ("MAD Telugu"), the performer whose
+   * confirmed credits name it ("Happy Days Tamannaah"), or both ("Nani Telugu").
+   */
+  match?: { person?: string; language?: string };
 };
 
 /** The BGnnn vocabulary from api.md §8, as far as this surface can produce it. */
@@ -372,6 +378,22 @@ export async function fetchWatchProviders(
 export async function cacheSimilar(mediaItemId: string) {
   return invoke<{ id: string; written: number; reason?: string }>({
     action: 'similar',
+    mediaItemId,
+  });
+}
+
+/**
+ * Caches the **title page's** Similar list, as the `similar_title` facet (#398).
+ *
+ * Separate from `cacheSimilar` on purpose: `similar` is For You's candidate source and
+ * keeps TMDB's order, and this list may be blended. The adapter's `similar.title_blend`
+ * switch decides which; while it is off, this facet is a copy of `similar`. An adapter
+ * deployed before this action answers BG400, and the Similar tab then falls back to
+ * `similar` (see `use-similar-titles.ts`).
+ */
+export async function cacheSimilarTitle(mediaItemId: string) {
+  return invoke<{ id: string; written: number; reason?: string; source?: 'similar' | 'blend' }>({
+    action: 'similar-title',
     mediaItemId,
   });
 }

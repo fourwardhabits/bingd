@@ -1,10 +1,16 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 
 import { parentView, searchFieldSite, type Host } from '@/test-utils/hit-rect';
 import { renderWithProviders } from '@/test-utils/render';
+import { emptyFilters } from '@/features/collection/filters';
+import { HONEY } from '@/ui/tokens/wine';
 
-import { GroupPicksSheet } from './GroupPicksSheet';
+import { GroupPicksSheet, type GroupPicksSheetProps } from './GroupPicksSheet';
+
+jest.mock('@/features/collection/use-score', () => ({
+  useMyScores: () => ({ data: new Map([['m2', { score: 7.6, bucket: 'loved' }]]) }),
+}));
 
 /**
  * The Group Picks flow: choose people, get a list, and everything the list may and
@@ -12,8 +18,8 @@ import { GroupPicksSheet } from './GroupPicksSheet';
  *
  * The RPC is stood in for (group-picks.test.mjs is where the real arithmetic is
  * exercised against the real policies), so what this file owns is the sheet's side of
- * the contract: the picker step, the reasons, the displayed number being the bingd.
- * score and never the internal one, filters that stay local and never re-run the
+ * the contract: the picker step, the reasons, the displayed number being the viewer’s
+ * score and never the group’s, filters that stay local and never re-run the
  * expensive call, and the analytics vocabulary carrying counts rather than people.
  */
 
@@ -28,6 +34,8 @@ let mockMediaRows: unknown[] = [];
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush, replace: () => {}, back: () => {} }),
+  // The sheet registers no Back listener of its own; the page's is focus-scoped (BI3).
+  useFocusEffect: () => {},
 }));
 
 jest.mock('@/lib/analytics', () => ({
@@ -45,9 +53,21 @@ jest.mock('@/features/collection/invalidate', () => ({
   invalidateAfterWatchlistChange: () => {},
 }));
 
+/**
+ * The watchlist as `useWatchlist` answers it: read, settled and empty unless a test says
+ * otherwise (L1l — a bookmark decides only from a settled read, so the stand-in says so).
+ */
+const settledWatchlist = (): Record<string, unknown> => ({
+  data: [],
+  isSuccess: true,
+  isError: false,
+  isFetching: false,
+  refetch: jest.fn(),
+});
+let mockWatchlist: Record<string, unknown> = {};
 jest.mock('@/features/collection/use-collection', () => ({
   ...jest.requireActual('@/features/collection/use-collection'),
-  useWatchlist: () => ({ data: [] }),
+  useWatchlist: () => mockWatchlist,
 }));
 
 jest.mock('@/lib/supabase', () => ({
@@ -117,7 +137,9 @@ const props = () => ({
 });
 
 /** Renders, selects Abby and John, and asks for picks. */
-const openResults = async (sheetProps = props()) => {
+const openResults = async (
+  sheetProps: ReturnType<typeof props> & Partial<GroupPicksSheetProps> = props(),
+) => {
   await renderWithProviders(<GroupPicksSheet {...sheetProps} />);
   await screen.findByLabelText('Abby, @abby');
   await fireEvent.press(screen.getByLabelText('Abby, @abby'));
@@ -127,6 +149,7 @@ const openResults = async (sheetProps = props()) => {
 };
 
 beforeEach(() => {
+  mockWatchlist = settledWatchlist();
   mockPush.mockReset();
   mockTrack.mockReset();
   mockRpc.mockReset();
@@ -153,7 +176,7 @@ beforeEach(() => {
           rewatch: true,
           watched_count: 1,
           source: 'rewatch',
-          community_score: 8.0,
+          community_score: 8.3,
         }),
         pickRow('m4', 0.15, { source: 'trending' }),
       ],
@@ -340,10 +363,11 @@ describe('the results', () => {
     expect(screen.getByText('Trending now')).toBeTruthy();
   });
 
-  it('shows the bingd. score and never the internal group score', async () => {
+  it('shows only a personal ranking, even when another viewer has already watched the title', async () => {
     await openResults();
-    expect(await screen.findByText('8.4')).toBeTruthy();
-    expect(screen.getByText('8.0')).toBeTruthy();
+    expect(await screen.findByText('7.6')).toBeTruthy();
+    expect(screen.queryByText('8.4')).toBeNull();
+    expect(screen.queryByText('8.3')).toBeNull();
     // The internal ranking numbers exist on every pick and must appear nowhere.
     expect(screen.queryByText('0.8')).toBeNull();
     expect(screen.queryByText('0.5')).toBeNull();
@@ -367,6 +391,55 @@ describe('the results', () => {
         props: { surface: 'group_picks' },
       }),
     );
+  });
+
+  describe('a bookmark before the watchlist is known (L1l)', () => {
+    it('is not offered while the first read is out, and a tap writes nothing', async () => {
+      mockWatchlist = {
+        ...settledWatchlist(),
+        data: undefined,
+        isSuccess: false,
+        isFetching: true,
+      };
+      await openResults();
+      const add = await screen.findByLabelText('Add Game Night to your watchlist');
+      expect(add.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+      await fireEvent.press(add);
+      expect(mockSetWatchlist).not.toHaveBeenCalled();
+    });
+
+    it('a failed read is asked again, and says so, rather than written past', async () => {
+      const refetch = jest.fn();
+      mockWatchlist = {
+        ...settledWatchlist(),
+        data: undefined,
+        isSuccess: false,
+        isError: true,
+        refetch,
+      };
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      try {
+        await openResults();
+        await fireEvent.press(await screen.findByLabelText('Add Game Night to your watchlist'));
+        expect(mockSetWatchlist).not.toHaveBeenCalled();
+        expect(refetch).toHaveBeenCalledTimes(1);
+        expect(alert).toHaveBeenCalledWith(
+          'Could not load your watchlist',
+          'Check your connection and try again.',
+        );
+      } finally {
+        alert.mockRestore();
+      }
+    });
+  });
+
+  it('lets the count, Filters and Clear all wrap at large text in the new layout (L3l)', async () => {
+    await openResults();
+    await screen.findByText('Game Night (2018)');
+    const row = StyleSheet.flatten(screen.getByTestId('group-picks-count-row').props.style);
+    // Wrapping costs nothing when the row fits; the minimal layout keeps its row as it was.
+    expect(row.flexWrap).toBe(HONEY ? 'wrap' : undefined);
+    expect(row.flexDirection).toBe('row');
   });
 
   it('says the quiet line when nothing rests on a shared save', async () => {
@@ -550,11 +623,73 @@ describe('the sheet around it', () => {
   });
 });
 
+/**
+ * §62 open defect 2: opening a result used to spend the group. With `onLeaveForTitle` the
+ * sheet hands its temporary group to the screen instead of closing, and a sheet mounted
+ * again with that session opens on the same people, results and filters. Explicit Close is
+ * unchanged.
+ */
+describe('a title visit keeps the group (§62)', () => {
+  it('hands over the group instead of closing when a result is opened', async () => {
+    const onLeaveForTitle = jest.fn();
+    const sheetProps = { ...props(), onLeaveForTitle };
+    await openResults(sheetProps);
+    await fireEvent.press(await screen.findByText('Game Night (2018)'));
+    expect(sheetProps.onClose).not.toHaveBeenCalled();
+    expect(onLeaveForTitle).toHaveBeenCalledTimes(1);
+    const session = onLeaveForTitle.mock.calls[0][0];
+    expect(session.selected.sort()).toEqual(['u-abby', 'u-john']);
+    expect(session.confirmed.sort()).toEqual(['u-abby', 'u-john']);
+    expect(session.medium).toBe('movies');
+    expect(typeof session.scrollY).toBe('number');
+    expect(mockPush).toHaveBeenCalledWith('/title/m1');
+  });
+
+  it('opens again on the same group and results, without asking for picks again', async () => {
+    const onLeaveForTitle = jest.fn();
+    const first = { ...props(), onLeaveForTitle };
+    await openResults(first);
+    await fireEvent.press(await screen.findByText('Game Night (2018)'));
+    const session = onLeaveForTitle.mock.calls[0][0];
+    await screen.unmount();
+
+    const again = { ...props(), onLeaveForTitle, resume: session };
+    await renderWithProviders(<GroupPicksSheet {...again} />);
+    expect(await screen.findByText('Game Night (2018)')).toBeTruthy();
+    expect(screen.getByText('Abby')).toBeTruthy();
+    expect(screen.getByText('John')).toBeTruthy();
+    expect(screen.queryByText('Get picks for 3')).toBeNull();
+  });
+
+  it('ignores a session from the other medium and starts clean', async () => {
+    const session = {
+      selected: ['u-abby'],
+      confirmed: ['u-abby'],
+      filters: emptyFilters(),
+      scrollY: 0,
+      medium: 'tv' as const,
+    };
+    await renderWithProviders(<GroupPicksSheet {...props()} resume={session} />);
+    expect(await screen.findByText('Add someone to get picks')).toBeTruthy();
+  });
+
+  it('still closes from the explicit Close with a session in hand', async () => {
+    const onLeaveForTitle = jest.fn();
+    const sheetProps = await openResults({ ...props(), onLeaveForTitle });
+    await waitFor(() => expect(screen.getByTestId('group-picks-list')).toBeTruthy());
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    expect(sheetProps.onClose).toHaveBeenCalledTimes(1);
+    expect(onLeaveForTitle).not.toHaveBeenCalled();
+  });
+});
+
+
 describe('the group is ephemeral', () => {
   it('forgets everything when the sheet closes and reopens', async () => {
     const first = await openResults();
     await screen.findByText('Game Night (2018)');
-    screen.unmount();
+    // Awaited: an unawaited unmount lands in whichever test runs next (L1c).
+    await screen.unmount();
 
     await renderWithProviders(<GroupPicksSheet {...first} />);
     expect(await screen.findByText("Who's watching?")).toBeTruthy();

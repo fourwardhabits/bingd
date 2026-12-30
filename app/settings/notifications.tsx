@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Stack, useRouter } from 'expo-router';
-import { Fragment, useEffect, useMemo, useRef } from 'react';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import { Fragment, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { useCurrentProfile } from '@/features/auth';
@@ -8,6 +8,7 @@ import { AwardBadge } from '@/features/awards/AwardBadge';
 import { badgeFor } from '@/features/awards/badges';
 import { GOAL_LABEL, goalAchievement } from '@/features/goals/goals';
 import { recordNotificationOpen } from '@/features/notifications/open-telemetry';
+import { useWatchlistPost } from '@/features/notifications/use-watchlist-post';
 import { hintFor, hrefFor, targetFor } from '@/features/notifications/routing';
 import {
   availablePhrase,
@@ -38,7 +39,8 @@ import {
   SectionHeader,
   Text,
 } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 /**
  * Notifications, and the follow requests that made this screen necessary.
@@ -98,6 +100,8 @@ import { theme } from '@/ui/tokens';
  * is the thing that has now been rejected.
  */
 export function NotificationSettingsButton() {
+  const theme = useTheme();
+  const styles = useStyles();
   const router = useRouter();
 
   return (
@@ -245,14 +249,15 @@ export const NOTIFICATIONS_HEADER = {
 } as const;
 
 export default function NotificationsScreen() {
+  const theme = useTheme();
+  const styles = useStyles();
   const profile = useCurrentProfile();
   const router = useRouter();
   const notifications = useNotifications(profile.id);
+  const watchlistPost = useWatchlistPost(profile.id);
   const markRead = useMarkNotificationsRead(profile.id);
   const { follow, respondToRequest, busy } = useSocialWrites(profile.id, 'notifications');
 
-  // Memoised because the mark-on-sight effect below depends on it, and a fresh array
-  // identity every render would re-run that effect on every render.
   /**
    * **What each comment row's comment turned out to be** (2026-11-22). A generic
    * `comment` row is what the post's owner gets whether the remark was new or a reply to
@@ -304,70 +309,35 @@ export default function NotificationsScreen() {
       .map((age) => [age, byAge[age]] as const)
       .filter(([, list]) => list.length > 0);
   }, [rest, dataUpdatedAt]);
-  const showHeadings = requests.length > 0 || groupedRest.length > 1;
-  /**
-   * **Seeing them is what reads them.**
-   *
-   * Read used to be something the reader did: no mark-on-open, and a `Mark all read`
-   * control that was the only way to clear the bell. Beta feedback is that this is
-   * friction with nothing on the other side of it — somebody who has just looked at
-   * six rows should not have to tell the app they looked.
-   *
-   * The objection the old design was answering was real, and this keeps its answer:
-   * `read_at` must not become a column with one observable value. It does not, because
-   * the marking happens *after* the rows are on screen. The first paint of this list is
-   * always the unread one — tinted rows, dots, the state the reader came to see — and
-   * the refetch that follows settles it to read. What is gone is the requirement to
-   * press something.
-   *
-   * `my_notifications` returns the whole inbox (limit 100, no pagination and no
-   * cursor), so "displayed" and "fetched" are the same set and there is no later page
-   * this could mark read unseen. If that ever gains pagination, this has to become
-   * per-row visibility — hence the comment rather than a bare call.
-   */
-  /** Stable across renders, unlike `markRead` itself — see the effect below. */
-  const { mutate: markAllRead } = markRead;
-  const markedOnSight = useRef(false);
-  useEffect(() => {
+  const showHeadings = HONEY || requests.length > 0 || groupedRest.length > 1;
+  // Hold the rendered unread set for this focused visit. Changing data or
+  // navigating away cannot mark a later server arrival that was never loaded.
+  const { mutate: acknowledge } = markRead;
+  const unread=useRef(new Set<string>());
+  const touched=useRef(new Set<string>());
+  const latest=useRef<string[]>([]);
+  useLayoutEffect(()=>{
     if (notifications.isPending || notifications.isError) return;
-    if (markedOnSight.current) return;
-    if (!rows.some((row) => !row.readAt)) return;
-
-    // Latched before the call, so a re-render while it is in flight does not send a
-    // second one — and released again if it fails. There is no `Mark all read` any
-    // more, so a failure that latched permanently would leave the reader with unread
-    // rows and nothing to press: the bell would stay lit until the screen was
-    // remounted.
-    //
-    // **The dependency is `mutate` and not the mutation.** Both halves of that were
-    // found by independent review, the second only after the first was fixed: a
-    // `useMutation` *result* takes a new identity every time its state changes, so
-    // depending on it would re-run this effect the instant `onError` released the
-    // latch — straight back into the call that just failed, for ever. `mutate` itself
-    // is `useCallback`-stable, so the effect now re-runs only when the query's own
-    // state or its rows change, and the retry lands on the next genuine refetch
-    // (foreground, screen focus) rather than on the next render.
-    markedOnSight.current = true;
-    markAllRead(undefined, {
-      onError: () => {
-        markedOnSight.current = false;
-      },
-    });
-    // `dataUpdatedAt` rather than `rows` alone, which was the third finding on this
-    // effect. React Query shares structure between fetches, so a refetch returning the
-    // same rows hands back the *same array* — and after a failed mark released the
-    // latch, nothing in the dependency list would have changed on the next foreground
-    // or focus, so the retry would never fire and the bell would stay lit until the
-    // screen was remounted. The timestamp advances on every successful fetch whether
-    // the rows moved or not, which is exactly the signal "there has been a fresh look
-    // at this" needs. It cannot spin: it advances on fetches, not on renders.
-  }, [
-    notifications.isPending,
-    notifications.isError,
-    notifications.dataUpdatedAt,
-    rows,
-    markAllRead,
-  ]);
+    latest.current=rows.filter(r=>!r.readAt).map(r=>r.id);
+    unread.current=new Set(latest.current.filter(id=>!touched.current.has(id)));
+  },[rows,notifications.isPending,notifications.isError]);
+  useFocusEffect(useCallback(()=>{
+    touched.current.clear();
+    unread.current=new Set(latest.current);
+    return ()=>{
+      const ids=[...unread.current];
+      unread.current.clear();
+      if(ids.length) acknowledge(ids);
+    };
+  },[acknowledge]));
+  function readOne(row:Notification){
+    if(row.readAt || !unread.current.delete(row.id)) return;
+    touched.current.add(row.id);
+    acknowledge([row.id],{onError:()=>{
+      touched.current.delete(row.id);
+      unread.current.add(row.id);
+    }});
+  }
 
   /**
    * Whether the reader already follows the people these rows are about.
@@ -444,8 +414,11 @@ export default function NotificationsScreen() {
    * blocked, or made private. The resolver returns an ordered chain whose last link
    * always survives, so a tap can land on a useful parent but never on a blank screen.
    */
-  const openRow = (row: Notification) => {
-    const target = targetFor(row);
+  const openRow = async (row: Notification) => {
+    readOne(row);
+    const post = row.kind === 'watchlist_social' ? await watchlistPost(row.id) : null;
+    if (post === 'cancelled') return;
+    const target = post ?? targetFor(row);
     const href = hrefFor(target);
 
     // Nothing survived. Say so rather than absorbing the tap: a press that does
@@ -503,14 +476,14 @@ export default function NotificationsScreen() {
       ) : rows.length === 0 ? (
         <EmptyState
           kind="nothingYet"
-          title="Nothing yet"
+          title={HONEY ? "All caught up" : "Nothing yet"}
           body="Follows, reactions, comments and recommendations land here."
         />
       ) : (
         <ScrollView contentContainerStyle={styles.page}>
           {requests.length ? (
             <View style={styles.section}>
-              <SectionHeader title="Follow requests" />
+              <SectionHeader editorial={HONEY} title="Follow requests" />
               {requests.map((row) => (
                 <View key={row.id} style={[styles.request, !row.readAt && styles.unread]}>
                   <Pressable
@@ -556,7 +529,7 @@ export default function NotificationsScreen() {
 
           {groupedRest.map(([age, list]) => (
             <View key={age} style={styles.section}>
-              {showHeadings ? <SectionHeader title={SECTION_TITLES[age]} /> : null}
+              {showHeadings ? <SectionHeader editorial={HONEY} title={SECTION_TITLES[age]} /> : null}
               {list.map((row, index) => {
                 // The subject, named the way the rest of the app names it: a season
                 // says which show it belongs to, because its own title is "Season 2".
@@ -613,7 +586,7 @@ export default function NotificationsScreen() {
                                 )
                               : row.kind === 'watchlist_social'
                                 ? // The people are the cluster, not an actor.
-                                  `${clusterPhrase(row.cluster) ?? 'Friends'} ${spokenSentence(sentence)}. On your Watchlist`
+                                  `${clusterPhrase(row.cluster) ?? 'Friends'} ${spokenSentence(sentence)}. Ask what they thought`
                                 : row.kind === 'theatrical_release'
                                   ? `${spokenSentence(sentence)}. On your Watchlist`
                                   : row.kind === 'season_premiere'
@@ -646,78 +619,80 @@ export default function NotificationsScreen() {
                         onPress={() => openRow(row)}
                         style={({ pressed }) => [styles.row, pressed && styles.pressed]}
                       >
-                        {/* The award's own badge where every other row has a face —
-                            nobody did this to the reader, and an empty avatar chip
-                            says "somebody unnameable" rather than "your award". */}
-                        {IMPORT_KINDS.has(row.kind) ? (
-                          // The import's own mark. Nobody did this to the reader; they
-                          // started it, so the row carries the thing rather than a face.
-                          <View style={styles.goalMark}>
-                            <Ionicons
-                              name={
-                                row.kind === 'import_failed'
-                                  ? 'alert-circle-outline'
-                                  : 'download-outline'
-                              }
-                              size={theme.layout.icon.md}
-                              color={
-                                row.kind === 'import_failed'
-                                  ? theme.text.secondary
-                                  : theme.semantic.action
-                              }
+                        <View style={styles.rowMark} testID="notification-mark">
+                          {/* The award's own badge where every other row has a face —
+                              nobody did this to the reader, and an empty avatar chip
+                              says "somebody unnameable" rather than "your award". */}
+                          {IMPORT_KINDS.has(row.kind) ? (
+                            // The import's own mark. Nobody did this to the reader; they
+                            // started it, so the row carries the thing rather than a face.
+                            <View style={styles.goalMark}>
+                              <Ionicons
+                                name={
+                                  row.kind === 'import_failed'
+                                    ? 'alert-circle-outline'
+                                    : 'download-outline'
+                                }
+                                size={theme.layout.icon.md}
+                                color={
+                                  row.kind === 'import_failed'
+                                    ? theme.text.secondary
+                                    : theme.semantic.action
+                                }
+                              />
+                            </View>
+                          ) : row.kind === 'goal_completed' ? (
+                            // The same flag the feed row leads with, at avatar size. An
+                            // empty avatar chip would say "somebody unnameable" where the
+                            // truth is that nobody did this to them.
+                            <View style={styles.goalMark}>
+                              <Ionicons
+                                name="flag"
+                                size={theme.layout.icon.md}
+                                color={theme.semantic.action}
+                              />
+                            </View>
+                          ) : row.kind === 'award_earned' && row.award ? (
+                            <AwardBadge
+                              badge={badgeFor(row.award.key, row.award.tierKey)}
+                              earned
+                              size={theme.layout.avatar.sm}
                             />
-                          </View>
-                        ) : row.kind === 'goal_completed' ? (
-                          // The same flag the feed row leads with, at avatar size. An
-                          // empty avatar chip would say "somebody unnameable" where the
-                          // truth is that nobody did this to them.
-                          <View style={styles.goalMark}>
-                            <Ionicons
-                              name="flag"
-                              size={theme.layout.icon.md}
-                              color={theme.semantic.action}
+                          ) : row.kind === 'watchlist_social' ? (
+                            // The first friend's face: the row is about people, and the one
+                            // who started it is who the reader most likely recognises.
+                            <Avatar
+                              size="sm"
+                              uri={row.cluster?.actors[0]?.avatarUri ?? null}
+                              name={row.cluster?.actors[0]?.name ?? ''}
                             />
-                          </View>
-                        ) : row.kind === 'award_earned' && row.award ? (
-                          <AwardBadge
-                            badge={badgeFor(row.award.key, row.award.tierKey)}
-                            earned
-                            size={theme.layout.avatar.sm}
-                          />
-                        ) : row.kind === 'watchlist_social' ? (
-                          // The first friend's face: the row is about people, and the one
-                          // who started it is who the reader most likely recognises.
-                          <Avatar
-                            size="sm"
-                            uri={row.cluster?.actors[0]?.avatarUri ?? null}
-                            name={row.cluster?.actors[0]?.name ?? ''}
-                          />
-                        ) : row.kind === 'theatrical_release' ? (
-                          // About a film, not a person: the film's mark, not an empty face.
-                          <View style={styles.goalMark}>
-                            <Ionicons
-                              name="film-outline"
-                              size={theme.layout.icon.md}
-                              color={theme.semantic.action}
+                          ) : row.kind === 'theatrical_release' ? (
+                            // About a film, not a person: the film's mark, not an empty face.
+                            <View style={styles.goalMark}>
+                              <Ionicons
+                                name="film-outline"
+                                size={theme.layout.icon.md}
+                                color={theme.semantic.action}
+                              />
+                            </View>
+                          ) : row.kind === 'season_premiere' ? (
+                            // The same, for a season: the show's mark, not an empty face.
+                            <View style={styles.goalMark}>
+                              <Ionicons
+                                name="tv-outline"
+                                size={theme.layout.icon.md}
+                                color={theme.semantic.action}
+                              />
+                            </View>
+                          ) : (
+                            <Avatar
+                              size="sm"
+                              uri={row.actorAvatarUri}
+                              name={row.actorName ?? ''}
                             />
-                          </View>
-                        ) : row.kind === 'season_premiere' ? (
-                          // The same, for a season: the show's mark, not an empty face.
-                          <View style={styles.goalMark}>
-                            <Ionicons
-                              name="tv-outline"
-                              size={theme.layout.icon.md}
-                              color={theme.semantic.action}
-                            />
-                          </View>
-                        ) : (
-                          <Avatar
-                            size="sm"
-                            uri={row.actorAvatarUri}
-                            name={row.actorName ?? ''}
-                          />
-                        )}
-                        <View style={styles.rowCopy}>
+                          )}
+                        </View>
+                        <View style={styles.rowCopy} testID="notification-copy">
                           {/* The welcome is the one row whose sentence does not begin
                             with the actor. It is the first thing a new account ever
                             sees, so it greets before it reports, and the inviter's
@@ -933,9 +908,8 @@ export default function NotificationsScreen() {
                             </Text>
                           ) : row.kind === 'watchlist_social' ||
                             row.kind === 'theatrical_release' ? (
-                            // Why this is for them: they saved it.
                             <Text variant="caption" tone="secondary" numberOfLines={1}>
-                              On your Watchlist
+                              {row.kind === 'watchlist_social' ? 'Ask what they thought' : 'On your Watchlist'}
                             </Text>
                           ) : row.kind === 'season_premiere' ? (
                             // When, rather than why: a season premiere is for a reader
@@ -1073,11 +1047,19 @@ export default function NotificationsScreen() {
  * which is the accessibility rule the score system already follows.
  */
 function UnreadDot({ show }: { show: boolean }) {
+  const styles = useStyles();
   if (!show) return null;
-  return <View style={styles.dot} accessibilityElementsHidden importantForAccessibility="no" />;
+  return (
+    <View
+      style={styles.dot}
+      accessibilityElementsHidden
+      importantForAccessibility="no"
+      testID="unread-dot"
+    />
+  );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   page: { paddingBottom: theme.space[10] },
   /**
    * A square the size of the minimum target, with the glyph centred in it. The
@@ -1143,6 +1125,7 @@ const styles = StyleSheet.create({
     height: 8,
     borderRadius: theme.radius.full,
     backgroundColor: theme.semantic.action,
+    ...(HONEY ? { marginTop: (theme.typography.callout.lineHeight - 8) / 2 } : null),
   },
   section: { paddingTop: theme.space[4], gap: theme.space[1] },
   /**
@@ -1159,6 +1142,9 @@ const styles = StyleSheet.create({
   },
   // The tint belongs to the whole entry, including a Follow back button underneath,
   // or the unread state would stop halfway down the row it describes.
+  // BI3 review: lines, not cards. A raised card on every entry was the unread tint's own
+  // colour, so a read row and an unread one looked alike; the owner's inbox is flat rows,
+  // thin rules between them and the dot (with this tint) on what is new.
   entry: { gap: theme.space[1] },
   request: {
     paddingHorizontal: theme.layout.gutter,
@@ -1196,12 +1182,23 @@ const styles = StyleSheet.create({
   },
   row: {
     flexDirection: 'row',
-    alignItems: 'center',
+    // Honey: the mark beside the first line of a long event, not the middle of all of it.
+    alignItems: HONEY ? 'flex-start' : 'center',
     gap: theme.space[3],
     minHeight: theme.layout.rowMinHeight,
     paddingHorizontal: theme.layout.gutter,
     paddingVertical: theme.space[2],
   },
-  rowCopy: { flex: 1, gap: 2 },
+  // Match the picture to the top of the first line's letters, including wrapped events.
+  rowMark: {
+    marginTop: HONEY
+      ? Math.max(0, Math.round((theme.typography.callout.lineHeight - theme.typography.callout.fontSize) / 2))
+      : 0,
+  },
+  rowCopy: {
+    flex: 1,
+    gap: 2,
+    ...(HONEY ? { marginBottom: theme.space[1] } : null),
+  },
   pressed: { opacity: 0.7 },
-});
+}));

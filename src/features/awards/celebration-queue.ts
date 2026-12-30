@@ -30,6 +30,24 @@ export type Celebration =
  * ---------------------------------------------------------------------------
  */
 let pending: Celebration[] = [];
+let generation = 0;
+const checks = new Set<Promise<void>>();
+// Wait off the UI thread for in-flight ledger reads. Never replay a prior account's wins.
+export function trackCelebrations(read: Promise<Celebration[]>) {
+  const session = generation;
+  const pendingRead = read
+    .then((items) => {
+      if (session === generation) enqueueCelebrations(items);
+    })
+    .catch(() => {})
+    .finally(() => checks.delete(pendingRead));
+  checks.add(pendingRead);
+}
+export async function afterAwardChecks(show: () => void) {
+  const session = generation;
+  if (checks.size) await Promise.all([...checks]);
+  if (session === generation) show();
+}
 
 /** The key that makes one celebration the same as another, for de-duplication. */
 const identity = (item: Celebration) =>
@@ -67,6 +85,8 @@ export const hasCelebrations = () => pending.length > 0;
 
 /** Empty it without showing anything — sign-out, and the tests. */
 export const clearCelebrations = () => {
+  generation++;
+  checks.clear();
   pending = [];
 };
 
@@ -104,8 +124,10 @@ export function useCelebrationHandoff() {
   const router = useRouter();
 
   return useCallback(() => {
-    const params = celebrationParams(takeCelebrations());
-    if (!params) return;
-    router.push({ pathname: '/awards/celebrate', params });
+    void afterAwardChecks(() => {
+      const params = celebrationParams(takeCelebrations());
+      if (!params) return;
+      router.push({ pathname: '/awards/celebrate', params });
+    });
   }, [router]);
 }

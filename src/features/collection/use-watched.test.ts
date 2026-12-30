@@ -3,12 +3,12 @@ import { shouldMask } from './use-watched';
 /**
  * The spoiler rule, on its own.
  *
- * It is four lines of code and it is the only thing standing between an author's
- * "Contains spoilers" and a reader who has not seen the film, so independent review
- * asked for it to be tested directly rather than through the feed. The cases below
- * are the ones the founder named: watching Season 1 must not unmask Season 2,
- * watching a season must not imply the series, and series-level state must not
- * unmask a season.
+ * It is the only thing standing between an author's "Contains spoilers" and a reader who
+ * has not asked to read it, so independent review asked for it to be tested directly
+ * rather than through the feed. Since B1225 every other author's spoiler is a tap,
+ * whatever the reader has watched or ranked. The cases the founder named still hold —
+ * Season 1 does not unmask Season 2, a season does not imply the series, the series does
+ * not unmask a season — and so, now, does the exact title itself.
  */
 
 const VIEWER = 'viewer';
@@ -37,8 +37,9 @@ describe('shouldMask', () => {
     expect(shouldMask({ ...base, mediaItemId: 'film', watched: new Set(['other']) })).toBe(true);
   });
 
-  it('unmasks for someone who has watched the exact title', () => {
-    expect(shouldMask({ ...base, mediaItemId: 'film', watched: new Set(['film']) })).toBe(false);
+  it('masks a spoiler even for someone who has watched the exact title', () => {
+    // B1225: having seen the film is not having asked to read somebody else's spoiler.
+    expect(shouldMask({ ...base, mediaItemId: 'film', watched: new Set(['film']) })).toBe(true);
   });
 
   describe('television, where the exactness is the whole point', () => {
@@ -62,10 +63,22 @@ describe('shouldMask', () => {
       expect(shouldMask({ ...base, mediaItemId: S2, watched: new Set([SERIES]) })).toBe(true);
     });
 
-    it('unmasks the exact season and only that one', () => {
+    it('masks the exact season the viewer watched, and every other one', () => {
       const watched = new Set([S1]);
-      expect(shouldMask({ ...base, mediaItemId: S1, watched })).toBe(false);
+      expect(shouldMask({ ...base, mediaItemId: S1, watched })).toBe(true);
       expect(shouldMask({ ...base, mediaItemId: S2, watched })).toBe(true);
+    });
+
+    it('masks a Season 3 spoiler for a viewer who ranked the whole show after Season 2', () => {
+      const S3 = 'parks-s3';
+      const ranked = new Set([SERIES, S1, S2]);
+      expect(shouldMask({ ...base, mediaItemId: S3, watched: ranked })).toBe(true);
+      // Nor once they have watched Season 3 itself.
+      expect(shouldMask({ ...base, mediaItemId: S3, watched: new Set([...ranked, S3]) })).toBe(true);
+    });
+
+    it('masks a spoiler about the show for a viewer who logged the show itself', () => {
+      expect(shouldMask({ ...base, mediaItemId: SERIES, watched: new Set([SERIES]) })).toBe(true);
     });
   });
 
@@ -87,5 +100,24 @@ describe('shouldMask', () => {
 
   it('masks when the activity has no media item to check against', () => {
     expect(shouldMask({ ...base, mediaItemId: null, watched: new Set(['film']) })).toBe(true);
+  });
+
+  describe('who counts as the author', () => {
+    it('masks for a viewer this screen does not know yet, whoever wrote it', () => {
+      // Two empty ids compare equal and are still nobody's own writing.
+      expect(
+        shouldMask({ ...base, viewerId: '', authorId: '', mediaItemId: 'film', watched: undefined }),
+      ).toBe(true);
+      expect(
+        shouldMask({ ...base, viewerId: null, authorId: null, mediaItemId: 'film', watched: undefined }),
+      ).toBe(true);
+      expect(shouldMask({ ...base, viewerId: '', mediaItemId: 'film', watched: undefined })).toBe(true);
+    });
+
+    it('masks writing whose author is not known, for a known viewer', () => {
+      expect(
+        shouldMask({ ...base, authorId: '', mediaItemId: 'film', watched: new Set(['film']) }),
+      ).toBe(true);
+    });
   });
 });

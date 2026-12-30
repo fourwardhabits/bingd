@@ -1364,8 +1364,13 @@ export function exactTitleFirst<T extends { title: string }>(rows: readonly T[],
  *
  * Narrow on purpose, because every other search costs one request. Three conditions:
  *
- * 1. **Page 1 has no exact match.** A popular exact title is already there ("Her", "Up",
- *    "Signs" all lead page 1).
+ * 1. **Page 1 has no exact match**, or the query is **one word buried in a crowd**: page 1
+ *    has exact titles, but more titles that merely contain the word than titles that are it.
+ *    The founder's "MAD" (Movies, 2026-12-18): page 1 held the MAD series and two other films
+ *    called Mad under Mad Max, Mad Men, Mad Dog and Mad Love, and *MAD* (2023, Telugu) came
+ *    only on a later page, drawn below the prefixes. Nothing on page 1 can say that no other
+ *    film carries the name, and one word is the name most often shared. A one-word title with
+ *    no crowd ("Parasite") or any longer title with its exact match present spends nothing.
  * 2. **TMDB has more pages.** A one-page answer is the whole answer.
  * 3. **A page-1 title contains every word of the query as a whole word.** That is the
  *    failure's shape: the query is a real word that longer, more popular titles are built
@@ -1394,11 +1399,139 @@ export function wantsExactRecovery(
   if (!key || totalPages <= 1) return false;
   const words = key.split(' ');
   if (words.every((word) => FILLER_WORDS.has(word))) return false;
-  if (rows.some((row) => titleKey(row.title) === key)) return false;
-  return rows.some((row) => {
-    const titleWords = new Set(titleKey(row.title).split(' '));
+  const exact = rows.filter((row) => titleKey(row.title) === key).length;
+  const crowd = rows.filter((row) => {
+    const own = titleKey(row.title);
+    if (own === key) return false;
+    const titleWords = new Set(own.split(' '));
     return words.every((word) => titleWords.has(word));
-  });
+  }).length;
+  if (exact === 0) return crowd > 0;
+  return words.length === 1 && crowd > exact;
+}
+
+// ---------------------------------------------------------------------------
+// A title with a qualifier: "MAD Telugu", "MAD 2023" (2026-12-01)
+// ---------------------------------------------------------------------------
+
+/**
+ * Original languages a reader may name after a title, by the word they would type.
+ *
+ * The languages bingd's readers actually search in, plus the large film industries. Keys
+ * are `titleKey` words, values TMDB's `original_language` (ISO 639-1, with TMDB's own `cn`
+ * for Cantonese).
+ *
+ * **English is deliberately absent.** Real titles end in it (*Johnny English*), and a
+ * reader who means "the English-language one" is not the case being fixed. Any other word
+ * here that a title happens to end in is still safe, because the literal title keeps first
+ * place (`qualifiedTitleOrder`).
+ */
+const QUALIFIER_LANGUAGES: Readonly<Record<string, string>> = {
+  telugu: 'te',
+  tamil: 'ta',
+  hindi: 'hi',
+  malayalam: 'ml',
+  kannada: 'kn',
+  bengali: 'bn',
+  bangla: 'bn',
+  marathi: 'mr',
+  punjabi: 'pa',
+  gujarati: 'gu',
+  urdu: 'ur',
+  korean: 'ko',
+  japanese: 'ja',
+  chinese: 'zh',
+  mandarin: 'zh',
+  cantonese: 'cn',
+  french: 'fr',
+  spanish: 'es',
+  german: 'de',
+  italian: 'it',
+  portuguese: 'pt',
+  russian: 'ru',
+  turkish: 'tr',
+  thai: 'th',
+  indonesian: 'id',
+  arabic: 'ar',
+  persian: 'fa',
+};
+
+/**
+ * What a qualified search asks for: the title to search for, and the original language or
+ * the year that should lead among titles with that name.
+ */
+export type TitleQualifier = {
+  /** The title as typed, less the qualifier: what TMDB is asked for. */
+  title: string;
+  language?: string;
+  year?: number;
+};
+
+/**
+ * Reads "MAD Telugu" as the title *MAD* in Telugu, and "MAD 2023" as the *MAD* of 2023.
+ *
+ * Only a **last** word that is a known language (`QUALIFIER_LANGUAGES`) or a plausible year
+ * (1900 to next year) qualifies, and only when what is left is a title in its own right:
+ * at least two characters and not only filler words. So:
+ *
+ * - "Hindi Medium" is a title (the language word is not last);
+ * - "The Tamil" and "1917" are titles (nothing title-like is left);
+ * - "Blade Runner 2049" is a title (2049 is not a year yet).
+ *
+ * Anything else, `null`, and the search is exactly what it was.
+ */
+export function parseTitleQualifier(query: string, now: Date = new Date()): TitleQualifier | null {
+  const match = /^(.*\S)\s+(\S+)$/u.exec(query.trim());
+  if (!match) return null;
+  const title = match[1].replace(/[\s\p{P}]+$/u, '');
+  const last = titleKey(match[2]);
+  const titleWords = titleKey(title).split(' ').filter(Boolean);
+  if (titleKey(title).length < 2 || titleWords.every((word) => FILLER_WORDS.has(word))) return null;
+
+  if (/^\d{4}$/.test(last)) {
+    const year = Number(last);
+    return year >= 1900 && year <= now.getUTCFullYear() + 1 ? { title, year } : null;
+  }
+  const language = QUALIFIER_LANGUAGES[last];
+  return language ? { title, language } : null;
+}
+
+/** Whether a row is in the qualifier's language, or from its year. */
+export function matchesQualifier(
+  row: { original_language?: string | null; release_date?: string | null },
+  qualifier: TitleQualifier,
+): boolean {
+  if (qualifier.language) return row.original_language === qualifier.language;
+  if (qualifier.year) return row.release_date?.slice(0, 4) === String(qualifier.year);
+  return false;
+}
+
+/**
+ * The order for a qualified search: a stable partition, like `exactTitleFirst`, in four
+ * tiers, and nothing removed.
+ *
+ * 1. A title named exactly what was typed, qualifier and all (*Wonder Woman 1984*), so a
+ *    real title that ends in a year or a language word is never pushed down by this.
+ * 2. Titles named the title, in the qualifier's language or from its year: *MAD* (2023,
+ *    Telugu).
+ * 3. Every other title named the title: *MAD* (2010), the other exact collisions.
+ * 4. Everything else, in the provider's order.
+ */
+export function qualifiedTitleOrder<
+  T extends { title: string; original_language: string | null; release_date: string | null },
+>(rows: readonly T[], query: string, qualifier: TitleQualifier): T[] {
+  const literal = titleKey(query);
+  const named = titleKey(qualifier.title);
+  const tier = (row: T) => {
+    const key = titleKey(row.title);
+    if (key === literal) return 0;
+    if (key !== named) return 3;
+    return matchesQualifier(row, qualifier) ? 1 : 2;
+  };
+  return rows
+    .map((row, index) => ({ row, index, tier: tier(row) }))
+    .sort((a, b) => a.tier - b.tier || a.index - b.index)
+    .map((entry) => entry.row);
 }
 
 // ---------------------------------------------------------------------------

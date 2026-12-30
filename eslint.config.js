@@ -3,6 +3,7 @@ const expoConfig = require('eslint-config-expo/flat');
 const prettier = require('eslint-config-prettier');
 
 /** Matches #rgb, #rgba, #rrggbb, #rrggbbaa. */
+const THEME_COLOR_GROUP = '/^(surface|border|text|semantic|role|fade|ink|statusBar|bucket|bucketInk|tier)$/';
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 
 module.exports = [
@@ -113,6 +114,13 @@ module.exports = [
           selector: `TemplateElement[value.raw=${HEX_COLOR}]`,
           message:
             'Raw color literals are banned outside src/ui/tokens. Use a token from @/ui/tokens — see docs/design/design-system.md §11.',
+        },
+        {
+          // §65.3: a module-level stylesheet is built once, so a colour in it never follows
+          // Light/Dark. Colours go through createThemedStyles((theme) => …) instead.
+          selector: `:matches(Program > VariableDeclaration, Program > ExportNamedDeclaration > VariableDeclaration) CallExpression[callee.object.name='StyleSheet'][callee.property.name='create'] MemberExpression[object.name='theme'][property.name=${THEME_COLOR_GROUP}]`,
+          message:
+            'A colour in a static StyleSheet does not follow the appearance. Use createThemedStyles((theme) => ({ … })) and call its hook in the component (§65.3).',
         },
       ],
     },

@@ -68,26 +68,26 @@ import {
   putList,
   putPeopleIndex,
   putPerson,
+  readCatalogueKin,
+  readCreditedTitles,
   readPeopleIndex,
   RateLimited,
   searchResultsFor,
   tmdbIdOf,
   upsertSeasons,
   upsertTitles,
+  type CatalogueKin,
+  UnknownFacet,
   type Db,
 } from './store.ts';
 import {
   castSearchResults,
   peopleIndexEntries,
   rankCast,
-  exactTitleFirst,
-  titleKey,
-  wantsExactRecovery,
   creditsFacet,
   videosFacet,
   episodesOf,
   fromMovieDetail,
-  fromSearchResult,
   fromSeasonDetail,
   fromSeriesDetail,
   movieReleaseObservation,
@@ -104,6 +104,10 @@ import {
   type WatchAvailability,
 } from './normalize.ts';
 import * as tmdb from './tmdb.ts';
+import { MAX_SEARCH_PAGE, normalizeList, qualifierCues, searchTitlePage, type MatchCue } from './search.ts';
+import { fillTitleBlend } from './similar-title.ts';
+import { pageOneCastSearch, peopleFromSearch, withinDeadline, withKnownLanguages, type TitleCastMatch } from './title-cast.ts';
+import { bearerToken, projectRefOf, serviceRoleResolverFromEnv, serviceRoleShapeProblem } from '../_shared/auth.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -137,46 +141,34 @@ const fail = (code: string, message: string, status: number) =>
 type Caller = { kind: 'user'; id: string } | { kind: 'service' };
 
 /**
- * Reads the `role` claim without verifying the signature, which is safe **only**
- * because `verify_jwt = true` in `supabase/config.toml`: the platform validates
- * every Authorization header against the project's JWT secret before this function
- * is invoked, so a token that reaches here has already been proven genuine.
+ * The service-role decision, in `_shared/auth.ts` (IQA round 1, 2026-12-19; shared with
+ * `push-sender` and `letterboxd-import` since round 2).
  *
- * That is a real coupling and it is stated in both places. Setting `verify_jwt` to
- * false would not break anything visibly — user search would carry on working,
- * because that path resolves a user through `auth.getUser` — while quietly making
- * the two maintenance actions forgeable by anyone who can write a JSON object. If
- * that flag ever has to change, this function needs a signature check first.
+ * It used to read the `role` claim with `atob` and trust it, which was safe only while
+ * `verify_jwt = true` held on every deploy path. Now a token is the service role when it
+ * **is** the injected `SUPABASE_SERVICE_ROLE_KEY` (constant-time), or when it is a
+ * well-formed, unexpired, same-project JWT claiming `service_role` that **PostgREST itself
+ * accepts**, which checks the signature this function cannot. Turning `verify_jwt` off no
+ * longer makes the service-role actions forgeable. It is still on, as the first gate.
  *
- * A plain equality test against `SUPABASE_SERVICE_ROLE_KEY` was the first attempt
- * and is kept as the fast path, but it cannot be the only one: Supabase now issues
- * `sb_secret_…` keys alongside the legacy JWTs, and which of the two the platform
- * injects is not something this function should have an opinion about.
+ * One per isolate, so a confirmed token is not re-confirmed on every tick, and a refused one
+ * is not re-asked about on every replay.
  */
-function claimsServiceRole(token: string): boolean {
-  const parts = token.split('.');
-  if (parts.length !== 3) return false;
-
-  // base64url to base64: two substitutions and the padding atob insists on.
-  const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-  const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
-
-  try {
-    return JSON.parse(atob(padded))?.role === 'service_role';
-  } catch {
-    return false;
-  }
-}
+const isServiceRole = serviceRoleResolverFromEnv();
 
 async function resolveCaller(db: Db, req: Request): Promise<Caller | null> {
-  const header = req.headers.get('Authorization') ?? '';
-  const token = header.replace(/^Bearer\s+/i, '').trim();
+  const token = bearerToken(req.headers.get('Authorization'));
   if (!token) return null;
 
   // Recognised before `getUser`, which would resolve a service key to no user and
   // report it as an anonymous caller.
-  if (token === Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')) return { kind: 'service' };
-  if (claimsServiceRole(token)) return { kind: 'service' };
+  if (await isServiceRole(token)) return { kind: 'service' };
+
+  // Said out loud, without the token: an operator whose job starts failing with BG401
+  // after this change needs to know it was the service-role check that refused.
+  if (serviceRoleShapeProblem(token, { projectRef: projectRefOf(Deno.env.get('SUPABASE_URL')) }) === null) {
+    console.warn('tmdb-adapter: a token claiming service_role was not confirmed by the platform');
+  }
 
   const { data, error } = await db.auth.getUser(token);
   if (error || !data.user) return null;
@@ -226,58 +218,78 @@ async function handleSearch(
   // Started beside the provider request rather than after it: a database read, bounded by
   // its own deadline, so it adds no waiting a search did not already do.
   const performers = page === 1 ? popularPerformers(db) : Promise.resolve([]);
-  const answer = await tmdb.searchMulti(trimmed, charge, page);
-  const totalPages = Math.min(Math.max(answer.total_pages ?? 1, 1), MAX_SEARCH_PAGE);
-
-  let rows = normalizeList(answer.results, await tmdb.genreNames(charge, tmdb.genreIdsOf(answer.results)), limit);
+  // The provider half, including the one bounded extra request on page 1 (the exact-title
+  // recovery, or a qualified search's retrieval): see `searchTitlePage` in search.ts.
+  const { rows, totalPages, recovered, results, qualifier } = await searchTitlePage(trimmed, page, limit, {
+    multi: (text, n) => tmdb.searchMulti(text, charge, n),
+    movies: (text, patience, filters) => tmdb.searchKind('movie', text, charge, 1, patience, filters),
+    genres: (list) => tmdb.genreNames(charge, tmdb.genreIdsOf(list)),
+  });
+  const rawPeople = results.filter((result) => result.media_type === 'person') as tmdb.TmdbPersonSearchResult[];
+  const pagePeople = castSearchResults(rawPeople, MAX_CAST_CANDIDATES);
 
   /**
-   * **The exact title, recovered with at most one more request, on page 1 only.**
+   * **A title and a cast member** ("Dune Zendaya", "Happy Days Tamannaah", #396), page 1
+   * only, and only when no title on it accounts for every word typed: see `title-cast.ts`.
+   * The performer comes from the index this search already reads, the people this page
+   * already returned, or one /search/person request. Their acting credits come from the
+   * person page's own cache (`handlePerson`): free when cached, one charged request
+   * otherwise. A title is returned only when those credits name it. The whole of it is
+   * bounded by `CAST_DEADLINE_MS`, so a slow provider never holds page 1 longer than that.
    *
-   * Measured on staging: "Don" put *Don* (2006) at position 47 of /search/multi, page 3,
-   * behind a page of *Don Juan* and *Don't …*; /search/movie put it at position 16 of page
-   * 1. So when page 1 has no exact title and the query is a whole word those other titles
-   * are built from (`wantsExactRecovery`), one /search/movie page is read and **only its
-   * exact matches** are kept. Nothing else from it is added, so the list is the same list
-   * with the missing title found, not a second search mixed in.
-   *
-   * Films only: the TV endpoint did not have the exact series on page 1 either ("Don" TV is
-   * on page 3), so a second extra request there would buy nothing measured.
+   * A query read as a title plus a language or a year whose title is nowhere on the page
+   * ("Nani Telugu") reads the words as a performer instead: their acting credits in that
+   * original language or year (`qualifiedCastSearch`, B403Q). Never both searches, so the
+   * qualifier word is never spent on a person search of its own.
    */
-  let recovered = 0;
-  if (page === 1 && wantsExactRecovery(trimmed, rows, answer.total_pages ?? 1)) {
-    // **Best effort, and never at page 1's expense** (independent review). Page 1 has
-    // already been paid for and answered; a recovery that is refused by the hourly ceiling,
-    // times out or fails any other way leaves that answer exactly as it was. One attempt,
-    // three seconds: a slow provider costs a search that much and no more.
-    try {
-      const movies = await tmdb.searchKind('movie', trimmed, charge, 1, {
-        retries: 0,
-        timeoutMs: RECOVERY_TIMEOUT_MS,
-      });
-      const key = titleKey(trimmed);
-      const exact = movies.results.filter((result) => titleKey(result.title) === key);
-      if (exact.length) {
-        const known = new Set(rows.map((row) => `${row.kind}:${row.tmdb_id}`));
-        const extra = normalizeList(
-          exact,
-          await tmdb.genreNames(charge, tmdb.genreIdsOf(exact)),
-          MAX_RECOVERED,
-          'movie',
-        ).filter((row) => !known.has(`${row.kind}:${row.tmdb_id}`));
-        recovered = extra.length;
-        rows = [...extra, ...rows];
-      }
-    } catch (cause) {
-      console.warn('tmdb-adapter exact-title recovery skipped', (cause as Error).message);
-    }
+  const castSources = {
+    performers: () => performers,
+    searchPeople: async (name: string) => {
+      const found = (await tmdb.searchPeople(name, charge, CAST_PATIENCE)).results;
+      return peopleFromSearch(found, MAX_CAST_CANDIDATES);
+    },
+    credits: async (personId: number) => {
+      await handlePerson(db, personId, userId, CAST_PATIENCE);
+      return readCreditedTitles(db, personId);
+    },
+  };
+  const cast: TitleCastMatch =
+    page === 1
+      ? await withinDeadline(
+          pageOneCastSearch(trimmed, rows, qualifier, castSources, withKnownLanguages(pagePeople, rawPeople)),
+          CAST_DEADLINE_MS,
+          NO_CAST,
+        )
+      : NO_CAST;
+
+  // Verified titles lead, as ordinary catalogue rows; the page follows, less any repeat.
+  const verified = new Set(cast.ids);
+  const stored = await storeKeyed(db, rows);
+  const ids = [...cast.ids, ...stored.map((row) => row.id).filter((id) => !verified.has(id))];
+
+  /**
+   * **What matched, said on the row** (B403Q): the language a qualified search matched, and
+   * the performer whose confirmed credits put a title here. Additive: a client that predates
+   * it reads the result as before.
+   */
+  const cues = new Map<string, MatchCue>();
+  const byLanguage = qualifierCues(rows, qualifier);
+  for (const row of stored) {
+    const cue = byLanguage.get(row.key);
+    if (cue) cues.set(row.id, cue);
+  }
+  for (const id of cast.ids) {
+    cues.set(id, {
+      ...(cast.person ? { person: cast.person.name } : {}),
+      ...(qualifier?.language ? { language: qualifier.language } : {}),
+    });
   }
 
-  // Exact names first, TMDB's order otherwise — see `exactTitleFirst`.
-  rows = exactTitleFirst(rows, trimmed);
-
   return json({
-    results: await searchResultsFor(db, await storeInOrder(db, rows)),
+    results: (await searchResultsFor(db, ids)).map((result) => {
+      const cue = cues.get(result.id);
+      return cue ? { ...result, match: cue } : result;
+    }),
     page,
     total_pages: totalPages,
     /** How many exact titles the recovery request added. Zero when it was not made. */
@@ -300,16 +312,23 @@ async function handleSearch(
       page === 1
         ? rankCast(
             trimmed,
-            castSearchResults(
-              answer.results.filter((result) => result.media_type === 'person') as tmdb.TmdbPersonSearchResult[],
-              MAX_CAST_CANDIDATES,
-            ),
+            pagePeople,
             await performers,
             MAX_SEARCH_PEOPLE,
           )
         : [],
   });
 }
+
+/**
+ * The title + cast fallback's patience (#396, Codex review). It is optional enrichment of a
+ * page that has already been answered, so like the exact-title recovery it gets one attempt
+ * per request and a short timeout, and the whole of it a deadline: a slow or failing
+ * provider costs page 1 at most `CAST_DEADLINE_MS`, never three attempts of eight seconds.
+ */
+const CAST_PATIENCE: tmdb.RequestPatience = { retries: 0, timeoutMs: 3_000 };
+const CAST_DEADLINE_MS = 4_000;
+const NO_CAST: TitleCastMatch = { ids: [], person: null, title: null };
 
 /** How many performers a title search hands back. The client shows at most three. */
 const MAX_SEARCH_PEOPLE = 5;
@@ -417,50 +436,6 @@ async function refreshPopularPerformers(db: Db): Promise<number> {
   return people.length;
 }
 
-/**
- * The deepest search page a reader can scroll to: ten pages, two hundred results.
- *
- * Every page is a charged request a reader asked for by reaching the end of the list, so
- * this is a bound on a runaway, not a budget anybody spends. Past it the list ends.
- */
-const MAX_SEARCH_PAGE = 10;
-
-/** At most this many exact titles are added by the recovery request. */
-const MAX_RECOVERED = 5;
-
-/** How long the best-effort recovery request may take before page 1 is answered without it. */
-const RECOVERY_TIMEOUT_MS = 3_000;
-
-/**
- * Search-shaped results into title rows, deduplicated and capped.
- *
- * The dedup is not tidiness: /search/multi can repeat an id across media types, and
- * a trending page can repeat one outright. Either way the upsert would hit the same
- * row twice in one statement, which Postgres refuses with "ON CONFLICT DO UPDATE
- * command cannot affect row a second time".
- */
-function normalizeList(
-  results: tmdb.TmdbSearchResult[],
-  genres: Map<number, string>,
-  limit: number,
-  // The kind to fall back on when the response omits `media_type`, which the
-  // single-kind endpoints are entitled to do and /movie/{id}/recommendations always
-  // does. Omitted for /search/multi, where a missing type means a person.
-  assume?: 'movie' | 'tv',
-): TitleRow[] {
-  const rows: TitleRow[] = [];
-  const seen = new Set<string>();
-  for (const result of results) {
-    const row = fromSearchResult(result, genres, assume);
-    if (!row) continue;
-    const key = `${row.kind}:${row.tmdb_id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    rows.push(row);
-    if (rows.length >= limit) break;
-  }
-  return rows;
-}
 
 /**
  * Writes the rows and hands back their Bingd ids in the order TMDB gave them.
@@ -472,11 +447,18 @@ function normalizeList(
  * of the answer we were already handed.
  */
 async function storeInOrder(db: Db, rows: TitleRow[]): Promise<string[]> {
+  return (await storeKeyed(db, rows)).map((row) => row.id);
+}
+
+/** `storeInOrder`, keeping each id's `kind:tmdb_id`, so a search can say why a row matched. */
+async function storeKeyed(db: Db, rows: TitleRow[]): Promise<{ id: string; key: string }[]> {
   const stored = await upsertTitles(db, rows);
   const byKey = new Map(stored.map((row) => [`${row.kind}:${row.tmdbId}`, row.id]));
-  return rows
-    .map((row) => byKey.get(`${row.kind}:${row.tmdb_id}`))
-    .filter((id): id is string => Boolean(id));
+  return rows.flatMap((row) => {
+    const key = `${row.kind}:${row.tmdb_id}`;
+    const id = byKey.get(key);
+    return id ? [{ id, key }] : [];
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -554,6 +536,30 @@ async function handleTrending(db: Db) {
 /** One TMDB page is twenty. More would be a second request for a longer tail. */
 const SIMILAR_SIZE = 20;
 
+/** How many same-language catalogue rows the title blend reads; it keeps the best ten. */
+const CATALOGUE_ROWS = 60;
+
+/** Genre ids by name, the way `media_items` stores them, for a catalogue row. */
+const GENRE_IDS = new Map([...tmdb.knownGenres].map(([id, name]) => [name, id] as const));
+
+/** A catalogue row back in the shape TMDB lists it, so the blend and the store treat it alike. */
+function catalogueEntry(row: CatalogueKin, kind: 'movie' | 'tv'): tmdb.TmdbSearchResult {
+  const isMovie = kind === 'movie';
+  return {
+    id: row.tmdb_id,
+    media_type: kind,
+    ...(isMovie
+      ? { title: row.title, original_title: row.original_title ?? undefined, release_date: row.release_date ?? undefined }
+      : { name: row.title, original_name: row.original_title ?? undefined, first_air_date: row.release_date ?? undefined }),
+    overview: row.overview ?? undefined,
+    poster_path: row.poster_path,
+    backdrop_path: row.backdrop_path,
+    original_language: row.original_language ?? undefined,
+    genre_ids: row.genres.map((name) => GENRE_IDS.get(name)).filter((id): id is number => id !== undefined),
+    popularity: row.popularity ?? undefined,
+  };
+}
+
 /**
  * What TMDB associates with one title, cached as the `similar` facet.
  *
@@ -614,6 +620,97 @@ async function handleSimilar(db: Db, mediaItemId: string, userId: string) {
   // caching that fact is what stops every slate rebuild asking TMDB again.
   await putFacet(db, targetId, 'similar', { ids });
   return { id: targetId, written: ids.length };
+}
+
+// ---------------------------------------------------------------------------
+// similar-title (#398)
+// ---------------------------------------------------------------------------
+
+/**
+ * Whether the title page's blended Similar is on: `app_config` key `similar.title_blend`,
+ * `{"enabled": true}`. Off when the row is absent, unreadable or anything else, so the
+ * safe state never depends on a migration having run.
+ */
+async function titleBlendEnabled(db: Db): Promise<boolean> {
+  const { data, error } = await db
+    .from('app_config')
+    .select('value')
+    .eq('key', 'similar.title_blend')
+    .maybeSingle();
+  if (error) return false;
+  return (data?.value as { enabled?: unknown } | null)?.enabled === true;
+}
+
+/**
+ * The title page's Similar list, cached as its **own** facet, `similar_title`.
+ *
+ * **For You and group picks are untouched by construction.** They read `similar`, which
+ * `handleSimilar` alone writes, in TMDB's order. This writes a different facet and never
+ * reads or rewrites that one, except to copy it while the switch is off.
+ *
+ * - **Switch off** (the default): the facet is a copy of `similar`'s ids, so the page shows
+ *   what it shows today. `handleSimilar` fills `similar` if it is cold, and that is the only
+ *   provider request.
+ * - **Switch on**: `blendSimilar` over one detail request (keywords, recommendations and
+ *   similar appended) and at most two `/discover` requests. At most three charged
+ *   attempts under the same claim, cached for the facet's TTL. A failed call writes nothing.
+ *
+ * The facet has a TTL, so flipping the switch takes effect as entries expire. The release
+ * runbook deletes the `similar_title` rows when it flips the switch either way.
+ */
+async function handleSimilarTitle(db: Db, mediaItemId: string, userId: string) {
+  const row = await catalogueRow(db, mediaItemId);
+  if (!row) return { id: mediaItemId, written: 0, reason: 'not_found' as const };
+  const targetId = row.kind === 'season' ? row.parent_id : row.id;
+  if (!targetId) return { id: mediaItemId, written: 0, reason: 'malformed_season' as const };
+  const target = targetId === row.id ? row : await catalogueRow(db, targetId);
+  if (!target || (row.kind === 'season' && target.kind !== 'series')) {
+    return { id: mediaItemId, written: 0, reason: 'malformed_season' as const };
+  }
+  const kind = row.kind === 'movie' ? 'movie' : 'tv';
+  const tmdbId = row.kind === 'movie' ? row.tmdb_id : target.tmdb_id;
+  if (!tmdbId) return { id: targetId, written: 0, reason: 'no_tmdb_id' as const };
+
+  const enabled = await titleBlendEnabled(db);
+
+  if (!(await claimFacet(db, targetId, 'similar_title'))) {
+    return { id: targetId, written: 0, reason: 'cached' as const };
+  }
+
+  if (!enabled) {
+    // Today's list, unchanged: `similar`'s own ids, filled first if it is cold.
+    await handleSimilar(db, mediaItemId, userId);
+    const { data, error } = await db
+      .from('media_cache')
+      .select('payload')
+      .eq('media_item_id', targetId)
+      .eq('facet', 'similar')
+      .maybeSingle();
+    if (error) throw new Error(`media_cache: ${error.message}`);
+    const copied = (data?.payload as { ids?: unknown } | null)?.ids;
+    // Another caller holds `similar`'s own claim, so there is nothing to copy yet. Writing
+    // `[]` here would cache "no similar titles" for a week. Leaving our claim to expire
+    // shows the tab's "filling" state instead, with pull-to-refresh behind it.
+    if (!Array.isArray(copied)) return { id: targetId, written: 0, reason: 'cached' as const };
+    const ids = copied.filter((id): id is string => typeof id === 'string');
+    await putFacet(db, targetId, 'similar_title', { ids, source: 'similar' });
+    return { id: targetId, written: ids.length, source: 'similar' as const };
+  }
+
+  const charge = chargeTo(db, userId);
+  // The built-in table keeps an unknown genre from triggering two extra requests.
+  const blend = await fillTitleBlend<tmdb.TmdbSearchResult>(tmdbId, {
+    kind,
+    titleSignals: (patience) => tmdb.titleSignals(kind, tmdbId, charge, patience),
+    discover: (filters, patience) => tmdb.discover(kind, filters, charge, patience),
+    // Free: our own catalogue, for the films TMDB never tagged (B403Q).
+    catalogue: async ({ language, terms }) =>
+      (await readCatalogueKin(db, kind, language, terms, CATALOGUE_ROWS)).map((row) => catalogueEntry(row, kind)),
+  });
+  const ids = await storeInOrder(db, normalizeList(blend.entries, new Map(tmdb.knownGenres), SIMILAR_SIZE, kind));
+
+  await putFacet(db, targetId, 'similar_title', { ids, source: 'blend', keywords: blend.keywords });
+  return { id: targetId, written: ids.length, source: 'blend' as const };
 }
 
 // ---------------------------------------------------------------------------
@@ -915,7 +1012,13 @@ async function handleWatchProviders(
  * of the reader's own catalogue: what it lists is now what TMDB knows, and opening
  * one of them is not an import step.
  */
-async function handlePerson(db: Db, personId: number, userId: string) {
+async function handlePerson(
+  db: Db,
+  personId: number,
+  userId: string,
+  // The person page waits with the defaults; the title + cast search passes `CAST_PATIENCE`.
+  patience?: tmdb.RequestPatience,
+) {
   // Atomic, and it subsumes the freshness check: losing means either the row is
   // already good or somebody else is fetching it, and neither wants a second request.
   if (!(await claimPerson(db, personId))) {
@@ -923,7 +1026,7 @@ async function handlePerson(db: Db, personId: number, userId: string) {
   }
 
   const charge = chargeTo(db, userId);
-  const detail = await tmdb.personDetail(personId, charge);
+  const detail = await tmdb.personDetail(personId, charge, patience);
   const genres = await tmdb.genreNames(
     charge,
     tmdb.genreIdsOf([
@@ -1142,6 +1245,34 @@ Deno.serve(async (req) => {
         const id = String(body.mediaItemId ?? '');
         if (!id) return fail('BG400', 'mediaItemId is required', 400);
         const result = await handleSimilar(db, id, caller.id);
+        if (result.reason === 'not_found') return fail('BG404', 'No such title', 404);
+        return json(result);
+      }
+
+      // The title page's own Similar (#398): a separate facet, so For You's `similar` is
+      // never reordered. User-charged and claim-bounded exactly like `similar`.
+      case 'similar-title': {
+        if (caller.kind !== 'user') return fail('BG403', 'similar-title is a user action', 403);
+        const id = String(body.mediaItemId ?? '');
+        if (!id) return fail('BG400', 'mediaItemId is required', 400);
+        let result: Awaited<ReturnType<typeof handleSimilarTitle>>;
+        try {
+          result = await handleSimilarTitle(db, id, caller.id);
+        } catch (cause) {
+          // A database without the facet: this adapter ahead of 20261212000100, or behind
+          // its rollback. BG400 is the answer an adapter without the action gives, and the
+          // client reads `similar` on it.
+          //
+          // Usually the claim is what refuses, and as the first write nothing has been
+          // charged yet. If the rollback lands between the claim and the write (IQA round 2,
+          // 2026-12-19), it is `putFacet` that refuses instead: the provider requests were
+          // made and charged, nothing was cached, and the answer is the same BG400 rather
+          // than a BG500 that would empty the tab. `index.test.ts` pins both.
+          if (cause instanceof UnknownFacet && cause.facet === 'similar_title') {
+            return fail('BG400', 'similar-title is not available on this backend', 400);
+          }
+          throw cause;
+        }
         if (result.reason === 'not_found') return fail('BG404', 'No such title', 404);
         return json(result);
       }

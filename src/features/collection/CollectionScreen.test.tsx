@@ -1,3 +1,4 @@
+import { editorial } from '@/ui/tokens/color';
 import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 
@@ -72,6 +73,7 @@ jest.mock('@/lib/supabase', () => ({
 /** Mutable so a test can arrive with `?medium=` the way See all does. */
 const mockParams: { medium?: string; show?: string } = {};
 const mockSetParams = jest.fn();
+const mockRouterSetParams = jest.fn();
 /** Stable, so a navigation this screen makes can actually be asserted. */
 const mockPush = jest.fn();
 
@@ -84,6 +86,8 @@ const mockNavigation = {
     return () => {};
   },
   isFocused: () => mockNavigation.focused,
+  // The screen clears a consumed link through its own navigation object (C16).
+  setParams: (...a: unknown[]) => mockSetParams(...a),
 };
 
 const pressTab = () => {
@@ -98,7 +102,8 @@ jest.mock('expo-router', () => ({
   // Navigation does with it. `focused` is mutable because "already-selected" is the whole
   // of the contract.
   useNavigation: () => mockNavigation,
-  useRouter: () => ({ push: mockPush, setParams: mockSetParams }),
+  // The router's setParams throws before the root navigator is ready (C16): unused now.
+  useRouter: () => ({ push: mockPush, setParams: mockRouterSetParams }),
   useLocalSearchParams: () => mockParams,
 }));
 
@@ -201,6 +206,7 @@ beforeEach(() => {
   for (const key of Object.keys(mockRpcAnswers)) delete mockRpcAnswers[key];
   mockRpcCalls.length = 0;
   mockSetParams.mockClear();
+  mockRouterSetParams.mockClear();
   mockPush.mockClear();
   for (const key of Object.keys(mockPrefStore)) delete mockPrefStore[key];
   mockPrefWrites.length = 0;
@@ -259,6 +265,17 @@ const choose = async (view: View, name: (typeof SEGMENTS)[number]) => {
 /** The medium is the Movies | TV switch beside the dropdown. */
 const switchTo = async (view: View, medium: 'Movies' | 'TV') => {
   await fireEvent.press(view.getByRole('radio', { name: medium }));
+};
+const HONEY_COLLECTION = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
+/** Honey: every name the section menu offers, Lists included; closes it again choosing nothing. */
+const honeyMenuNames = async (view: View) => {
+  await fireEvent.press(menu(view));
+  const items = await view.findAllByRole('menuitem');
+  const names = items.map((item) => item.props.accessibilityLabel as string);
+  const current = items.find((item) => item.props.accessibilityState?.selected);
+  if (!current) throw new Error('Expected the section menu to mark the section showing');
+  await fireEvent.press(current);
+  return names;
 };
 
 /** Which side the switch is on. */
@@ -434,6 +451,7 @@ describe('the remembered category', () => {
     expect(showing(view)).toBe('Movies');
     // Consumed, so choosing Watched afterwards is not undone by a param still in the URL.
     expect(mockSetParams).toHaveBeenCalledWith({ show: undefined });
+    expect(mockRouterSetParams).not.toHaveBeenCalled();
     // And still Movies once the remembered TV side has certainly been read.
     await waitFor(() => expect(showing(view)).toBe('Movies'));
   });
@@ -690,9 +708,34 @@ describe('the remembered view mode', () => {
     mockTables.user_media = [watched('m1', 'movie'), watched('m2', 'movie')];
     const view = await open();
 
-    await waitFor(() => expect(view.getByText('2 titles')).toBeTruthy());
-    await choose(view, 'List');
-    await waitFor(() => expect(view.getByText('2 titles')).toBeTruthy());
+    if (HONEY_COLLECTION) {
+      await waitFor(() => expect(view.getByTestId('collection-filter-sort')).toBeTruthy());
+      expect(view.queryByTestId('collection-count')).toBeNull();
+      await waitFor(() => {
+        expect(
+          view.queryAllByLabelText(/Film m1/).length + view.queryAllByText('Film m1').length,
+        ).toBeGreaterThan(0);
+        expect(
+          view.queryAllByLabelText(/Film m2/).length + view.queryAllByText('Film m2').length,
+        ).toBeGreaterThan(0);
+      });
+      await choose(view, 'List');
+      await waitFor(() => expect(modeOf(view)).toBe('list'));
+      expect(view.getByTestId('collection-filter-sort')).toBeTruthy();
+      expect(view.queryByTestId('collection-count')).toBeNull();
+      await waitFor(() => {
+        expect(
+          view.queryAllByLabelText(/Film m1/).length + view.queryAllByText('Film m1').length,
+        ).toBeGreaterThan(0);
+        expect(
+          view.queryAllByLabelText(/Film m2/).length + view.queryAllByText('Film m2').length,
+        ).toBeGreaterThan(0);
+      });
+    } else {
+      await waitFor(() => expect(view.getByText('2 titles')).toBeTruthy());
+      await choose(view, 'List');
+      await waitFor(() => expect(view.getByText('2 titles')).toBeTruthy());
+    }
   });
 });
 
@@ -835,7 +878,13 @@ describe('a section that lands under an open menu', () => {
     await waitFor(() => expect(skeletons(view)).toHaveLength(0), {
       timeout: 3000,
     });
-    expect(view.getByTestId('collection-count')).toBeTruthy();
+    if (HONEY_COLLECTION) {
+      expect(view.queryByTestId('collection-count')).toBeNull();
+      expect(view.getByTestId('collection-filter-sort')).toBeTruthy();
+      expect(view.getByRole('menuitem', { name: 'Lists' })).toBeTruthy();
+    } else {
+      expect(view.getByTestId('collection-count')).toBeTruthy();
+    }
     expect(view.getByRole('menuitem', { name: 'Watched' })).toBeTruthy();
     expect(menu(view).props.accessibilityState).toMatchObject({ expanded: true });
 
@@ -850,9 +899,15 @@ describe('a section that lands under an open menu', () => {
     await choose(view, 'Watchlist');
     await waitFor(() => expect(skeletons(view).length).toBeGreaterThan(0));
     expect(view.getByTestId('collection-toolbar')).toBeTruthy();
-    expect(view.getByTestId('collection-my-lists')).toBeTruthy();
-    // The tools act on titles, so they wait for some.
-    expect(view.queryByTestId('collection-filter-sort')).toBeNull();
+    if (HONEY_COLLECTION) {
+      expect(view.queryByTestId('collection-filter-sort')).toBeNull();
+      expect(view.queryByTestId('collection-my-lists')).toBeNull();
+      expect(await honeyMenuNames(view)).toEqual(['Watched', 'Watchlist', 'Lists']);
+    } else {
+      expect(view.getByTestId('collection-my-lists')).toBeTruthy();
+      // The tools act on titles, so they wait for some.
+      expect(view.queryByTestId('collection-filter-sort')).toBeNull();
+    }
   });
 });
 
@@ -982,16 +1037,30 @@ describe('the way to Lists', () => {
   it('is a labelled link that pushes My lists from this door', async () => {
     mockTables.user_media = [watched('m1', 'movie')];
     const view = await open();
-    const link = await waitFor(() => view.getByRole('link', { name: 'My lists' }));
+    if (HONEY_COLLECTION) {
+      expect(view.queryByRole('link', { name: 'My lists' })).toBeNull();
+      await fireEvent.press(menu(view));
+      await fireEvent.press(await view.findByRole('menuitem', { name: 'Lists' }));
+      expect(mockPush).toHaveBeenCalledWith('/lists?entry=collection');
+      expect(view.queryAllByRole('menuitem')).toHaveLength(0);
+      expect(shown(view)).toBe('Watched');
+    } else {
+      const link = await waitFor(() => view.getByRole('link', { name: 'My lists' }));
 
-    await fireEvent.press(link);
-    expect(mockPush).toHaveBeenCalledWith('/lists?entry=collection');
+      await fireEvent.press(link);
+      expect(mockPush).toHaveBeenCalledWith('/lists?entry=collection');
+    }
   });
 
   it('is there on an empty collection too', async () => {
     const view = await open();
     await waitFor(() => expect(view.getByText('Your watched list starts here')).toBeTruthy());
-    expect(view.getByRole('link', { name: 'My lists' })).toBeTruthy();
+    if (HONEY_COLLECTION) {
+      expect(view.queryByRole('link', { name: 'My lists' })).toBeNull();
+      expect(await honeyMenuNames(view)).toEqual(['Watched', 'Watchlist', 'Lists']);
+    } else {
+      expect(view.getByRole('link', { name: 'My lists' })).toBeTruthy();
+    }
   });
 
   it('stays there while a segment loads and when its read fails', async () => {
@@ -999,18 +1068,32 @@ describe('the way to Lists', () => {
     mockFailing.add('watchlist');
     const view = await open();
     await waitFor(() => expect(view.getByText('Could not load')).toBeTruthy());
-    expect(view.getByRole('link', { name: 'My lists' })).toBeTruthy();
+    if (HONEY_COLLECTION) {
+      expect(view.queryByRole('link', { name: 'My lists' })).toBeNull();
+      expect(await honeyMenuNames(view)).toEqual(['Watched', 'Watchlist', 'Lists']);
 
-    await choose(view, 'Watchlist');
-    await waitFor(() => expect(shown(view)).toBe('Watchlist'));
-    expect(view.getByRole('link', { name: 'My lists' })).toBeTruthy();
+      await choose(view, 'Watchlist');
+      await waitFor(() => expect(shown(view)).toBe('Watchlist'));
+      expect(await honeyMenuNames(view)).toEqual(['Watched', 'Watchlist', 'Lists']);
+    } else {
+      expect(view.getByRole('link', { name: 'My lists' })).toBeTruthy();
+
+      await choose(view, 'Watchlist');
+      await waitFor(() => expect(shown(view)).toBe('Watchlist'));
+      expect(view.getByRole('link', { name: 'My lists' })).toBeTruthy();
+    }
   });
 
   it('is there on the Watchlist', async () => {
     const view = await open();
     await choose(view, 'Watchlist');
     await waitFor(() => expect(shown(view)).toBe('Watchlist'));
-    expect(view.getByRole('link', { name: 'My lists' })).toBeTruthy();
+    if (HONEY_COLLECTION) {
+      expect(view.queryByRole('link', { name: 'My lists' })).toBeNull();
+      expect(await honeyMenuNames(view)).toEqual(['Watched', 'Watchlist', 'Lists']);
+    } else {
+      expect(view.getByRole('link', { name: 'My lists' })).toBeTruthy();
+    }
   });
 
   it('opens on Movies when the build before left Lists as the remembered mode', async () => {
@@ -1042,11 +1125,11 @@ describe('the header and the tabs', () => {
    * Maroon DM Serif Display, about 22pt, with a Maroon chevron — one 44pt control that opens
    * a menu of the sections, the one showing marked.
    */
-  it('names the section in Maroon DM Serif with a Maroon chevron, one 44pt control', async () => {
+  it('uses the layout’s section heading color with a Maroon chevron, one 44pt control', async () => {
     const view = await open();
     const label = StyleSheet.flatten(view.getByTestId('collection-mode-label').props.style);
-    expect(label.color).toBe(theme.semantic.action);
-    expect(label.fontFamily).toBe(fontFamily.serif);
+    expect(label.color).toBe(HONEY_COLLECTION ? editorial.ink : theme.semantic.action);
+    expect(label.fontFamily).toBe(HONEY_COLLECTION ? 'PlayfairDisplay_500Medium' : fontFamily.serif);
     expect(label.fontSize).toBeGreaterThanOrEqual(21);
     expect(label.fontSize).toBeLessThanOrEqual(23);
     // Wraps rather than truncating.
@@ -1065,11 +1148,21 @@ describe('the header and the tabs', () => {
 
     await fireEvent.press(menu(view));
     const items = await view.findAllByRole('menuitem');
-    expect(items.map((item) => item.props.accessibilityState?.selected)).toEqual([
-      true,
-      false,
-      false,
-    ]);
+    if (HONEY_COLLECTION) {
+      expect(items.map((item) => item.props.accessibilityLabel)).toEqual([...SEGMENTS, 'Lists']);
+      expect(items.map((item) => item.props.accessibilityState?.selected)).toEqual([
+        true,
+        false,
+        false,
+        false,
+      ]);
+    } else {
+      expect(items.map((item) => item.props.accessibilityState?.selected)).toEqual([
+        true,
+        false,
+        false,
+      ]);
+    }
     await fireEvent.press(view.getByRole('menuitem', { name: 'Watchlist' }));
     await waitFor(() => expect(shown(view)).toBe('Watchlist'));
     expect(view.queryAllByRole('menuitem')).toHaveLength(0);
@@ -1709,5 +1802,25 @@ describe('the remembered section', () => {
     expect(mockPrefReads.some((name) => name.includes('for-you'))).toBe(false);
     expect(mockPrefWrites.some((write) => write.name.includes('for-you'))).toBe(false);
     expect(mockPrefStore['user-1.for-you.selection']).toEqual({ medium: 'tv', topMedium: 'tv' });
+  });
+});
+
+const honeyIt = process.env.EXPO_PUBLIC_BINGD_HONEY === '1' ? it : it.skip;
+describe('Honey collection menu', () => {
+  honeyIt('ends with Lists, which opens My lists and keeps the segment', async () => {
+    const view = await open();
+    await waitFor(() => expect(view.getByText('Your watched list starts here')).toBeTruthy());
+    expect(view.queryByRole('link', { name: 'My lists' })).toBeNull();
+    expect(view.getByHintText('Choose Watched or Watchlist, or open Lists')).toBeTruthy();
+    const writes = mockPrefWrites.length;
+    await fireEvent.press(menu(view));
+    const items = await view.findAllByRole('menuitem');
+    const last = items[items.length - 1];
+    if (!last) throw new Error('Expected the collection menu to have items');
+    expect(last.props.accessibilityLabel).toBe('Lists');
+    await fireEvent.press(last);
+    expect(mockPush).toHaveBeenCalledWith('/lists?entry=collection');
+    expect(shown(view)).toBe('Watched');
+    expect(mockPrefWrites.slice(writes)).toEqual([]);
   });
 });

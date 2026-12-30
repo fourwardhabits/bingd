@@ -1,6 +1,7 @@
 import { StyleSheet, View } from 'react-native';
 
-import { inkAlpha, theme } from '../tokens';
+import { inkAlpha, createThemedStyles } from '../tokens';
+import { HONEY } from '../tokens/wine';
 
 /**
  * Where a screen's controls stop and its content starts.
@@ -24,8 +25,17 @@ import { inkAlpha, theme } from '../tokens';
  * page is one continuous surface with artwork sitting on it.
  */
 export function HeaderBoundary() {
+  const styles = useStyles();
+  // §68 (Suraj's U4 review): in the new layout the deep masthead is the seam, and what
+  // follows it joins flush: no hairline and no shade.
+  if (HONEY) return null;
   return (
-    <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      testID="header-boundary"
+    >
       <View style={styles.hairline} />
       {SHADE.map((alpha, index) => (
         <View key={index} style={[styles.band, { backgroundColor: inkAlpha(alpha) }]} />
@@ -42,10 +52,10 @@ export function HeaderBoundary() {
  */
 const SHADE = [0.04, 0.02, 0.01];
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   hairline: {
     height: StyleSheet.hairlineWidth * 2,
     backgroundColor: theme.border.hairline,
   },
   band: { height: 2 },
-});
+}));

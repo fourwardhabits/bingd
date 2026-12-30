@@ -4,6 +4,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { theme } from '@/ui/tokens';
 
+import { HONEY } from '@/ui/tokens/wine';
+
 import { TitleTopBar } from './TitleTopBar';
 
 /**
@@ -158,6 +160,13 @@ describe('the controls', () => {
      * means when the ground behind it has changed colour.
      */
     const view = await at(0);
+    if (HONEY) {
+      // The new layout draws one glyph on a held disc instead, so nothing crosses over
+      // (TitleChromeContrast.test.tsx).
+      expect(view.getByTestId('title-back-glyph')).toBeTruthy();
+      expect(view.getByTestId('title-back-disc')).toBeTruthy();
+      return;
+    }
     const light = view
       .getByTestId('title-back')
       .children.map((child) => flatten((child as never as { props: { style: unknown } }).props.style))

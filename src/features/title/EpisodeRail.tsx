@@ -14,7 +14,7 @@ import {
 import { formatShortDate } from '@/lib/dates';
 import { stillUri } from '@/lib/images';
 import { Sheet, SheetDone, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles, useTheme } from '@/ui/tokens';
 
 import type { TitleEpisode } from './use-season-episodes';
 
@@ -38,7 +38,7 @@ import type { TitleEpisode } from './use-season-episodes';
  *
  * **Virtualised, in the scroll direction only.** A horizontal `FlatList` inside the page's
  * vertical scroller is the supported nesting, so a two-hundred-episode season costs a few
- * cards at a time and needs no "Show all".
+ * cards at a time. See all reuses the same data in a vertical list.
  *
  * **No vertical padding of its own.** Like `TrailerRail`, the space above the rail belongs
  * to the section, outside the scroller, so a rail still coasting from a fling cannot take
@@ -52,6 +52,7 @@ export function EpisodeRail({
   /** `Season 2`, for the sheet's eyebrow. Null when the page has no season number. */
   seasonLabel?: string | null;
 }) {
+  const styles = useStyles();
   const { width } = useWindowDimensions();
   const cardWidth = railCardWidth(width);
   const [open, setOpen] = useState<number | null>(null);
@@ -76,6 +77,7 @@ export function EpisodeRail({
   return (
     <>
       <FlatList
+        extraData={styles}
         horizontal
         data={episodes}
         // Position as well as number: TMDB occasionally repeats an episode number within a
@@ -111,7 +113,10 @@ export const railCardWidth = (screenWidth: number) =>
 
 const CARD_MAX = 240;
 
-const Gap = () => <View style={styles.gap} />;
+const Gap = () => {
+  const styles = useStyles();
+  return <View style={styles.gap} />;
+};
 
 /** `Episode 3`: the number is never dropped, and stands in for a missing name. */
 const numberLabel = (episodeNumber: number) => `Episode ${episodeNumber}`;
@@ -131,6 +136,8 @@ const EpisodeCard = memo(function EpisodeCard({
   width: number;
   onOpen: (index: number) => void;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   const [failed, setFailed] = useState(false);
   const uri = failed ? null : stillUri(stillPath);
   const number = numberLabel(episodeNumber);
@@ -190,6 +197,7 @@ export function EpisodeSheet({
   seasonLabel: string | null;
   onClose: () => void;
 }) {
+  const styles = useStyles();
   const { height } = useWindowDimensions();
   const [failed, setFailed] = useState(false);
   const number = numberLabel(episode.episode_number);
@@ -224,7 +232,7 @@ export function EpisodeSheet({
           <Text variant="caption" tone="tertiary">
             {eyebrow}
           </Text>
-          <Text variant="title2" accessibilityRole="header">
+          <Text variant="title2" heading="media" accessibilityRole="header">
             {name}
           </Text>
           {meta ? (
@@ -244,7 +252,96 @@ export function EpisodeSheet({
   );
 }
 
-const styles = StyleSheet.create({
+/** All episodes share the rail's query and preserve its order, including duplicate numbers. */
+export function EpisodeListSheet({
+  episodes,
+  seasonLabel,
+  onClose,
+}: {
+  episodes: readonly TitleEpisode[];
+  seasonLabel: string;
+  onClose: () => void;
+}) {
+  const styles = useStyles();
+  return (
+    <Sheet fullPage visible onClose={onClose} label={`Episodes · ${seasonLabel}`}>
+      <View style={{flexDirection:'row', alignItems:'center',paddingTop:8}}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onClose} style={{width:44,height:44,justifyContent:'center',alignItems:'center'}}>
+          <Text variant="title2">‹</Text>
+        </Pressable>
+      <Text variant="title2" accessibilityRole="header" style={[styles.listHeading,{flex:1}]}>
+        Episodes · {seasonLabel}
+      </Text></View>
+      <FlatList
+        data={episodes}
+        keyExtractor={(item, index) => `${item.episode_number}-${index}`}
+        style={{flex:1}}
+        contentContainerStyle={styles.sheetBody}
+        renderItem={({ item }) => <EpisodeSummary episode={item} />}
+        initialNumToRender={6}
+        windowSize={5}
+        testID="episode-list-sheet"
+      />
+    </Sheet>
+  );
+}
+
+function EpisodeSummary({ episode }: { episode: TitleEpisode }) {
+  const styles = useStyles();
+  const theme = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const [failed, setFailed] = useState<string | null>(null);
+  const uri = stillUri(episode.still_path);
+
+  const title = [numberLabel(episode.episode_number), episode.title]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <View style={[styles.summary, (width < 350 || fontScale > 1.3) && styles.stack]}>
+      <View style={[styles.frame, styles.thumb]}>
+        {uri && uri !== failed ? (
+          <Image
+            source={{ uri }}
+            contentFit="cover"
+            style={StyleSheet.absoluteFill}
+            accessibilityIgnoresInvertColors
+            onError={() => setFailed(uri)}
+            testID="episode-list-still"
+          />
+        ) : (
+          <Ionicons name="tv-outline" size={theme.layout.icon.lg} color={theme.text.tertiary} />
+        )}
+      </View>
+      <View style={styles.summaryText}>
+        <Text variant="callout" accessibilityRole="header">
+          {title}
+        </Text>
+        {episode.overview ? (
+          <Text
+            variant="footnote"
+            tone="secondary"
+
+          >
+            {episode.overview}
+          </Text>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+const useStyles = createThemedStyles((theme) => ({
+  listHeading: { paddingHorizontal: theme.layout.gutter, paddingVertical: theme.space[2] },
+  summary: {
+    flexDirection: 'row',
+    gap: theme.space[3],
+    paddingVertical: theme.space[2],
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.border.hairline,
+  },
+  stack: { flexDirection: 'column' },
+  thumb: { width: 108 },
+  summaryText: { flexShrink: 1, gap: theme.space[1] },
   rail: { paddingHorizontal: theme.layout.gutter },
   gap: { width: theme.space[3] },
   card: { gap: theme.space[1] },
@@ -271,4 +368,4 @@ const styles = StyleSheet.create({
   },
   sheetHeading: { gap: theme.space[1] },
   pressed: { opacity: 0.7 },
-});
+}));

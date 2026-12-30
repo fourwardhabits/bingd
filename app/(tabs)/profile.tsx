@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -17,10 +17,7 @@ import { WatchlistGroupSheet } from '@/features/feed/WatchlistGroupSheet';
 import { batchMedium } from '@/features/ranking/RankedSummary';
 import { useCurrentProfile } from '@/features/auth';
 import { shouldMask, useWatched } from '@/features/collection/use-watched';
-import {
-  activityMetadata,
-  activitySentence,
-} from '@/features/feed/activity';
+import { activityMetadata, activitySentence, watchLabel } from '@/features/feed/activity';
 import { CommentSheet } from '@/features/feed/CommentSheet';
 import { useCommentCounts } from '@/features/feed/use-comments';
 import { activityReaction } from '@/features/feed/reaction-summary';
@@ -43,7 +40,11 @@ import { FollowListSheet } from '@/features/profile/FollowListSheet';
 import { RankedTitlesSheet } from '@/features/profile/RankedTitlesSheet';
 import { InviteFriendsButton } from '@/features/profile/InviteFriendsButton';
 import { ProfileActions } from '@/features/profile/ProfileActions';
+import { AVATAR_MEET, ProfileCover } from '@/features/profile/ProfileCover';
 import { ProfileIdentity } from '@/features/profile/ProfileIdentity';
+import { ProfileReviews } from '@/features/profile/ProfileReviews';
+import { useCoverCandidates } from '@/features/profile/use-cover-candidates';
+import { useProfileCover } from '@/features/profile/use-profile-cover';
 import { ProfileLists } from '@/features/lists/ProfileLists';
 import { ProfileWatchlist } from '@/features/profile/ProfileWatchlist';
 import { TopRanked } from '@/features/profile/TopRanked';
@@ -52,10 +53,12 @@ import { posterUri } from '@/lib/images';
 import { queryKeys } from '@/lib/query';
 import { TAB_ROUTES } from '@/lib/routes';
 import { useTabReset } from '@/ui/use-tab-reset';
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 import {
   ActivityRow,
   AppHeader,
+  Button,
   HeaderBoundary,
   EmptyState,
   Screen,
@@ -84,12 +87,17 @@ import {
  * in the feed — which it is.
  */
 export default function ProfileScreen() {
+  const theme = useTheme();
   const profile = useCurrentProfile();
   const router = useRouter();
   const queryClient = useQueryClient();
   const feed = useActorActivity(profile.id);
   const watched = useWatched(profile.id);
   const stats = useProfileStats(profile.id);
+  // §65.2 #04, new layout only: the cover and its owner sheet. The automatic cover is drawn
+  // from what Top ranked already shows (`useCoverCandidates`), never from watch history.
+  const coverCandidates = useCoverCandidates(profile.id, HONEY);
+  const cover = useProfileCover(HONEY ? profile.id : null, coverCandidates);
   const [commentsFor, setCommentsFor] = useState<string | null>(null);
   /** The activity whose reactor list is open — the summary line is the way in. */
   const [detailFor, setDetailFor] = useState<string | null>(null);
@@ -135,17 +143,23 @@ export default function ProfileScreen() {
   // original rule true by construction: closing the sheet cannot re-trigger a
   // param that is no longer there, and the *next* arrival sets it afresh.
   const { awards: awardsParam } = useLocalSearchParams<{ awards?: string }>();
-  const [awardsOpen, setAwardsOpen] = useState(awardsParam === '1');
+  const navigation = useNavigation();
+  const [awardsOpen, setAwardsOpen] = useState(!HONEY && awardsParam === '1');
   useEffect(() => {
     if (awardsParam === '1') {
       // Synchronising FROM an external system — the URL — which is the case the
       // rule's own doc carves out; the param is consumed in the same breath, so
       // this fires once per arrival, not per render.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setAwardsOpen(true);
-      router.setParams({ awards: undefined });
+      if (HONEY) router.push('/awards/book');
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- consume external navigation on legacy builds
+      else setAwardsOpen(true);
+      // This screen's own setParams, not the router's: a launch at the link mounts the tab
+      // before the root navigator is ready, and `router.setParams` throws there (C16;
+      // LinkParamsRouter.test.tsx). The screen's navigation object clears this route's own
+      // parameter, including on a tab entered by `router.replace`.
+      navigation.setParams({ awards: undefined } as never);
     }
-  }, [awardsParam, router]);
+  }, [awardsParam, navigation, router]);
 
   /**
    * **Re-tapping the Profile tab** (founder, physical iOS 1.0.1 build 8).
@@ -224,6 +238,8 @@ export default function ProfileScreen() {
   const openComments = commentsFor ? (recent.find((e) => e.id === commentsFor) ?? null) : null;
 
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    // The new layout shows five rows mid-page and pages on the full activity screen.
+    if (HONEY) return;
     if (!feed.hasNextPage || feed.isFetchingNextPage || feed.isError) return;
     if (isNearEnd(event)) void feed.fetchNextPage();
   };
@@ -274,10 +290,149 @@ export default function ProfileScreen() {
     void queryClient.refetchQueries({ queryKey: queryKeys.rankings(profile.id, 'movies') });
     void queryClient.refetchQueries({ queryKey: queryKeys.rankings(profile.id, 'tv_seasons') });
     void queryClient.refetchQueries({ queryKey: queryKeys.rankings(profile.id, 'tv_shows') });
+    // The new layout's cover and Reviews (L3m): both own their reads, and a pull is how a
+    // failed one recovers. `useProfileNotes`' key; the cover's by its key.
+    if (HONEY) {
+      void queryClient.refetchQueries({ queryKey: queryKeys.profileCover(profile.id) });
+      void queryClient.refetchQueries({ queryKey: ['profile-notes', profile.id] });
+    }
   };
 
+  const openFullActivity = () =>
+    router.push({
+      pathname: '/activity/by/[userId]',
+      params: { userId: profile.id, name: profile.display_name || profile.username },
+    });
+  /** Recent activity: the whole paged list in the minimal layout, five rows in the new one. */
+  const activitySection = (
+    <View style={styles.section} testID="profile-recent-activity">
+      <SectionHeader
+        title="Recent activity"
+        size="large"
+        editorial
+        // New layout: five rows here, the rest one tap away (§65.2 #04).
+        actionLabel={HONEY && recent.length > 0 ? 'See all' : undefined}
+        actionAccessibilityLabel="See all activity"
+        onPressAction={HONEY && recent.length > 0 ? openFullActivity : undefined}
+      />
+      {feed.isPending ? (
+        <SkeletonRow count={2} />
+      ) : feed.isError && recent.length === 0 ? (
+        /* Before the empty branch, not after it. A failed read would otherwise be
+           indistinguishable from an account that has done nothing — and "Nothing
+           here yet" is a statement about the reader rather than about the request.
+
+           **`recent.length === 0` is what makes this the *first* page's error.**
+           Once rows are on screen an infinite query still reports `isError` after a
+           later page fails, and this state would then replace nothing but add a
+           sentence about the whole read above a screenful of activity that arrived
+           perfectly well. That case belongs to `ActivityPageFooter`, which apologises
+           for the one page that failed and leaves the rest alone. */
+        <EmptyState
+          kind="couldNotLoad"
+          compact
+          title="Could not load your activity"
+          body="Check your connection and try again."
+          action={{ label: 'Try again', onPress: () => void feed.refetch() }}
+        />
+      ) : recent.length === 0 ? (
+        <EmptyState
+          kind="nothingYet"
+          compact
+          title="Nothing here yet"
+          body="Rank or log a title and it will show up here."
+        />
+      ) : null}
+      {/* The rows a row's step apart; the first follows the heading's row directly. */}
+      <View style={styles.rows}>
+        {(HONEY ? recent.slice(0, RECENT_ROWS) : recent).map((event) => {
+          const summary = reactions.data?.get(event.id);
+          return (
+            <ActivityRow
+              key={event.id}
+              // §68 C: every row here is this person's; no face on the poster.
+              scoped
+              actorName={event.actorName}
+              actorAvatarUri={event.actorAvatarUri}
+              // The shared vocabulary, not a local guess. This line used to read
+              // `type === 'title_logged' ? 'watched' : 'ranked'`, which called a
+              // finished season "ranked" here and "finished" in the feed — one
+              // event saying two things on two screens.
+              verb={sentenceOf(event).verb}
+              tail={sentenceOf(event).tail}
+              /* "ranked Sheroes and 2 more" (20261023000100); a session reads "ranked
+                 Kaiju No. 8 + 15 more" (20261130000900). One rule, `activitySentence`. */
+              tailAction={sentenceOf(event).tailAction}
+              companions={event.companions}
+              title={event.title}
+              year={event.year}
+              // §68 C: the viewing's own number, from the same read as its frozen score
+              // (`feed_watch_scores`): "2nd watch · 2025". A first viewing says nothing, as
+              // in the Feed. New layout only; the minimal layout's rows are unchanged.
+              watchLabel={HONEY ? watchLabel(event.watchNumber) : null}
+              posterUri={posterUri(event.posterPath)}
+              /**
+               * The same leading artwork the feed draws, from the same resolver.
+               *
+               * Without it an award row fell back to `<Poster uri={null}>` and
+               * `MissingArtwork` drew the initial — a beige tile reading "S" where
+               * the feed showed Spark, for the same event. The data was never
+               * missing: this row is the same `FeedItem` from the same
+               * `activityPage` call, and only the rendering differed.
+               */
+              lead={activityLead(event)}
+              metadata={activityMetadata({
+                kind: event.kind,
+                genres: event.genres,
+                certification: event.certification,
+                runtimeMinutes: event.runtimeMinutes,
+                episodeCount: event.episodeCount,
+              })}
+              score={event.score}
+              bucket={event.bucket}
+              note={event.note?.text ?? null}
+              noteHasSpoilers={event.note?.hasSpoilers ?? false}
+              noteMasked={shouldMask({
+                hasSpoilers: event.note?.hasSpoilers ?? false,
+                mediaItemId: event.mediaItemId,
+                viewerId: profile.id,
+                authorId: event.actorId,
+                watched: watched.data,
+              })}
+              timeLabel={new Date(event.activityAt).toLocaleDateString()}
+              onPressTitle={() =>
+                event.mediaItemId && router.push(`/title/${event.mediaItemId}`)
+              }
+              // The same interactions the Feed offers, because it is the same event.
+              // Reading what people said about your own ranking is the point of
+              // having the row here at all. Every row here is yours, and the heart is
+              // offered on it as anywhere else (founder, 2026-11-11).
+              reaction={activityReaction({
+                summary,
+                viewerId: profile.id,
+                onToggle: () => void setReaction(event.id, summary?.mine ? null : 'love'),
+                onOpenDetail: () => setDetailFor(event.id),
+              })}
+              onPressComments={() => setCommentsFor(event.id)}
+              commentCount={commentCounts.data?.get(event.id) ?? 0}
+            />
+          );
+        })}
+        {HONEY ? null : (
+        <ActivityPageFooter
+          isFetchingNextPage={feed.isFetchingNextPage}
+          isError={feed.isError}
+          hasNextPage={feed.hasNextPage}
+          count={recent.length}
+          onRetry={() => void feed.fetchNextPage()}
+        />
+        )}
+      </View>
+    </View>
+  );
+
   return (
-    <Screen>
+    <Screen masthead>
       <AppHeader
         // The gear alone (founder, UI cohesion pass, 2026-11-06). The bell that sat
         // beside it was a second door to the inbox; the inbox's door is Feed's bell.
@@ -332,8 +487,16 @@ export default function ProfileScreen() {
           />
         }
       >
+        {/* §68 (Suraj's U4 review): the cover is decoration here, centred and unobscured,
+            with no control on it. The owner chooses it from Edit profile, beside the avatar
+            (`CoverSetting`, with L3m's availability rules). */}
+        {HONEY ? <ProfileCover cover={cover} /> : null}
         <ProfileIdentity
-          card
+          // §68 C, new layout: on the page under the cover, no card; the avatar alone
+          // meets the cover's lower edge, with the name at left.
+          card={!HONEY}
+          flat={HONEY}
+          avatarMeet={HONEY ? AVATAR_MEET : undefined}
           name={profile.display_name || profile.username}
           username={profile.username}
           bio={profile.bio}
@@ -408,11 +571,31 @@ export default function ProfileScreen() {
              * the trailing half: an invite is from the signed-in person, and that page
              * is about somebody else.
              */
-            <ProfileActions
-              compact
-              onShare={() => void shareProfile()}
-              trailing={<InviteFriendsButton size="sm" />}
-            />
+            HONEY ? (
+              // Match both actions below the stats. Editing stays in Settings.
+              <View style={styles.ownerControls} testID="profile-actions-text">
+                <View style={styles.ownerAction}>
+                  <Button
+                    label="Share profile"
+                    kind="secondary"
+                    icon="share-outline"
+                    inset="snug"
+                    stretch
+                    onPress={() => void shareProfile()}
+                    testID="profile-share"
+                  />
+                </View>
+                <View style={styles.ownerAction}>
+                  <InviteFriendsButton kind="profile" />
+                </View>
+              </View>
+            ) : (
+              <ProfileActions
+                compact
+                onShare={() => void shareProfile()}
+                trailing={<InviteFriendsButton size="sm" />}
+              />
+            )
           }
         />
 
@@ -479,6 +662,10 @@ export default function ProfileScreen() {
           }
         />
 
+        {/* §65.2 #04 order in the new layout: Top ranked → Recent activity (five) →
+            Watchlist → Lists → Reviews. The minimal layout keeps activity last. */}
+        {HONEY ? activitySection : null}
+
         {/* Immediately after Top Ranked, and that order is the product decision rather
             than a layout one: what somebody loves, then what they want to watch next. */}
         <ProfileWatchlist
@@ -505,114 +692,15 @@ export default function ProfileScreen() {
           headingSize="large"
         />
 
-        <View style={styles.section}>
-          <SectionHeader title="Recent activity" size="large" />
-          {feed.isPending ? (
-            <SkeletonRow count={2} />
-          ) : feed.isError && recent.length === 0 ? (
-            /* Before the empty branch, not after it. A failed read would otherwise be
-               indistinguishable from an account that has done nothing — and "Nothing
-               here yet" is a statement about the reader rather than about the request.
-
-               **`recent.length === 0` is what makes this the *first* page's error.**
-               Once rows are on screen an infinite query still reports `isError` after a
-               later page fails, and this state would then replace nothing but add a
-               sentence about the whole read above a screenful of activity that arrived
-               perfectly well. That case belongs to `ActivityPageFooter`, which apologises
-               for the one page that failed and leaves the rest alone. */
-            <EmptyState
-              kind="couldNotLoad"
-              compact
-              title="Could not load your activity"
-              body="Check your connection and try again."
-              action={{ label: 'Try again', onPress: () => void feed.refetch() }}
-            />
-          ) : recent.length === 0 ? (
-            <EmptyState
-              kind="nothingYet"
-              compact
-              title="Nothing here yet"
-              body="Rank or log a title and it will show up here."
-            />
-          ) : null}
-          {/* The rows a row's step apart; the first follows the heading's row directly. */}
-          <View style={styles.rows}>
-            {recent.map((event) => {
-              const summary = reactions.data?.get(event.id);
-              return (
-                <ActivityRow
-                  key={event.id}
-                  actorName={event.actorName}
-                  actorAvatarUri={event.actorAvatarUri}
-                  // The shared vocabulary, not a local guess. This line used to read
-                  // `type === 'title_logged' ? 'watched' : 'ranked'`, which called a
-                  // finished season "ranked" here and "finished" in the feed — one
-                  // event saying two things on two screens.
-                  verb={sentenceOf(event).verb}
-                  tail={sentenceOf(event).tail}
-                  /* "ranked Sheroes and 2 more" (20261023000100); a session reads "ranked
-                     Kaiju No. 8 + 15 more" (20261130000900). One rule, `activitySentence`. */
-                  tailAction={sentenceOf(event).tailAction}
-                  companions={event.companions}
-                  title={event.title}
-                  year={event.year}
-                  posterUri={posterUri(event.posterPath)}
-                  /**
-                   * The same leading artwork the feed draws, from the same resolver.
-                   *
-                   * Without it an award row fell back to `<Poster uri={null}>` and
-                   * `MissingArtwork` drew the initial — a beige tile reading "S" where
-                   * the feed showed Spark, for the same event. The data was never
-                   * missing: this row is the same `FeedItem` from the same
-                   * `activityPage` call, and only the rendering differed.
-                   */
-                  lead={activityLead(event)}
-                  metadata={activityMetadata({
-                    kind: event.kind,
-                    genres: event.genres,
-                    certification: event.certification,
-                    runtimeMinutes: event.runtimeMinutes,
-                    episodeCount: event.episodeCount,
-                  })}
-                  score={event.score}
-                  bucket={event.bucket}
-                  note={event.note?.text ?? null}
-                  noteHasSpoilers={event.note?.hasSpoilers ?? false}
-                  noteMasked={shouldMask({
-                    hasSpoilers: event.note?.hasSpoilers ?? false,
-                    mediaItemId: event.mediaItemId,
-                    viewerId: profile.id,
-                    authorId: event.actorId,
-                    watched: watched.data,
-                  })}
-                  timeLabel={new Date(event.activityAt).toLocaleDateString()}
-                  onPressTitle={() =>
-                    event.mediaItemId && router.push(`/title/${event.mediaItemId}`)
-                  }
-                  // The same interactions the Feed offers, because it is the same event.
-                  // Reading what people said about your own ranking is the point of
-                  // having the row here at all. Every row here is yours, and the heart is
-                  // offered on it as anywhere else (founder, 2026-11-11).
-                  reaction={activityReaction({
-                    summary,
-                    viewerId: profile.id,
-                    onToggle: () => void setReaction(event.id, summary?.mine ? null : 'love'),
-                    onOpenDetail: () => setDetailFor(event.id),
-                  })}
-                  onPressComments={() => setCommentsFor(event.id)}
-                  commentCount={commentCounts.data?.get(event.id) ?? 0}
-                />
-              );
-            })}
-            <ActivityPageFooter
-              isFetchingNextPage={feed.isFetchingNextPage}
-              isError={feed.isError}
-              hasNextPage={feed.hasNextPage}
-              count={recent.length}
-              onRetry={() => void feed.fetchNextPage()}
-            />
-          </View>
-        </View>
+        {HONEY ? null : activitySection}
+        {HONEY ? (
+          <ProfileReviews
+            userId={profile.id}
+            viewerId={profile.id}
+            watched={watched.data}
+            onPressTitle={(id) => router.push(`/title/${id}`)}
+          />
+        ) : null}
       </ScrollView>
 
       {/* The titles one Unranked sitting ranked (20261020000100). Mounted only while
@@ -623,6 +711,7 @@ export default function ProfileScreen() {
           medium={rankingBatchFor.medium as 'movies' | 'tv_seasons'}
           actorId={rankingBatchFor.actorId}
           viewerId={profile.id}
+          onPressTitle={(id) => router.push(`/title/${id}`)}
           onClose={() => setRankingBatchFor(null)}
         />
       ) : null}
@@ -708,7 +797,17 @@ export default function ProfileScreen() {
   );
 }
 
+/** How many recent rows the new layout shows before See all (§65.2 #04). */
+const RECENT_ROWS = 5;
+
 const styles = StyleSheet.create({
+  ownerControls: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'stretch',
+    gap: theme.space[2],
+  },
+  ownerAction: { flexBasis: 138, flexGrow: 1, flexShrink: 1, minWidth: 0 },
   content: { paddingBottom: theme.space[10] },
   /**
    * A profile section: 20pt of seam, then the heading's 44pt row, whose 13pt under the line

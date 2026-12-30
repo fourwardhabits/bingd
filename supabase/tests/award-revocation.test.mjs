@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 
-import { createTestDb } from './harness.mjs';
+import { createTestDbBefore } from './harness.mjs';
 
 /**
  * An award the collection still supports — 20260904000100.
@@ -165,7 +165,9 @@ const giveSeasons = async (who, n) => {
 };
 
 before(async () => {
-  t = await createTestDb();
+  // Historical 20-track contract. The 100-track contract, including revocation,
+  // runs separately in release-awards.test.mjs against the release schema.
+  t = await createTestDbBefore('20261229030000_awards_discovery_inbox_tour.sql');
 });
 
 after(async () => t?.close());

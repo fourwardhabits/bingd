@@ -18,6 +18,8 @@ export type TrendingShelfProps = {
    * its accessible name either way.
    */
   showTitle?: boolean;
+  /** §68 A3: the Feed's Trending, turned and staggered on its glass. Nowhere else. */
+  tilted?: boolean;
 };
 
 /**
@@ -39,7 +41,12 @@ export type TrendingShelfProps = {
  * uses. Trending TV is series-level and a series is never ranked (PRD §10), so those
  * tiles are bare — which is a property of the data, not a case handled here.
  */
-export function TrendingShelf({ userId, onPressTitle, showTitle = true }: TrendingShelfProps) {
+export function TrendingShelf({
+  userId,
+  onPressTitle,
+  showTitle = true,
+  tilted = false,
+}: TrendingShelfProps) {
   const trending = useTrending();
   const ranked = useRankedCollection(userId, 'movies');
 
@@ -60,6 +67,7 @@ export function TrendingShelf({ userId, onPressTitle, showTitle = true }: Trendi
     <PosterShelf
       title="Trending now"
       showTitle={showTitle}
+      tilted={tilted}
       tiles={items.map((item) => ({
         id: item.mediaItemId,
         title: item.title,

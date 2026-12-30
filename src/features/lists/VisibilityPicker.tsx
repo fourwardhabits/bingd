@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
 
 import { VISIBILITY_ICON, VISIBILITY_OPTION, type ListVisibility } from './types';
 
@@ -108,6 +108,7 @@ export function VisibilityPicker({
   profilePrivate,
   hidden = false,
 }: VisibilityPickerProps) {
+  const theme = useTheme();
   const options: ListVisibility[] = ['private', 'link', 'public'];
 
   return (

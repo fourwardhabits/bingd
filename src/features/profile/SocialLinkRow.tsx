@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 
 import { track, type SocialLinkNetwork } from '@/lib/analytics';
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
 
 import {
   configuredSocialLinks,
@@ -41,6 +41,8 @@ const ICONS: Record<SocialNetwork, React.ComponentProps<typeof Ionicons>['name']
 };
 
 export type SocialLinkRowProps = {
+  /** Inline beside the name: 48pt cells with no slop a parent could clip, 4pt apart. */
+  inlineTargets?: boolean;
   /** Null, undefined, or all-null for every account that predates 20260921000100. */
   links: Partial<ProfileSocialLinks> | null | undefined;
   /** Placement, from the caller. Never drawn when there is nothing to draw. */
@@ -112,7 +114,8 @@ const CELL_SLOP = {
  * The glyph is `icon.sm` (20pt), which is the founder's 20–22 range and an existing
  * token rather than a number invented for this row.
  */
-export function SocialLinkRow({ links, style }: SocialLinkRowProps) {
+export function SocialLinkRow({ links, style, inlineTargets = false }: SocialLinkRowProps) {
+  const theme = useTheme();
   const configured = configuredSocialLinks(links);
 
   // Not an empty `View`. A zero-height row still occupies a slot in a `gap` layout, so
@@ -120,13 +123,13 @@ export function SocialLinkRow({ links, style }: SocialLinkRowProps) {
   if (configured.length === 0) return null;
 
   return (
-    <View style={[styles.row, style]}>
+    <View style={[styles.row, inlineTargets && styles.inlineRow, style]}>
       {configured.map(({ network, url, label }) => (
         <Pressable
           key={network}
           accessibilityRole="link"
           accessibilityLabel={label}
-          hitSlop={CELL_SLOP}
+          hitSlop={inlineTargets ? undefined : CELL_SLOP}
           onPress={() => {
             // After the tap and only after it. A row that is drawn is not a row that
             // was used, and the question this event exists for is use.
@@ -146,7 +149,11 @@ export function SocialLinkRow({ links, style }: SocialLinkRowProps) {
              */
             void Linking.openURL(url).catch(() => {});
           }}
-          style={({ pressed }) => [styles.cell, pressed && styles.pressed]}
+          style={({ pressed }) => [
+            styles.cell,
+            inlineTargets && styles.largeCell,
+            pressed && styles.pressed,
+          ]}
         >
           <Ionicons
             name={ICONS[network]}
@@ -175,4 +182,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pressed: { opacity: 0.6 },
+  // Inline beside the name: the whole target is the cell, so nothing relies on slop.
+  largeCell: { width: 48, height: 48 },
+  inlineRow: { gap: theme.space[1] },
 });

@@ -948,6 +948,45 @@ describe('a grouped watchlist post above the conversation', () => {
     await waitFor(() => expect(view.getByText(/to their watchlist/)).toBeTruthy());
     expect(view.queryByText(/\bothers?\b/)).toBeNull();
   });
+
+  /**
+   * **A post that manual removals emptied** (B1225 WX2). Its row stays for its conversation,
+   * so a link still opens here, but no title is left in it: the header names none, and the
+   * person and the discussion stay. A legacy post's count is null, never 0.
+   */
+  it('names no title above the conversation of an emptied watchlist post or session', async () => {
+    for (const over of [
+      { type: 'watchlist_added', watchlistCount: 0 },
+      { type: 'ranking_batch', rankedCount: 0, watchlistCount: null },
+    ]) {
+      mockEvent = event({
+        ...over,
+        title: 'Dune',
+        year: 2021,
+        position: null,
+        score: null,
+        bucket: null,
+        category: null,
+        note: null,
+      });
+      const view = await renderWithProviders(<ActivityScreen />);
+      await waitFor(() =>
+        expect(view.getAllByText(/updated their watchlist/).length).toBeGreaterThan(0),
+      );
+      expect(view.queryAllByText(/Dune/)).toHaveLength(0);
+      expect(view.queryAllByLabelText(/Dune/)).toHaveLength(0);
+      expect(view.getAllByText(/Anna/).length).toBeGreaterThan(0);
+      expect(view.queryByText('This conversation is no longer available.')).toBeNull();
+      await view.unmount();
+    }
+  });
+
+  it('still names the title of a legacy post, whose count is null', async () => {
+    mockEvent = event({ type: 'watchlist_added', title: 'Dune', watchlistCount: null });
+    const view = await renderWithProviders(<ActivityScreen />);
+    await waitFor(() => expect(view.getAllByText(/Dune/).length).toBeGreaterThan(0));
+    expect(view.queryAllByText(/updated their watchlist/)).toHaveLength(0);
+  });
 });
 
 /**

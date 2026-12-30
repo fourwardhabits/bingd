@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Animated, Pressable, StyleSheet, View, type GestureResponderEvent } from 'react-native';
+import { Animated, Pressable, View, type GestureResponderEvent } from 'react-native';
 
 import { Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 
 /** How far the row slides to show Remove. */
 export const REMOVE_WIDTH = 112;
@@ -65,6 +65,7 @@ export function SwipeToRemove({
   onRemove,
   children,
 }: SwipeToRemoveProps) {
+  const styles = useStyles();
   const [offset] = useState(() => new Animated.Value(0));
   const start = useRef<{ x: number; y: number } | null>(null);
   const base = useRef(0);
@@ -156,7 +157,7 @@ export function SwipeToRemove({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   frame: { overflow: 'hidden' },
   action: {
     position: 'absolute',
@@ -174,4 +175,4 @@ const styles = StyleSheet.create({
   },
   removeText: { textAlign: 'center' },
   pressed: { opacity: 0.8 },
-});
+}));

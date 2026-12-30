@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { queryKeys } from '@/lib/query';
 import {
@@ -11,7 +11,9 @@ import {
   SkeletonRow,
   Text,
 } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { drawnSize, WORD_EM } from '@/ui/reflow';
+import { theme, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 import { StreakLine } from '@/features/streaks/StreakLine';
 
@@ -75,7 +77,7 @@ export function GoalsSection({
   const [inspecting, setInspecting] = useState<GoalCategory | null>(null);
 
   const save = async (changes: { category: GoalCategory; target: number | null }[]) => {
-    if (saving) return;
+    if (saving) return false;
     setSaving(true);
 
     // Sequential, not `Promise.all`. Two goals is two rows and there is no latency
@@ -83,40 +85,68 @@ export function GoalsSection({
     // easier to reason about when the writes did not race each other.
     const failures: string[] = [];
     for (const change of changes) {
-      const result = await setWatchGoal({ year, ...change });
+      const result = await setWatchGoal({ year, ...change }).catch(() => ({ok:false as const,message:'Could not reach bingd. Try again.'}));
       if (!result.ok) failures.push(result.message);
     }
 
-    setSaving(false);
+
 
     // Refetched regardless of failure: if the first write landed and the second did
     // not, the screen must show the half that stuck rather than the draft.
     await queryClient.invalidateQueries({ queryKey: queryKeys.goals(userId, year) });
 
+    setSaving(false);
     if (failures.length) {
       Alert.alert('Could not save your goals', failures[0]);
-      return;
+      return false;
     }
     setEditing(false);
+    return true;
   };
 
   const statuses = goals.data?.statuses ?? [];
-  /** The invitation is on screen, and it carries the streak beside its button. */
+  /** The invitation carries the streak only after an empty read. */
   const prompting = !goals.isPending && !goals.isError && statuses.length === 0;
+
+  const { width, fontScale } = useWindowDimensions();
+  const light = useTheme().scheme === 'light';
+  const ownerPrompt = prompting && HONEY && light && !!streakUserId && streakUserId === userId;
+  const title = `Your ${year}`;
+  const action = 'Set a goal';
+  // Allow the header's two gutters, the trailing gutter and the full-size button's
+  // padding and outline. Native wrapping also covers a narrower parent or wider glyphs.
+  const needed =
+    (title.length * drawnSize(theme.typography.title2, fontScale) +
+      action.length * drawnSize(theme.typography.headline, fontScale)) * WORD_EM +
+    theme.layout.gutter * 3 + theme.space[5] * 2 + StyleSheet.hairlineWidth * 4;
+  const compact = ownerPrompt && needed <= width;
+  const invite = (
+    <Button
+      label={action}
+      kind="secondary"
+      size={ownerPrompt ? 'md' : 'sm'}
+      onPress={() => setEditing(true)}
+    />
+  );
+  const heading = (
+    <SectionHeader
+      title={title}
+      size={headingSize}
+      editorial
+      // Never open a blank editor over an unknown current value.
+      actionLabel={goals.isSuccess && statuses.length > 0 ? 'Edit' : undefined}
+      onPressAction={goals.isSuccess && statuses.length > 0 ? () => setEditing(true) : undefined}
+    />
+  );
 
   return (
     <View style={styles.section}>
-      <SectionHeader
-        title={`Your ${year}`}
-        size={headingSize}
-        // No action while the read is in flight or has failed: "Edit" on top of an
-        // unknown current value opens a sheet that would happily write an empty draft
-        // over a goal the user has actually set.
-        actionLabel={goals.isSuccess && statuses.length > 0 ? 'Edit' : undefined}
-        onPressAction={
-          goals.isSuccess && statuses.length > 0 ? () => setEditing(true) : undefined
-        }
-      />
+      {compact ? (
+        <View style={styles.promptHeading} testID="goals-prompt-heading">
+          {heading}
+          {invite}
+        </View>
+      ) : heading}
 
       {goals.isPending ? (
         <SkeletonRow count={2} />
@@ -138,20 +168,14 @@ export function GoalsSection({
           <Text variant="footnote" tone="secondary" style={styles.promptCopy}>
             Set a goal for how many films or seasons you want to watch this year.
           </Text>
-          {/* Under the sentence, so the sentence has the whole width at any text size,
-              with the streak beside it on one row when there is room (founder Preview QA,
-              2026-11-07). On a narrow phone or at a large text size the streak wraps under
-              the button rather than squeezing either. */}
-          <View style={styles.promptAction} testID="goals-prompt-row">
-            <Button
-              label="Set a goal"
-              kind="secondary"
-              size="sm"
-              hitSlop={{ top: 4, bottom: 4 }}
-              onPress={() => setEditing(true)}
-            />
-            {streakUserId ? <StreakLine userId={streakUserId} inline /> : null}
-          </View>
+          {compact ? (
+            <StreakLine userId={userId} inline />
+          ) : (
+            <View style={styles.promptAction} testID="goals-prompt-row">
+              {invite}
+              {streakUserId ? <StreakLine userId={streakUserId} inline /> : null}
+            </View>
+          )}
         </View>
       ) : (
         <View style={[styles.body, styles.bars]}>
@@ -184,7 +208,7 @@ export function GoalsSection({
        * somebody else's profile too and a streak is a private fact about effort —
        * the caller passes it only where that is the reader's own.
        */}
-      {/* Beside Set a goal while there is no goal (above); under the bars once there is. */}
+      {/* With the invitation above, or under the bars once a goal is set. */}
       {streakUserId && !prompting ? (
         <View style={styles.streak}>
           <StreakLine userId={streakUserId} />
@@ -217,6 +241,33 @@ export function GoalsSection({
             onPressTitle(mediaItemId);
           }}
           onClose={() => setInspecting(null)}
+          // New layout (§65.2 #04): the goal opens its progress and titles together, with
+          // the owner's edit and clear. Clear is the same write as emptying the field in
+          // the edit sheet (`target: null`), behind a confirmation.
+          status={HONEY ? statuses.find((entry) => entry.category === inspecting) : undefined}
+          saving={saving}
+          onSaveTarget={HONEY ? (target) => save([{category:inspecting,target}]) : undefined}
+          onClear={
+            HONEY
+              ? () => {
+                  const category = inspecting;
+                  Alert.alert(
+                    `Clear your ${year} goal?`,
+                    'This resets progress and clears the titles counted here. Your watch history stays intact. Only new logs will count if you set this goal again.',
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Clear goal',
+                        style: 'destructive',
+                        onPress: () => {
+                          void save([{category,target:null}]).then(ok=>{if(ok)setInspecting(current=>current===category?null:current);});
+                        },
+                      },
+                    ],
+                  );
+                }
+              : undefined
+          }
         />
       ) : null}
     </View>
@@ -236,6 +287,14 @@ const styles = StyleSheet.create({
   bars: { gap: theme.space[4] },
   prompt: { gap: theme.space[3] },
   promptCopy: {},
+  promptHeading: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingEnd: theme.layout.gutter,
+    marginBottom: theme.space[2],
+  },
   promptAction: {
     flexDirection: 'row',
     flexWrap: 'wrap',

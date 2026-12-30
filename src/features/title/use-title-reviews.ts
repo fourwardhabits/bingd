@@ -96,7 +96,36 @@ export type TitleReview = {
   helpfulCount: number;
   /** Whether this viewer is one of them. */
   viewerHelpful: boolean;
+  /**
+   * **A review for each watch** (B403R). `title` is the title's review (`id` is
+   * `user_media.id`); `watch` is one viewing's own shared review (`id` is
+   * `watch_events.id`). Each has its own score, Helpful and post. Absent reads as `title`.
+   */
+  kind?: 'title' | 'watch';
+  /** The viewing it belongs to, in Watch History's order; null when none is known. */
+  watchNumber?: number | null;
 };
+
+type ReviewRow = {
+  id: string;
+  kind?: 'title' | 'watch' | null;
+  watch_number?: number | null;
+  user_id: string;
+  username: string;
+  display_name: string | null;
+  avatar_path: string | null;
+  note: string;
+  has_spoilers: boolean;
+  updated_at: string | null;
+  score: string | number | null;
+  reaction_count: number | null;
+  helpful_count: number | null;
+  viewer_helpful: boolean | null;
+};
+
+/** The function is missing: a backend from before 20261218000100. */
+const missingFunction = (error: { code?: string } | null) =>
+  error?.code === 'PGRST202' || error?.code === '42883';
 
 const reviewsKey = (mediaItemId: string | null, sort: ReviewSort) =>
   ['title-reviews', mediaItemId, sort] as const;
@@ -125,27 +154,13 @@ export function useTitleReviews(mediaItemId: string | null, sort: ReviewSort) {
     queryKey: reviewsKey(mediaItemId, sort),
     enabled: Boolean(mediaItemId),
     queryFn: async (): Promise<TitleReview[]> => {
-      const { data, error } = await supabase.rpc('title_reviews_v2', {
-        p_media_item_id: mediaItemId,
-        p_sort: sort,
-        p_limit: REVIEW_LIMIT,
-      });
+      const args = { p_media_item_id: mediaItemId, p_sort: sort, p_limit: REVIEW_LIMIT };
+      // A review for each watch (B403R); the title reviews alone against an older backend.
+      let read = await supabase.rpc('title_reviews_v3', args);
+      if (missingFunction(read.error)) read = await supabase.rpc('title_reviews_v2', args);
+      const { data, error } = read;
       if (error) throw error;
-
-      return ((data ?? []) as {
-        id: string;
-        user_id: string;
-        username: string;
-        display_name: string | null;
-        avatar_path: string | null;
-        note: string;
-        has_spoilers: boolean;
-        updated_at: string | null;
-        score: string | number | null;
-        reaction_count: number | null;
-        helpful_count: number | null;
-        viewer_helpful: boolean | null;
-      }[]).map((row) => ({
+      return ((data ?? []) as ReviewRow[]).map((row) => ({
         id: row.id,
         userId: row.user_id,
         username: row.username,
@@ -160,6 +175,8 @@ export function useTitleReviews(mediaItemId: string | null, sort: ReviewSort) {
         reactionCount: row.reaction_count ?? 0,
         helpfulCount: row.helpful_count ?? 0,
         viewerHelpful: row.viewer_helpful ?? false,
+        kind: row.kind === 'watch' ? ('watch' as const) : ('title' as const),
+        watchNumber: row.watch_number ?? null,
       }));
     },
   });
@@ -268,12 +285,28 @@ export function useSetReviewHelpful(mediaItemId: string | null) {
      * anyway: it still orders writes across two different reviews on one page.
      */
 
-    mutationFn: async ({ reviewId, helpful }: { reviewId: string; helpful: boolean }) => {
-      const { data, error } = await supabase.rpc('set_review_helpful', {
-        p_operation_id: Crypto.randomUUID(),
-        p_review_id: reviewId,
-        p_helpful: helpful,
-      });
+    mutationFn: async ({
+      reviewId,
+      helpful,
+      kind = 'title',
+    }: {
+      reviewId: string;
+      helpful: boolean;
+      /** A watch's own review is voted through its own writer (B403R). */
+      kind?: TitleReview['kind'];
+    }) => {
+      const { data, error } =
+        kind === 'watch'
+          ? await supabase.rpc('set_watch_review_helpful', {
+              p_operation_id: Crypto.randomUUID(),
+              p_watch_event_id: reviewId,
+              p_helpful: helpful,
+            })
+          : await supabase.rpc('set_review_helpful', {
+              p_operation_id: Crypto.randomUUID(),
+              p_review_id: reviewId,
+              p_helpful: helpful,
+            });
       if (error) throw error;
       return data as { helpful_count: number; viewer_helpful: boolean };
     },

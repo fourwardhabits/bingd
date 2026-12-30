@@ -134,7 +134,9 @@ export default function suite() {
       assert.deepEqual(posts[0].payload, {
         award: 'mutual-mania',
         tier: 'hello',
-        award_name: 'Mutual Mania',
+        // The current feed uses the earned tier's display name, not its track.
+        award_name: 'Hello',
+        goal_version: 3,
         tier_label: 'Hello',
       });
       assert.equal(inbox.length, 1, 'A1: one congratulations');

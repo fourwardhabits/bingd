@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Avatar, EmptyState, SearchField, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
 
 import type { Person } from './use-companions';
 
@@ -47,6 +47,8 @@ export function CompanionPicker({
   max,
   loading = false,
 }: CompanionPickerProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   const queryClient = useQueryClient();
   const { height } = useWindowDimensions();
   const [query, setQuery] = useState('');
@@ -203,7 +205,7 @@ const LIST_SHARE = 0.45;
 const MIN_LIST = 240;
 const MAX_LIST = 440;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   wrap: { paddingHorizontal: theme.layout.gutter, gap: theme.space[2] },
   summary: { flexDirection: 'row', alignItems: 'center' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space[2] },
@@ -231,4 +233,4 @@ const styles = StyleSheet.create({
   status: { paddingHorizontal: theme.layout.gutter, paddingVertical: theme.space[2] },
   noMatch: { paddingVertical: theme.space[3] },
   dim: { opacity: 0.5 },
-});
+}));

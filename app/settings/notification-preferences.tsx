@@ -1,5 +1,5 @@
 import { Stack } from 'expo-router';
-import { Alert, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Alert, ScrollView, Switch, View } from 'react-native';
 
 import { useCurrentProfile } from '@/features/auth';
 import { PushPermissionCard } from '@/features/notifications/PushPermissionCard';
@@ -10,7 +10,7 @@ import {
   type NotificationCategory,
 } from '@/features/notifications/use-notification-preferences';
 import { EmptyState, Screen, SectionHeader, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
 
 /**
  * Which notifications you get.
@@ -35,9 +35,10 @@ import { theme } from '@/ui/tokens';
  * (Turn on / Open Settings, never both, and none while push is on): ten at the most.
  */
 export default function NotificationPreferencesScreen() {
+  const styles = useStyles();
   const profile = useCurrentProfile();
   const preferences = useNotificationPreferences(profile.id);
-  const { setPreference, busy } = useNotificationPreferenceWrites(profile.id);
+  const { setPreference, setSection, busy } = useNotificationPreferenceWrites(profile.id);
 
   /**
    * Only ever a value that has been read.
@@ -53,7 +54,10 @@ export default function NotificationPreferencesScreen() {
   const unavailable = preferences.isPending || preferences.isError || prefs === undefined;
 
   const toggleOne = async (category: NotificationCategory, next: boolean) => {
-    const result = await setPreference(category, next);
+    const social=SECTIONS.find(section=>section.key==='social')!;
+    const result = category==='follows' && prefs?.follows===prefs?.follow_accepted
+      ? await setSection({...social,settings:social.settings.filter(item=>item.key==='follows'||item.key==='follow_accepted')},next)
+      : await setPreference(category, next);
     if (!result.ok) Alert.alert('Could not change that setting', result.message);
   };
 
@@ -85,24 +89,17 @@ export default function NotificationPreferencesScreen() {
               operating system says no, and this is the one screen that can say so. */}
           <PushPermissionCard userId={profile.id} />
 
-          <View style={styles.intro}>
-            <Text variant="caption" tone="tertiary">
-              Turning something off stops it reaching your inbox from now on. Anything
-              already there stays.
-            </Text>
-          </View>
-
           {SECTIONS.map((section) => {
             return (
               <View key={section.key} style={styles.section}>
-                <SectionHeader title={section.title} />
+                <SectionHeader editorial title={section.title} />
 
                 <View style={styles.card}>
-                  {section.settings.map((setting) => (
+                  {section.settings.filter(item=>item.key!=='follow_accepted'||prefs?.follows!==prefs?.follow_accepted).map((setting) => (
                     <Row
                       key={setting.key}
                       label={setting.label}
-                      description={setting.description}
+                      description={setting.key==='follows' && prefs?.follows===prefs?.follow_accepted?'New followers and accepted follow requests.':setting.description}
                       pending={setting.pending}
                       value={prefs ? prefs[setting.key] : false}
                       disabled={busy || unavailable}
@@ -161,6 +158,8 @@ function Row({
   pending?: boolean;
   onValueChange: (next: boolean) => void;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <View style={styles.switchRow}>
       <View style={styles.switchCopy}>
@@ -199,7 +198,7 @@ function Row({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   page: { paddingBottom: theme.space[10] },
   intro: { paddingHorizontal: theme.layout.gutter, paddingTop: theme.space[4] },
   section: { paddingTop: theme.space[5], gap: theme.space[1] },
@@ -218,4 +217,4 @@ const styles = StyleSheet.create({
   },
   switchCopy: { flex: 1, gap: 2 },
   explain: { paddingHorizontal: theme.layout.gutter, paddingTop: theme.space[2] },
-});
+}));

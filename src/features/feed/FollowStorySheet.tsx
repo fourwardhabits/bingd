@@ -4,7 +4,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { FollowControl } from '@/features/profile/FollowControl';
 import { useRelationships } from '@/features/profile/use-social';
 import { Avatar, Sheet, SkeletonRow, Text } from '@/ui/components';
-import { fontFamily, theme } from '@/ui/tokens';
+import { fontFamily, theme, useTheme } from '@/ui/tokens';
 
 import type { FeedItem } from './use-feed';
 
@@ -51,6 +51,7 @@ export function FollowStorySheet({
   onPressPerson,
   onClose,
 }: FollowStorySheetProps) {
+  const theme = useTheme();
   /**
    * Where the reader stands with each of them, for the whole list in one round trip.
    *

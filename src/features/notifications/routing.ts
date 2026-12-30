@@ -316,12 +316,9 @@ export function targetChainFor(row: Notification): NotificationTarget[] {
       ];
 
     /**
-     * The three proactive kinds (20261028000100) are all about one title the reader saved,
-     * and the title page is where the decision lives: Where to Watch, the friends who
-     * ranked it (Following ratings), the Watchlist control. Not one friend's post: a
-     * cluster names several people, and opening one of them would make the others vanish.
-     * `watchlist_resurface` is push-only, so only a tap from the lock screen reaches here.
-     *
+     * Social alerts resolve a visible conversation at tap time. This is
+     * their fallback when the post disappeared or the device is offline.
+     * The other proactive alerts always open their title.
      * `season_premiere` (20261031000100) opens the new **season's** own page, not the
      * show's: `mediaItemId` is the season, and that page is where it can be watched.
      */
@@ -405,6 +402,7 @@ export function hrefFor(target: NotificationTarget): Href | null {
  * ternary did before this file existed.
  */
 export function hintFor(row: Notification): string {
+  if (row.kind === 'watchlist_social') return 'Opens the conversation or the title if unavailable';
   const target = targetFor(row);
   switch (target.kind) {
     case 'profile':

@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -13,6 +13,7 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 
+import { warmTitle } from '@/features/title/warm-title';
 import { useCurrentProfile } from '@/features/auth';
 import { goalAchievement } from '@/features/goals/goals';
 import { unreadCount, useNotifications } from '@/features/notifications/use-notifications';
@@ -29,6 +30,7 @@ import { CommentSheet } from '@/features/feed/CommentSheet';
 import { CompanionsSheet } from '@/features/feed/CompanionsSheet';
 import { FeedCard } from '@/features/feed/FeedCard';
 import { FeedHeading } from '@/features/feed/FeedHeading';
+import { AwardCarousel } from '@/features/feed/AwardCarousel';
 import { FEED_CARD, FeedPostSurface } from '@/features/feed/FeedPostSurface';
 import {
   groupCount,
@@ -69,6 +71,7 @@ import {
 } from '@/features/leaderboard/use-leaderboard';
 import { useLeaderboardSelection } from '@/features/leaderboard/use-leaderboard-selection';
 import { RecommendSheet } from '@/features/recommendations/RecommendSheet';
+import { TRENDING_BAND_FOOT, TrendingGlass } from '@/features/trending/TrendingGlass';
 import { TrendingShelf } from '@/features/trending/TrendingShelf';
 import { useTrending } from '@/features/trending/use-trending';
 import { track } from '@/lib/analytics';
@@ -90,7 +93,10 @@ import {
   type IconToggleOption,
 } from '@/ui/components';
 import { useTabReset } from '@/ui/use-tab-reset';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, ThemeContext, useTheme, wineSurfaceTheme } from '@/ui/tokens';
+import { awardGroups } from '@/features/feed/award-groups';
+import { HONEY } from '@/ui/tokens/wine';
+import { RefreshTour } from '@/features/whats-new/RefreshTour';
 
 /**
  * Feed, Leaderboard or People — the three states of this tab's content area.
@@ -118,6 +124,8 @@ type FeedMode = 'feed' | 'leaderboard' | 'people';
  * trip roughly a screenful of reading time without prefetching the whole feed.
  */
 const NEXT_PAGE_THRESHOLD = 800;
+/** The Wine shelf's side inset for its heading row (site v9). */
+const SHELF_INSET = 18;
 
 const FEED_MODES = [
   // `newspaper` rather than `list`: Collection's list glyph means "the other way of
@@ -137,9 +145,16 @@ const FEED_MODES = [
 /** PRD §14. Fan-out on read: followed users' activity is queried at read time
  *  rather than written into per-user inboxes (docs/architecture/README.md AD-5). */
 export default function FeedScreen() {
+  const theme = useTheme();
+  const styles = useStyles();
   const profile = useCurrentProfile();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const openTitle = (id: string | null, source?: FeedItem) => {
+    if (!id) return;
+    warmTitle(queryClient, id, source);
+    router.push(`/title/${id}`);
+  };
   const feed = useFeed(profile.id);
   const notifications = useNotifications(profile.id);
   const watchlist = useWatchlist(profile.id);
@@ -204,10 +219,12 @@ export default function FeedScreen() {
    * background — so switching chips could slide the whole screen, the exact jump the board
    * exists not to have. `usePullRefresh` is the title page's answer to the same defect.
    */
+  const { refetch: refetchBoard } = leaderboard;
+  const { refetch: refetchStanding } = standing;
   const boardPull = usePullRefresh(
     useCallback(
-      () => [leaderboard.refetch(), standing.refetch()],
-      [leaderboard.refetch, standing.refetch],
+      () => [refetchBoard(), refetchStanding()],
+      [refetchBoard, refetchStanding],
     ),
   );
   /**
@@ -218,7 +235,15 @@ export default function FeedScreen() {
    * been the alternative and is worse: the shelf owns its own scores, its own failure
    * behaviour and its own staleness, and none of that belongs here.
    */
-  const trendingHasItems = (useTrending().data?.items ?? []).length > 0;
+  const trendingItems = useTrending().data?.items ?? [];
+  const trendingHasItems = trendingItems.length > 0;
+  /**
+   * §68 A3: the ribbed glass behind Trending is the first poster's own art, at the size the
+   * shelf loads it, so it comes from the same cache entry rather than a second download.
+   */
+  const glassPath = trendingItems.find((item) => item.posterPath)?.posterPath ?? null;
+  const glassUri = glassPath ? posterUri(glassPath, 'row') : null;
+  const trendingBand = HONEY && !showingBoard && !showingPeople && trendingHasItems;
 
   /** Only a genuine change: re-choosing the timeframe on screen is not one. */
   const changeTimeframe = (next: LeaderboardTimeframe) => {
@@ -265,6 +290,7 @@ export default function FeedScreen() {
    * property is a closed set of four words and a URL is a place a stranger can type.
    */
   const { show, from } = useLocalSearchParams<{ show?: string; from?: string }>();
+  const navigation = useNavigation();
   useEffect(() => {
     if (show !== 'people') return;
     // Synchronising FROM an external system — the URL — which is the case the rule's own
@@ -279,8 +305,19 @@ export default function FeedScreen() {
         mode: DEFAULT_PEOPLE_MODE,
       },
     });
-    router.setParams({ show: undefined, from: undefined });
-  }, [show, from, router]);
+    /**
+     * **This screen's own `setParams`, not the router's** (C16 cold start).
+     *
+     * A launch from a link (`/?show=people&from=onboarding`) mounts this screen in the
+     * same commit as the root navigator, and its effects run before the navigation
+     * container's. `router.setParams` asserts that the container is ready and threw
+     * "Attempted to navigate before mounting the Root Layout component", taking the
+     * Feed to its error boundary. The screen's navigation object dispatches to the
+     * navigator that is rendering it, which exists by definition, and clears the same
+     * route's parameters (PeopleLinkRouter.test.tsx, against the real router).
+     */
+    navigation.setParams({ show: undefined, from: undefined } as never);
+  }, [show, from, navigation]);
 
   /**
    * **Android's hardware Back, while a non-Feed mode is showing** (founder physical bug).
@@ -412,6 +449,7 @@ export default function FeedScreen() {
    * page, and the page read after that is measured from a first page that has moved.
    */
   const events = useMemo(() => feedItems(feed.data?.pages), [feed.data]);
+  const moments = useMemo(() => awardGroups(HONEY ? events : []), [events]);
   const eventIds = useMemo(() => events.map((event) => event.id), [events]);
   const reactions = useReactions(eventIds, profile.id);
   const commentCounts = useCommentCounts(eventIds, profile.id);
@@ -469,7 +507,7 @@ export default function FeedScreen() {
         // The READER's watchlist, never the author's (founder, 2026-11-22).
         saved: saved.has(row.mediaItemId),
       })),
-      onPressTile: (tile: { id: string }) => router.push(`/title/${tile.id}`),
+      onPressTile: (tile: { id: string }) => openTitle(tile.id),
       onPressAll: openAll,
       // The reader's bookmark on every poster: the same write, guard and reconciliation as
       // the single-title card's (`toggleWatchlist`).
@@ -515,42 +553,54 @@ export default function FeedScreen() {
   // Adding a friend's title to your own watchlist is the feed's whole point —
   // PRD §28 counts it as the product's core virality metric — so it happens
   // here rather than a page away.
+  //
+  // **Decided from a settled read of the reader's own watchlist** (B1225 WX2): nothing is
+  // written while that read is loading, has failed, or is being read again after a write,
+  // because which way the toggle goes would be a guess. One write at a time, held by a ref
+  // (two taps in one tick read the same render's state) until the watchlist has been read
+  // again, after an `ok` and after a lost reply alike.
+  const writingWatchlist = useRef(false);
   const toggleWatchlist = async (mediaItemId: string) => {
-    if (busy) return;
+    if (busy || writingWatchlist.current || !watchlist.isSuccess || watchlist.isFetching) return;
+    writingWatchlist.current = true;
     setBusy(mediaItemId);
-    const present = !saved.has(mediaItemId);
-    const result = await setWatchlist({
-      operationId: newOperationId(),
-      mediaItemId,
-      present,
-    });
-    setBusy(null);
+    try {
+      const present = !saved.has(mediaItemId);
+      const result = await setWatchlist({
+        operationId: newOperationId(),
+        mediaItemId,
+        present,
+      });
 
-    // Additions only, and only on `ok`. Removing is not a question the beta asks, and
-    // `already_applied` is one intent replayed rather than a second save.
-    if (present && result.outcome === 'ok') {
-      track({ name: 'watchlist_added', props: { surface: 'feed' } });
-    }
+      // Additions only, and only on `ok`. Removing is not a question the beta asks, and
+      // `already_applied` is one intent replayed rather than a second save.
+      if (present && result.outcome === 'ok') {
+        track({ name: 'watchlist_added', props: { surface: 'feed' } });
+      }
 
-    /**
-     * **Reconciled before the error is shown, not instead of it.**
-     *
-     * `set_watchlist` can commit and lose its reply — a dropped socket, a timeout, an
-     * `08007` out of the pooler — and the client cannot tell that from a refusal. This
-     * screen used to alert and return, so the row stayed saved on the server, the
-     * bookmark stayed empty here, and Queue Dragon went on counting the old number for
-     * the full `staleTime`. `mustReconcile` is true for a commit and for an unknown, and
-     * false only for a refusal this app raises on purpose (`lib/write-outcome.ts`).
-     * Independent review 21e, Major 3.
-     */
-    if (mustReconcile(result)) {
-      // The watchlist and Queue Dragon, which counts it (`collection/invalidate.ts`).
-      invalidateAfterWatchlistChange(queryClient, profile.id);
-    }
+      /**
+       * **Reconciled before the error is shown, not instead of it.**
+       *
+       * `set_watchlist` can commit and lose its reply — a dropped socket, a timeout, an
+       * `08007` out of the pooler — and the client cannot tell that from a refusal. This
+       * screen used to alert and return, so the row stayed saved on the server, the
+       * bookmark stayed empty here, and Queue Dragon went on counting the old number for
+       * the full `staleTime`. `mustReconcile` is true for a commit and for an unknown, and
+       * false only for a refusal this app raises on purpose (`lib/write-outcome.ts`).
+       * Independent review 21e, Major 3.
+       */
+      if (mustReconcile(result)) {
+        // The watchlist and Queue Dragon, which counts it (`collection/invalidate.ts`).
+        // Awaited (B1225 WX2): the next tap waits for the watchlist to be read again.
+        await invalidateAfterWatchlistChange(queryClient, profile.id);
+      }
 
-    if (result.outcome === 'failed') {
-      Alert.alert('Could not update watchlist', result.message);
-      return;
+      if (result.outcome === 'failed') {
+        Alert.alert('Could not update watchlist', result.message);
+      }
+    } finally {
+      writingWatchlist.current = false;
+      setBusy(null);
     }
   };
 
@@ -613,7 +663,7 @@ export default function FeedScreen() {
     : null;
 
   return (
-    <Screen>
+    <Screen masthead>
       {/**
        * **The app bar is the app bar again** — wordmark left, bell right, and nothing
        * else (founder follow-up §1).
@@ -700,6 +750,11 @@ export default function FeedScreen() {
               // nothing flashes and nothing jumps.
               trimFeedToFirstPage(queryClient, profile.id);
               void feed.refetch();
+              // The reader's own watchlist, which every bookmark here decides from (B1225
+              // WX2). By key, like the shelf below, so it needs nothing of the hook.
+              void queryClient.refetchQueries({
+                queryKey: [...queryKeys.collection(profile.id), 'watchlist'],
+              });
               void reactions.refetch();
               void commentCounts.refetch();
               // The rails too (Codex, PR 312): a rerank or an unrank keeps a group's id
@@ -766,7 +821,22 @@ export default function FeedScreen() {
          * its own control row, in `LeaderboardView`, and People's Mutuals / Match switch is in
          * `PeopleView`.
          */}
-        <View style={styles.contentHeader} testID="feed-content-header">
+        {/* §68 A3/A4, new layout: in Feed mode with Trending items, the heading row and the
+            tilted rail share one band over the ribbed glass, which ends in the one fade that
+            is also the gap before Recent activity. No items, no band. */}
+        <View
+          style={trendingBand ? styles.trendingBand : undefined}
+          testID={trendingBand ? 'feed-trending-band' : undefined}
+        >
+        {trendingBand ? <TrendingGlass uri={glassUri} /> : null}
+        {/* §68 (Suraj's U4 review): on the shelf, the heading and the mode toggle take the
+            Wine theme, cream lettering and on-dark controls, in Light as in Dark. One
+            provider in every mode, so changing mode never remounts the toggle. */}
+        <ThemeContext.Provider value={trendingBand ? wineSurfaceTheme('shelf', theme.scheme) : theme}>
+        <View
+          style={[styles.contentHeader, trendingBand && styles.contentHeaderOnShelf]}
+          testID="feed-content-header"
+        >
           {/* Every occupant is a `FeedHeading`, which pads itself to the gutter. */}
           <View style={styles.contentHeaderLeft}>
             {showingBoard ? (
@@ -794,6 +864,16 @@ export default function FeedScreen() {
             onChange={changeMode}
             options={FEED_MODES}
           />
+        </View>
+        {trendingBand ? (
+          <TrendingShelf
+            userId={profile.id}
+            showTitle={false}
+            tilted
+            onPressTitle={(mediaItemId) => openTitle(mediaItemId)}
+          />
+        ) : null}
+        </ThemeContext.Provider>
         </View>
 
         {showingBoard ? (
@@ -827,13 +907,17 @@ export default function FeedScreen() {
 
             `showTitle={false}`: its heading moved up into the content header row above,
             opposite the toggle. Drawing it in both places would be the same words twice. */}
-            <View style={styles.trending}>
-              <TrendingShelf
-                userId={profile.id}
-                showTitle={false}
-                onPressTitle={(mediaItemId) => router.push(`/title/${mediaItemId}`)}
-              />
-            </View>
+            {/* The minimal layout's shelf, straight, where it always was. The new layout draws
+                Trending inside the band above (§68). */}
+            {HONEY ? null : (
+              <View style={styles.trending}>
+                <TrendingShelf
+                  userId={profile.id}
+                  showTitle={false}
+                  onPressTitle={(mediaItemId) => openTitle(mediaItemId)}
+                />
+              </View>
+            )}
 
             {/**
              * **Where discovery ends and the social feed begins: one rule, then RECENT
@@ -847,9 +931,12 @@ export default function FeedScreen() {
              * its shelf (`activityStart`), so the heading belongs to what follows. The rule is
              * drawn only under a shelf; with no shelf there is nothing to divide.
              */}
-            <View style={styles.activityStart} testID="feed-activity-start">
-              {trendingHasItems ? <View style={styles.activityRule} /> : null}
-              <FeedHeading title="Recent activity" tight />
+            <View
+              style={trendingBand ? styles.activityStartAfterBand : styles.activityStart}
+              testID="feed-activity-start"
+            >
+              {trendingHasItems && !HONEY ? <View style={styles.activityRule} /> : null}
+              <FeedHeading title="Recent activity" tight rule />
             </View>
 
             {/* The confirmation, on the screen the reader is still looking at rather than in
@@ -998,10 +1085,11 @@ export default function FeedScreen() {
                               authorId: event.actorId,
                               watched: watched.data,
                             }),
+                            identity: { viewerId: profile.id, kind: 'review', id: event.noteId },
                           }
                         : null
                     }
-                    onPressTitle={() => router.push(`/title/${event.mediaItemId}`)}
+                    onPressTitle={() => openTitle(event.mediaItemId, event)}
                     reaction={reactionFor(event.id)}
                     onPressComments={() => setCommentsFor(event.id)}
                     commentCount={commentCounts.data?.get(event.id) ?? 0}
@@ -1021,9 +1109,24 @@ export default function FeedScreen() {
                     onPressShare={groupCount(event) ? undefined : () => openRecommend(event)}
                     rail={railFor(event)}
                   />
+                ) : moments.get(event.id)?.length === 0 ? null
+                : (moments.get(event.id)?.length ?? 0) > 1 ? (
+                  <AwardCarousel
+                    key={event.id}
+                    items={moments.get(event.id)!}
+                    leading={index === 0}
+                    timeLabel={relativeTime(event.activityAt)}
+                    onPressActor={event.actorId === profile.id || !event.actorUsername ? undefined : () => router.push(`/u/${event.actorUsername}`)}
+                    onPressAward={(item) => {
+                      if (item.award) router.push({ pathname: '/awards/book', params: { user: item.actorId, key: item.award.key } });
+                    }}
+                    reaction={reactionFor(event.id)}
+                    onPressComments={() => setCommentsFor(event.id)}
+                    commentCount={commentCounts.data?.get(event.id) ?? 0}
+                  />
                 ) : (
                 <FeedPostSurface key={event.id} leading={index === 0} row>
-                <ActivityRow
+                <ActivityRow key={event.id}
                   actorName={event.actorName}
                   actorAvatarUri={event.actorAvatarUri}
                   // Own activity has no profile to visit that is not the tab the user
@@ -1086,15 +1189,18 @@ export default function FeedScreen() {
                     authorId: event.actorId,
                     watched: watched.data,
                   })}
+                  noteIdentity={{ viewerId: profile.id, kind: 'review', id: event.noteId }}
                   timeLabel={relativeTime(event.activityAt)}
                   // An award row opens the earner's Awards, not a title (§5): their
                   // own tab for the viewer's own award, the public profile's sheet
                   // for anybody else's. An event with neither subject is a no-op.
                   onPressTitle={() => {
                     if (event.mediaItemId) {
-                      router.push(`/title/${event.mediaItemId}`);
+                      openTitle(event.mediaItemId, event);
                     } else if (event.award) {
-                      if (event.actorId === profile.id) {
+                      if (HONEY) {
+                        router.push({ pathname: '/awards/book', params: { user: event.actorId, key: event.award.key } });
+                      } else if (event.actorId === profile.id) {
                         router.push({ pathname: '/profile', params: { awards: '1' } });
                       } else if (event.actorUsername) {
                         router.push({
@@ -1227,6 +1333,7 @@ export default function FeedScreen() {
           medium={rankingBatchFor.medium as 'movies' | 'tv_seasons'}
           actorId={rankingBatchFor.actorId}
           viewerId={profile.id}
+          onPressTitle={(id) => openTitle(id)}
           onClose={() => setRankingBatchFor(null)}
         />
       ) : null}
@@ -1238,7 +1345,7 @@ export default function FeedScreen() {
           eventId={watchlistGroupFor}
           onPressTitle={(mediaItemId) => {
             setWatchlistGroupFor(null);
-            router.push(`/title/${mediaItemId}`);
+            openTitle(mediaItemId);
           }}
           onClose={() => setWatchlistGroupFor(null)}
         />
@@ -1284,6 +1391,8 @@ export default function FeedScreen() {
           router.push(`/u/${username}`);
         }}
       />
+      {/* §25: this release's notes, once, for a returning account (new layout only). */}
+      <RefreshTour userId={profile.id} pendingLink={Boolean(show || from)} />
     </Screen>
   );
 
@@ -1307,7 +1416,7 @@ export default function FeedScreen() {
   }
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   content: { paddingBottom: theme.space[10] },
   pad: { paddingHorizontal: theme.layout.gutter, paddingTop: theme.space[4] },
   /**
@@ -1340,6 +1449,17 @@ const styles = StyleSheet.create({
     paddingTop: theme.space[3],
     minHeight: theme.layout.minTapTarget,
   },
+  /**
+   * On the Wine shelf (site v9): the heading's own line about 12 units into the shelf (the
+   * 44-unit toggle row centres it, so the row starts 4 in), its left edge at 18 and the
+   * toggle 18 from the right.
+   */
+  contentHeaderOnShelf: {
+    paddingBottom: 6,
+    paddingTop: 8,
+    paddingRight: SHELF_INSET,
+    paddingLeft: SHELF_INSET - theme.layout.gutter,
+  },
   // Takes the space the toggle leaves, so a long heading truncates rather than pushing
   // the control off the row.
   contentHeaderLeft: { flex: 1, justifyContent: 'center' },
@@ -1357,13 +1477,19 @@ const styles = StyleSheet.create({
     paddingTop: theme.space[4],
     paddingBottom: theme.space[4] - FEED_CARD.leading,
   },
+  // Carry the curtain 1.5pt past the rail before fading into the page.
+  trendingBand: { paddingBottom: TRENDING_BAND_FOOT, overflow: 'hidden' },
+  activityStartAfterBand: {
+    paddingTop: 3,
+    paddingBottom: theme.space[4] - FEED_CARD.leading,
+  },
   // The hairline between two posts (`FeedCard`), full width, as the Feed's other rules are.
   activityRule: {
     height: StyleSheet.hairlineWidth * 2,
     backgroundColor: theme.border.hairline,
     marginBottom: theme.space[4],
   },
-});
+}));
 
 // `metadataFor` and `relativeTime` used to be defined here. Both now live in
 // `features/feed/activity.ts`, beside the rules they apply — which is where the first

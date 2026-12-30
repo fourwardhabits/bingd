@@ -1,0 +1,3217 @@
+[
+  {
+    "key": "movie-muncher",
+    "name": "Movie Muncher",
+    "metric": "Watch different movies.",
+    "group": "Watching",
+    "position": 1,
+    "genre": null,
+    "targets": [
+      5,
+      50,
+      300
+    ],
+    "titles": [
+      "Small Pop",
+      "Extra Butter",
+      "Popcorn Royalty"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "striped popcorn tub",
+    "goalLabels": [
+      "5",
+      "50",
+      "300"
+    ],
+    "previousTargets": [
+      5,
+      50,
+      125
+    ]
+  },
+  {
+    "key": "season-snacker",
+    "name": "Season Snacker",
+    "metric": "Watch TV seasons. Each season counts once.",
+    "group": "Watching",
+    "position": 2,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Pilot Pal",
+      "Season Regular",
+      "Finale Boss"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "retro television",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      2,
+      12,
+      30
+    ]
+  },
+  {
+    "key": "two-screen-life",
+    "name": "Big & Small Screen",
+    "metric": "Watch both movies and TV seasons. Meet both goals for each tier.",
+    "group": "Watching",
+    "position": 3,
+    "genre": null,
+    "targets": [
+      5,
+      12,
+      60
+    ],
+    "titles": [
+      "Channel Hopper",
+      "Double Act",
+      "Both Worlds"
+    ],
+    "tierKeys": [
+      "tourist",
+      "resident",
+      "mayor"
+    ],
+    "concept": "cinema screen hugging a TV",
+    "movieTargets": [
+      5,
+      45,
+      250
+    ],
+    "goalLabels": [
+      "5 movies + 5 seasons",
+      "45 movies + 12 seasons",
+      "250 movies + 60 seasons"
+    ],
+    "previousTargets": [
+      1,
+      10,
+      25
+    ],
+    "previousGoalLabels": [
+      "5 movies + 1 season",
+      "45 movies + 10 seasons",
+      "120 movies + 25 seasons"
+    ]
+  },
+  {
+    "key": "one-done",
+    "name": "One & Done",
+    "metric": "Watch a confirmed limited series. Each show counts once.",
+    "group": "Watching",
+    "position": 4,
+    "genre": null,
+    "targets": [
+      5,
+      10,
+      20
+    ],
+    "titles": [
+      "Mini Break",
+      "Short Run",
+      "Finale Royalty"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "smiling TV wrapped in a gift bow",
+    "goalLabels": [
+      "5",
+      "10",
+      "20"
+    ],
+    "example": "A season of a confirmed miniseries such as Chernobyl counts. A show that might return for season two doesn’t qualify.",
+    "previousTargets": [
+      1,
+      4,
+      10
+    ]
+  },
+  {
+    "key": "season-ticket",
+    "name": "Season Ticket",
+    "metric": "Watch at least three seasons of the same show. Count each qualifying show once.",
+    "group": "Watching",
+    "position": 5,
+    "genre": null,
+    "targets": [
+      5,
+      10,
+      25
+    ],
+    "titles": [
+      "Recurring Role",
+      "Series Regular",
+      "Top Billing"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "stack of TV box sets",
+    "goalLabels": [
+      "5",
+      "10",
+      "25"
+    ],
+    "previousTargets": [
+      1,
+      3,
+      7
+    ]
+  },
+  {
+    "key": "play-it-again",
+    "name": "Play It Again",
+    "metric": "Rewatch a movie or the same TV season. Each title counts once.",
+    "group": "Watching",
+    "position": 6,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Replay",
+      "Encore",
+      "On Repeat"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "looped filmstrip",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      1,
+      5,
+      12
+    ]
+  },
+  {
+    "key": "double-feature",
+    "name": "Double Feature",
+    "metric": "Watch two different movies on the same day. Each double-feature day counts once.",
+    "group": "Watching",
+    "position": 7,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      60
+    ],
+    "titles": [
+      "Back to Back",
+      "Twin Bill",
+      "Marathon Host"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "desk calendar with star stamp",
+    "goalLabels": [
+      "5",
+      "15",
+      "60"
+    ],
+    "example": "Two or more different films on Saturday earn one day. You can earn another on Sunday.",
+    "previousTargets": [
+      1,
+      5,
+      12
+    ]
+  },
+  {
+    "key": "quick-flick",
+    "name": "Quick Flick",
+    "metric": "Watch movies lasting 60–89 minutes.",
+    "group": "Watching",
+    "position": 8,
+    "genre": null,
+    "targets": [
+      5,
+      10,
+      25
+    ],
+    "titles": [
+      "Short Break",
+      "Snack Run",
+      "Speed Reel"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "film reel on roller skates",
+    "goalLabels": [
+      "5",
+      "10",
+      "25"
+    ],
+    "previousTargets": [
+      2,
+      8,
+      20
+    ]
+  },
+  {
+    "key": "settle-in",
+    "name": "Settle In",
+    "metric": "Watch movies lasting at least three hours.",
+    "group": "Watching",
+    "position": 9,
+    "genre": null,
+    "targets": [
+      5,
+      10,
+      25
+    ],
+    "titles": [
+      "Cozy Seat",
+      "Recliner Regular",
+      "Couch Royalty"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "plush theater recliner",
+    "goalLabels": [
+      "5",
+      "10",
+      "25"
+    ],
+    "previousTargets": [
+      1,
+      4,
+      10
+    ]
+  },
+  {
+    "key": "directors-chair",
+    "name": "Director’s Chair",
+    "metric": "Watch different movies by the same director. Your highest count wins.",
+    "group": "Watching",
+    "position": 10,
+    "genre": null,
+    "targets": [
+      5,
+      10,
+      20
+    ],
+    "titles": [
+      "First Take",
+      "Director’s Cut",
+      "Auteur"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "folding director chair",
+    "goalLabels": [
+      "5",
+      "10",
+      "20"
+    ],
+    "example": "Three different movies by the same director earn bronze. Watching one twice counts once.",
+    "previousTargets": [
+      2,
+      4,
+      8
+    ]
+  },
+  {
+    "key": "genre-gremlin",
+    "name": "Genre Gremlin",
+    "metric": "Explore different genres across movies and TV.",
+    "group": "Watching",
+    "position": 11,
+    "genre": null,
+    "targets": [
+      5,
+      12,
+      18
+    ],
+    "titles": [
+      "Dabbler",
+      "Mixer",
+      "Chaos Collector"
+    ],
+    "tierKeys": [
+      "dabbler",
+      "mixer",
+      "chaos-collector"
+    ],
+    "concept": "patchwork movie die",
+    "goalLabels": [
+      "5",
+      "12",
+      "18"
+    ],
+    "previousTargets": [
+      4,
+      12,
+      16
+    ]
+  },
+  {
+    "key": "boom-club",
+    "name": "Boom Club",
+    "metric": "Watch movies or shows tagged Action.",
+    "group": "Genres",
+    "position": 12,
+    "genre": "Action",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Spark",
+      "Big Bang",
+      "Blockbuster"
+    ],
+    "tierKeys": [
+      "spark",
+      "blast",
+      "detonation"
+    ],
+    "concept": "comic starburst clapperboard",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      3,
+      15,
+      40
+    ]
+  },
+  {
+    "key": "quest-guest",
+    "name": "Quest Guest",
+    "metric": "Watch movies or shows tagged Adventure.",
+    "group": "Genres",
+    "position": 13,
+    "genre": "Adventure",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Trail Scout",
+      "Pathfinder",
+      "Expedition Chief"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "brass compass",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      2,
+      10,
+      25
+    ]
+  },
+  {
+    "key": "toon-bloom",
+    "name": "Toon Bloom",
+    "metric": "Watch movies or shows tagged Animation.",
+    "group": "Genres",
+    "position": 14,
+    "genre": "Animation",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Sketch",
+      "Ink Pop",
+      "Cartoon Chaos"
+    ],
+    "tierKeys": [
+      "sketch",
+      "ink-pop",
+      "cartoon-chaos"
+    ],
+    "concept": "paintbrush with leafy sprout",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      2,
+      8,
+      20
+    ]
+  },
+  {
+    "key": "lol-mode",
+    "name": "LOL Mode",
+    "metric": "Watch movies or shows tagged Comedy.",
+    "group": "Genres",
+    "position": 15,
+    "genre": "Comedy",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Giggle",
+      "Cackle",
+      "Wheeze"
+    ],
+    "tierKeys": [
+      "giggle",
+      "cackle",
+      "wheeze"
+    ],
+    "concept": "laughing comedy mask",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      3,
+      15,
+      40
+    ]
+  },
+  {
+    "key": "crime-spree",
+    "name": "Crime Spree",
+    "metric": "Watch movies or shows tagged Crime.",
+    "group": "Genres",
+    "position": 16,
+    "genre": "Crime",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Lookout",
+      "Wheelman",
+      "Mastermind"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "striped loot sack in bandit mask",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      2,
+      8,
+      20
+    ]
+  },
+  {
+    "key": "truth-worm",
+    "name": "Truth Worm",
+    "metric": "Watch movies or shows tagged Documentary.",
+    "group": "Genres",
+    "position": 17,
+    "genre": "Documentary",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Curious",
+      "Investigator",
+      "Deep Dive"
+    ],
+    "tierKeys": [
+      "curious",
+      "investigator",
+      "deep-dive"
+    ],
+    "concept": "bookworm with tiny camcorder",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      1,
+      5,
+      12
+    ]
+  },
+  {
+    "key": "softie-hours",
+    "name": "Softie Hours",
+    "metric": "Watch movies or shows tagged Drama or Romance.",
+    "group": "Genres",
+    "position": 18,
+    "genre": "Drama or Romance",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Sniffle",
+      "Tearjerker",
+      "Sob Lord"
+    ],
+    "tierKeys": [
+      "sniffle",
+      "tearjerker",
+      "sob-lord"
+    ],
+    "concept": "tissue box",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      3,
+      20,
+      50
+    ]
+  },
+  {
+    "key": "family-pack",
+    "name": "Family Pack",
+    "metric": "Watch movies or shows tagged Family.",
+    "group": "Genres",
+    "position": 19,
+    "genre": "Family",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Kid Ticket",
+      "Family Pass",
+      "Whole Theater"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "three ticket stubs",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "example": "Family is a genre tag, like Comedy. Who you watched with doesn’t affect this award.",
+    "previousTargets": [
+      2,
+      8,
+      20
+    ]
+  },
+  {
+    "key": "spellbound",
+    "name": "Spellbound",
+    "metric": "Watch movies or shows tagged Fantasy.",
+    "group": "Genres",
+    "position": 20,
+    "genre": "Fantasy",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Apprentice",
+      "Spellcaster",
+      "Archmage"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "purple wizard hat",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      2,
+      8,
+      20
+    ]
+  },
+  {
+    "key": "past-master",
+    "name": "Past Master",
+    "metric": "Watch movies or shows tagged History.",
+    "group": "Genres",
+    "position": 21,
+    "genre": "History",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Page Turner",
+      "Archivist",
+      "Historian"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "ancient parchment scroll",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      1,
+      4,
+      10
+    ]
+  },
+  {
+    "key": "scream-snack",
+    "name": "Scream Snack",
+    "metric": "Watch movies or shows tagged Horror.",
+    "group": "Genres",
+    "position": 22,
+    "genre": "Horror",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Spooky Sip",
+      "Slash Snack",
+      "Nightmare Fuel"
+    ],
+    "tierKeys": [
+      "spooky-sip",
+      "slash-snack",
+      "nightmare-fuel"
+    ],
+    "concept": "cute ghost holding popcorn",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      2,
+      10,
+      25
+    ]
+  },
+  {
+    "key": "sound-check",
+    "name": "Sound Check",
+    "metric": "Watch movies or shows tagged Music.",
+    "group": "Genres",
+    "position": 23,
+    "genre": "Music",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Opening Act",
+      "Headliner",
+      "Encore Legend"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "vintage microphone",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      1,
+      4,
+      10
+    ]
+  },
+  {
+    "key": "clue-crew",
+    "name": "Clue Crew",
+    "metric": "Watch movies or shows tagged Mystery.",
+    "group": "Genres",
+    "position": 24,
+    "genre": "Mystery",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Gumshoe",
+      "Detective",
+      "Super Sleuth"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "magnifying glass with detective cap",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      2,
+      8,
+      20
+    ]
+  },
+  {
+    "key": "space-brain",
+    "name": "Space Brain",
+    "metric": "Watch movies or shows tagged Science Fiction.",
+    "group": "Genres",
+    "position": 25,
+    "genre": "Science Fiction",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Liftoff",
+      "Moonwalker",
+      "Galaxy Mind"
+    ],
+    "tierKeys": [
+      "liftoff",
+      "moonwalker",
+      "galaxy-mind"
+    ],
+    "concept": "pink brain in space helmet",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      2,
+      10,
+      25
+    ]
+  },
+  {
+    "key": "nerve-center",
+    "name": "Nerve Center",
+    "metric": "Watch movies or shows tagged Thriller.",
+    "group": "Genres",
+    "position": 26,
+    "genre": "Thriller",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "On Edge",
+      "Nail Biter",
+      "White Knuckle"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "ticking stopwatch with sweat bead",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      3,
+      15,
+      40
+    ]
+  },
+  {
+    "key": "front-lines",
+    "name": "Front Lines",
+    "metric": "Watch movies or shows tagged War.",
+    "group": "Genres",
+    "position": 27,
+    "genre": "War",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Dispatch",
+      "Field Reporter",
+      "Correspondent"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "field radio",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      1,
+      4,
+      10
+    ]
+  },
+  {
+    "key": "high-noon",
+    "name": "High Noon",
+    "metric": "Watch movies or shows tagged Western.",
+    "group": "Genres",
+    "position": 28,
+    "genre": "Western",
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Greenhorn",
+      "Wrangler",
+      "Sheriff"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "cowboy boot",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      1,
+      3,
+      8
+    ]
+  },
+  {
+    "key": "opening-year",
+    "name": "Opening Year",
+    "metric": "Log movies you watched in their release year.",
+    "group": "Release years",
+    "position": 29,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Early Bird",
+      "First In Line",
+      "Premiere Legend"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "ticket booth",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      2,
+      10,
+      25
+    ]
+  },
+  {
+    "key": "time-hopper",
+    "name": "Time Hopper",
+    "metric": "Watch titles released before 2000.",
+    "group": "Release years",
+    "position": 30,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      125
+    ],
+    "titles": [
+      "Retro Snack",
+      "VHS Vibes",
+      "Time Traveler"
+    ],
+    "tierKeys": [
+      "retro-snack",
+      "vhs-vibes",
+      "time-traveler"
+    ],
+    "concept": "hourglass with filmstrip",
+    "goalLabels": [
+      "5",
+      "25",
+      "125"
+    ],
+    "previousTargets": [
+      3,
+      12,
+      30
+    ]
+  },
+  {
+    "key": "silver-screen",
+    "name": "Silver Screen",
+    "metric": "Watch movies released before 1960.",
+    "group": "Release years",
+    "position": 31,
+    "genre": null,
+    "targets": [
+      5,
+      10,
+      40
+    ],
+    "titles": [
+      "Matinee",
+      "Double Bill",
+      "Picture Palace"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "antique movie projector",
+    "goalLabels": [
+      "5",
+      "10",
+      "40"
+    ],
+    "previousTargets": [
+      1,
+      3,
+      8
+    ]
+  },
+  {
+    "key": "disco-days",
+    "name": "Disco Days",
+    "metric": "Watch movies released in the 1970s.",
+    "group": "Release years",
+    "position": 32,
+    "genre": null,
+    "targets": [
+      5,
+      10,
+      40
+    ],
+    "titles": [
+      "Wallflower",
+      "Boogie Buff",
+      "Disco Royalty"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "mirror ball",
+    "goalLabels": [
+      "5",
+      "10",
+      "40"
+    ],
+    "previousTargets": [
+      1,
+      4,
+      10
+    ]
+  },
+  {
+    "key": "tape-deck",
+    "name": "Tape Deck",
+    "metric": "Watch movies released in the 1980s.",
+    "group": "Release years",
+    "position": 33,
+    "genre": null,
+    "targets": [
+      5,
+      12,
+      50
+    ],
+    "titles": [
+      "Rewind",
+      "Fast Forward",
+      "Video Store VIP"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "portable cassette player",
+    "goalLabels": [
+      "5",
+      "12",
+      "50"
+    ],
+    "previousTargets": [
+      1,
+      5,
+      12
+    ]
+  },
+  {
+    "key": "dial-up-days",
+    "name": "Dial-Up Days",
+    "metric": "Watch movies released in the 1990s.",
+    "group": "Release years",
+    "position": 34,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      75
+    ],
+    "titles": [
+      "Dial Tone",
+      "Logged On",
+      "Chatroom Legend"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "beige computer monitor",
+    "goalLabels": [
+      "5",
+      "15",
+      "75"
+    ],
+    "previousTargets": [
+      2,
+      7,
+      18
+    ]
+  },
+  {
+    "key": "decade-dipper",
+    "name": "Decade Dipper",
+    "metric": "Watch titles from different release decades.",
+    "group": "Release years",
+    "position": 35,
+    "genre": null,
+    "targets": [
+      5,
+      8,
+      10
+    ],
+    "titles": [
+      "Sampler",
+      "Time Tourist",
+      "Time Lord"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "film reel time machine",
+    "goalLabels": [
+      "5",
+      "8",
+      "10"
+    ],
+    "previousTargets": [
+      2,
+      5,
+      8
+    ]
+  },
+  {
+    "key": "yearbook",
+    "name": "Yearbook",
+    "metric": "Watch titles from different release years.",
+    "group": "Release years",
+    "position": 36,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      65
+    ],
+    "titles": [
+      "Page Keeper",
+      "Class Historian",
+      "Vault Keeper"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "flip calendar",
+    "goalLabels": [
+      "5",
+      "25",
+      "65"
+    ],
+    "previousTargets": [
+      4,
+      18,
+      40
+    ]
+  },
+  {
+    "key": "passport-mode",
+    "name": "Passport Mode",
+    "metric": "Watch in different original languages, including English.",
+    "group": "Languages",
+    "position": 37,
+    "genre": null,
+    "targets": [
+      5,
+      10,
+      20
+    ],
+    "titles": [
+      "First Stamp",
+      "Jetsetter",
+      "Globetrotter"
+    ],
+    "tierKeys": [
+      "hitchhiker",
+      "jetsetter",
+      "globetrotter"
+    ],
+    "concept": "passport booklet with globe crest",
+    "goalLabels": [
+      "5",
+      "10",
+      "20"
+    ],
+    "example": "An English, a French and a Japanese original earn bronze. Subtitles and dubbing do not change the original language.",
+    "previousTargets": [
+      2,
+      6,
+      12
+    ]
+  },
+  {
+    "key": "local-expert",
+    "name": "Local Expert",
+    "metric": "Watch five different movies in each qualifying original language.",
+    "group": "Languages",
+    "position": 38,
+    "genre": null,
+    "targets": [
+      5,
+      7,
+      10
+    ],
+    "titles": [
+      "Visitor",
+      "Neighbor",
+      "Local Legend"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "travel suitcase with stickers",
+    "goalLabels": [
+      "5",
+      "7",
+      "10"
+    ],
+    "previousTargets": [
+      1,
+      3,
+      6
+    ]
+  },
+  {
+    "key": "world-tv",
+    "name": "World TV",
+    "metric": "Watch different shows originally made in languages other than English.",
+    "group": "Languages",
+    "position": 39,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Channel Surfer",
+      "Signal Scout",
+      "World Receiver"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "satellite dish",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "previousTargets": [
+      1,
+      3,
+      8
+    ]
+  },
+  {
+    "key": "queue-dragon",
+    "name": "Queue Hoarder",
+    "metric": "Keep this many titles on your watchlist.",
+    "group": "Activity",
+    "position": 40,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Ticket Keeper",
+      "Stash Guardian",
+      "Hoard Lord"
+    ],
+    "tierKeys": [
+      "seedling",
+      "hoarder",
+      "queue-dragon"
+    ],
+    "concept": "baby dragon seated on a pile of movie tickets",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      5,
+      20,
+      50
+    ]
+  },
+  {
+    "key": "rating-rascal",
+    "name": "Rating Rascal",
+    "metric": "Rank movies, shows or TV seasons.",
+    "group": "Activity",
+    "position": 41,
+    "genre": null,
+    "targets": [
+      5,
+      60,
+      350
+    ],
+    "titles": [
+      "Scribbler",
+      "Score Goblin",
+      "Rank Beast"
+    ],
+    "tierKeys": [
+      "scribbler",
+      "score-goblin",
+      "rank-beast"
+    ],
+    "concept": "chubby red scoring pencil",
+    "goalLabels": [
+      "5",
+      "60",
+      "350"
+    ],
+    "previousTargets": [
+      5,
+      60,
+      150
+    ]
+  },
+  {
+    "key": "critics-corner",
+    "name": "Critic’s Corner",
+    "metric": "Publish written reviews for different titles.",
+    "group": "Activity",
+    "position": 42,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Margin Note",
+      "Columnist",
+      "Critic in Chief"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "typewriter with paper",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "previousTargets": [
+      1,
+      12,
+      30
+    ]
+  },
+  {
+    "key": "comment-gremlin",
+    "name": "Comment Gremlin",
+    "metric": "Post comments on bingd.",
+    "group": "Activity",
+    "position": 43,
+    "genre": null,
+    "targets": [
+      5,
+      30,
+      200
+    ],
+    "titles": [
+      "Whisper",
+      "Chatterbox",
+      "Megaphone"
+    ],
+    "tierKeys": [
+      "whisper",
+      "chatterbox",
+      "megaphone"
+    ],
+    "concept": "chat bubble gremlin",
+    "goalLabels": [
+      "5",
+      "30",
+      "200"
+    ],
+    "previousTargets": [
+      1,
+      20,
+      50
+    ]
+  },
+  {
+    "key": "clap-club",
+    "name": "Clap Club",
+    "metric": "React to different posts by other people.",
+    "group": "Activity",
+    "position": 44,
+    "genre": null,
+    "targets": [
+      5,
+      50,
+      300
+    ],
+    "titles": [
+      "First Clap",
+      "Applause",
+      "Standing Ovation"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "clapping theater gloves",
+    "goalLabels": [
+      "5",
+      "50",
+      "300"
+    ],
+    "previousTargets": [
+      3,
+      40,
+      100
+    ]
+  },
+  {
+    "key": "heart-magnet",
+    "name": "Reaction Magnet",
+    "metric": "Get reactions on your activity.",
+    "group": "Activity",
+    "position": 45,
+    "genre": null,
+    "targets": [
+      5,
+      40,
+      250
+    ],
+    "titles": [
+      "Warmup",
+      "Fan Favorite",
+      "Scene Stealer"
+    ],
+    "tierKeys": [
+      "warmup",
+      "favorite",
+      "scene-stealer"
+    ],
+    "concept": "horseshoe magnet attracting hearts",
+    "goalLabels": [
+      "5",
+      "40",
+      "250"
+    ],
+    "previousTargets": [
+      2,
+      25,
+      60
+    ]
+  },
+  {
+    "key": "invite-instigator",
+    "name": "Invite Instigator",
+    "metric": "Invite friends who join and activate their accounts.",
+    "group": "Friends",
+    "position": 46,
+    "genre": null,
+    "targets": [
+      5,
+      10,
+      25
+    ],
+    "titles": [
+      "Plus One",
+      "Party Starter",
+      "Sold Out"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "open invitation envelope",
+    "goalLabels": [
+      "5",
+      "10",
+      "25"
+    ],
+    "previousTargets": [
+      1,
+      3,
+      8
+    ]
+  },
+  {
+    "key": "mutual-mania",
+    "name": "Mutual Mania",
+    "metric": "Follow friends who follow you back.",
+    "group": "Friends",
+    "position": 47,
+    "genre": null,
+    "targets": [
+      5,
+      12,
+      50
+    ],
+    "titles": [
+      "Hello",
+      "Inner Circle",
+      "Main Character"
+    ],
+    "tierKeys": [
+      "hello",
+      "inner-circle",
+      "main-character"
+    ],
+    "concept": "two interlocking friendship bracelets",
+    "goalLabels": [
+      "5",
+      "12",
+      "50"
+    ],
+    "previousTargets": [
+      1,
+      5,
+      12
+    ]
+  },
+  {
+    "key": "hype-courier",
+    "name": "Hype Courier",
+    "metric": "Send recommendations to friends.",
+    "group": "Friends",
+    "position": 48,
+    "genre": null,
+    "targets": [
+      5,
+      20,
+      100
+    ],
+    "titles": [
+      "Nudge",
+      "Messenger",
+      "Hype Train"
+    ],
+    "tierKeys": [
+      "nudge",
+      "messenger",
+      "hype-train"
+    ],
+    "concept": "stamped paper airplane",
+    "goalLabels": [
+      "5",
+      "20",
+      "100"
+    ],
+    "previousTargets": [
+      1,
+      12,
+      30
+    ]
+  },
+  {
+    "key": "good-call",
+    "name": "Good Call",
+    "metric": "Watch different titles friends recommended to you.",
+    "group": "Friends",
+    "position": 49,
+    "genre": null,
+    "targets": [
+      5,
+      12,
+      50
+    ],
+    "titles": [
+      "First Pick",
+      "Trusty Picks",
+      "Seal of Approval"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "smiling movie ticket with checkmark",
+    "goalLabels": [
+      "5",
+      "12",
+      "50"
+    ],
+    "previousTargets": [
+      1,
+      5,
+      12
+    ]
+  },
+  {
+    "key": "perfect-pitch",
+    "name": "Perfect Pitch",
+    "metric": "Recommend different titles friends then watch.",
+    "group": "Friends",
+    "position": 50,
+    "genre": null,
+    "targets": [
+      5,
+      12,
+      50
+    ],
+    "titles": [
+      "First Hit",
+      "Tastemaker",
+      "Hit Factory"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "megaphone firing stars",
+    "goalLabels": [
+      "5",
+      "12",
+      "50"
+    ],
+    "previousTargets": [
+      1,
+      5,
+      12
+    ]
+  },
+  {
+    "key": "reels-1940",
+    "name": "Radio Days",
+    "metric": "Watch movies from the 1940s.",
+    "group": "Time travel",
+    "position": 51,
+    "genre": null,
+    "targets": [
+      5,
+      7,
+      18
+    ],
+    "titles": [
+      "Radio Days",
+      "Newsreel Regular",
+      "Silver Nitrate"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "radio",
+    "goalLabels": [
+      "5",
+      "7",
+      "18"
+    ],
+    "achievement": "Watched # movies from the 1940s"
+  },
+  {
+    "key": "reels-1950",
+    "name": "Drive-In Date",
+    "metric": "Watch movies from the 1950s.",
+    "group": "Time travel",
+    "position": 52,
+    "genre": null,
+    "targets": [
+      5,
+      10,
+      30
+    ],
+    "titles": [
+      "Drive-In Date",
+      "Double Scoop",
+      "CinemaScope"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "car-sport",
+    "goalLabels": [
+      "5",
+      "10",
+      "30"
+    ],
+    "achievement": "Watched # movies from the 1950s"
+  },
+  {
+    "key": "reels-1960",
+    "name": "Flower Power",
+    "metric": "Watch movies from the 1960s.",
+    "group": "Time travel",
+    "position": 53,
+    "genre": null,
+    "targets": [
+      5,
+      10,
+      40
+    ],
+    "titles": [
+      "Flower Power",
+      "Mod Squad",
+      "Swinging Sixties"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "flower",
+    "goalLabels": [
+      "5",
+      "10",
+      "40"
+    ],
+    "achievement": "Watched # movies from the 1960s"
+  },
+  {
+    "key": "reels-2000",
+    "name": "DVD Menu",
+    "metric": "Watch movies from the 2000s.",
+    "group": "Time travel",
+    "position": 54,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "DVD Menu",
+      "Bonus Features",
+      "Box Set"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "disc",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "achievement": "Watched # movies from the 2000s"
+  },
+  {
+    "key": "reels-2010",
+    "name": "Stream Starter",
+    "metric": "Watch movies from the 2010s.",
+    "group": "Time travel",
+    "position": 55,
+    "genre": null,
+    "targets": [
+      8,
+      40,
+      175
+    ],
+    "titles": [
+      "Stream Starter",
+      "Auto Play",
+      "Skip Intro"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "phone-portrait",
+    "goalLabels": [
+      "8",
+      "40",
+      "175"
+    ],
+    "achievement": "Watched # movies from the 2010s"
+  },
+  {
+    "key": "reels-2020",
+    "name": "Now Playing",
+    "metric": "Watch movies from the 2020s.",
+    "group": "Time travel",
+    "position": 56,
+    "genre": null,
+    "targets": [
+      10,
+      50,
+      200
+    ],
+    "titles": [
+      "Now Playing",
+      "The New Wave",
+      "Time Capsule"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "cloud-download",
+    "goalLabels": [
+      "10",
+      "50",
+      "200"
+    ],
+    "achievement": "Watched # movies from the 2020s"
+  },
+  {
+    "key": "before-sound",
+    "name": "Cue Card",
+    "metric": "Watch movies released before 1930.",
+    "group": "Time travel",
+    "position": 57,
+    "genre": null,
+    "targets": [
+      5,
+      7,
+      10
+    ],
+    "titles": [
+      "Cue Card",
+      "Piano Pit",
+      "Silent Star"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "megaphone",
+    "goalLabels": [
+      "5",
+      "7",
+      "10"
+    ],
+    "achievement": "Watched # movies released before 1930"
+  },
+  {
+    "key": "prewar-reels",
+    "name": "Extra Extra",
+    "metric": "Watch movies from the 1930s.",
+    "group": "Time travel",
+    "position": 58,
+    "genre": null,
+    "targets": [
+      5,
+      8,
+      12
+    ],
+    "titles": [
+      "Extra Extra",
+      "Front Page",
+      "Stop the Presses"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "newspaper",
+    "goalLabels": [
+      "5",
+      "8",
+      "12"
+    ],
+    "achievement": "Watched # movies from the 1930s"
+  },
+  {
+    "key": "deep-year",
+    "name": "Class Photo",
+    "metric": "Watch movies from the same release year.",
+    "group": "Time travel",
+    "position": 59,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Class Photo",
+      "Year in Review",
+      "Vintage Reserve"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "calendar",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies from the same release year"
+  },
+  {
+    "key": "decade-depth",
+    "name": "Shelf Space",
+    "metric": "Explore decades with at least five movies each.",
+    "group": "Time travel",
+    "position": 60,
+    "genre": null,
+    "targets": [
+      5,
+      7,
+      9
+    ],
+    "titles": [
+      "Shelf Space",
+      "Stacks on Stacks",
+      "Living Archive"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "albums",
+    "goalLabels": [
+      "5",
+      "7",
+      "9"
+    ],
+    "achievement": "Explored # decades with at least five movies each"
+  },
+  {
+    "key": "rom-com",
+    "name": "Meet Cute",
+    "metric": "Watch movies tagged both Romance and Comedy.",
+    "group": "Double bills",
+    "position": 61,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Meet Cute",
+      "Grand Gesture",
+      "Happily Ever After"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "heart",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies tagged both Romance and Comedy"
+  },
+  {
+    "key": "action-comedy",
+    "name": "Punch Line",
+    "metric": "Watch movies tagged both Action and Comedy.",
+    "group": "Double bills",
+    "position": 62,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Punch Line",
+      "Stunt Double",
+      "Laughing Danger"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "flash",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies tagged both Action and Comedy"
+  },
+  {
+    "key": "space-scare",
+    "name": "Strange Signal",
+    "metric": "Watch movies tagged both Science Fiction and Horror.",
+    "group": "Double bills",
+    "position": 63,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Strange Signal",
+      "Airlock",
+      "Last Survivor"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "planet",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies tagged both Science Fiction and Horror"
+  },
+  {
+    "key": "funny-frights",
+    "name": "Nervous Laugh",
+    "metric": "Watch movies tagged both Comedy and Horror.",
+    "group": "Double bills",
+    "position": 64,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Nervous Laugh",
+      "Gallows Humor",
+      "Dead Funny"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "skull",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies tagged both Comedy and Horror"
+  },
+  {
+    "key": "noir-files",
+    "name": "Cold Trail",
+    "metric": "Watch movies tagged both Crime and Mystery.",
+    "group": "Double bills",
+    "position": 65,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Cold Trail",
+      "Case Closed",
+      "Private Eye"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "finger-print",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies tagged both Crime and Mystery"
+  },
+  {
+    "key": "future-fights",
+    "name": "Jet Pack",
+    "metric": "Watch movies tagged both Science Fiction and Action.",
+    "group": "Double bills",
+    "position": 66,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Jet Pack",
+      "Laser Show",
+      "Orbital Strike"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "rocket",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies tagged both Science Fiction and Action"
+  },
+  {
+    "key": "adventure-magic",
+    "name": "Secret Door",
+    "metric": "Watch movies tagged both Adventure and Fantasy.",
+    "group": "Double bills",
+    "position": 67,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Secret Door",
+      "Enchanted Map",
+      "Realm Keeper"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "sparkles",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies tagged both Adventure and Fantasy"
+  },
+  {
+    "key": "history-lessons",
+    "name": "Footnote",
+    "metric": "Watch movies tagged both History and Drama.",
+    "group": "Double bills",
+    "position": 68,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Footnote",
+      "First Edition",
+      "Time Witness"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "library",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies tagged both History and Drama"
+  },
+  {
+    "key": "animated-comedy",
+    "name": "Sight Gag",
+    "metric": "Watch movies tagged both Animation and Comedy.",
+    "group": "Double bills",
+    "position": 69,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Sight Gag",
+      "Funny Pages",
+      "Toon Tycoon"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "happy",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies tagged both Animation and Comedy"
+  },
+  {
+    "key": "hard-boiled",
+    "name": "Inside Job",
+    "metric": "Watch movies tagged both Crime and Thriller.",
+    "group": "Double bills",
+    "position": 70,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Inside Job",
+      "Clean Getaway",
+      "Criminal Record"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "briefcase",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies tagged both Crime and Thriller"
+  },
+  {
+    "key": "original-ja",
+    "name": "Local Train",
+    "metric": "Watch movies or shows originally in Japanese.",
+    "group": "World cinema",
+    "position": 71,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Local Train",
+      "Express Pass",
+      "Last Stop Tokyo"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "train",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies or shows originally in Japanese"
+  },
+  {
+    "key": "original-ko",
+    "name": "Seoul Lights",
+    "metric": "Watch movies or shows originally in Korean.",
+    "group": "World cinema",
+    "position": 72,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Seoul Lights",
+      "Midnight in Seoul",
+      "Han River Nights"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "moon",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies or shows originally in Korean"
+  },
+  {
+    "key": "original-es",
+    "name": "Primera Fila",
+    "metric": "Watch movies or shows originally in Spanish.",
+    "group": "World cinema",
+    "position": 73,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Primera Fila",
+      "Otra Toma",
+      "Gran Estreno"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "sunny",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies or shows originally in Spanish"
+  },
+  {
+    "key": "original-fr",
+    "name": "Café Ticket",
+    "metric": "Watch movies or shows originally in French.",
+    "group": "World cinema",
+    "position": 74,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Café Ticket",
+      "À la Carte",
+      "Palme Collector"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "cafe",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies or shows originally in French"
+  },
+  {
+    "key": "original-it",
+    "name": "Piazza Seat",
+    "metric": "Watch movies or shows originally in Italian.",
+    "group": "World cinema",
+    "position": 75,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Piazza Seat",
+      "Roman Holiday",
+      "La Dolce Vita"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "bicycle",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies or shows originally in Italian"
+  },
+  {
+    "key": "original-de",
+    "name": "Kino Kid",
+    "metric": "Watch movies or shows originally in German.",
+    "group": "World cinema",
+    "position": 76,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Kino Kid",
+      "Lichtspiel",
+      "Filmfest"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "videocam",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies or shows originally in German"
+  },
+  {
+    "key": "original-hi",
+    "name": "Interval",
+    "metric": "Watch movies or shows originally in Hindi.",
+    "group": "World cinema",
+    "position": 77,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Interval",
+      "House Full",
+      "First Day First Show"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "musical-notes",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies or shows originally in Hindi"
+  },
+  {
+    "key": "original-zh",
+    "name": "Lantern Light",
+    "metric": "Watch movies or shows originally in Chinese.",
+    "group": "World cinema",
+    "position": 78,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Lantern Light",
+      "Festival Night",
+      "Moonlit Marquee"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "flame",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies or shows originally in Chinese"
+  },
+  {
+    "key": "original-pt",
+    "name": "Primeira Cena",
+    "metric": "Watch movies or shows originally in Portuguese.",
+    "group": "World cinema",
+    "position": 79,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Primeira Cena",
+      "Tela Grande",
+      "Sessão Especial"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "globe",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies or shows originally in Portuguese"
+  },
+  {
+    "key": "original-sv",
+    "name": "First Snow",
+    "metric": "Watch movies or shows originally in Swedish.",
+    "group": "World cinema",
+    "position": 80,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "First Snow",
+      "Northern Lights",
+      "Midnight Sun"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "snow",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies or shows originally in Swedish"
+  },
+  {
+    "key": "tv-detective",
+    "name": "Police Scanner",
+    "metric": "Watch different crime shows.",
+    "group": "On TV",
+    "position": 81,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Police Scanner",
+      "Night Shift",
+      "Chief Inspector"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "search",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "achievement": "Watched # different crime shows"
+  },
+  {
+    "key": "tv-mystery",
+    "name": "Locked Room",
+    "metric": "Watch different mystery shows.",
+    "group": "On TV",
+    "position": 82,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Locked Room",
+      "Hidden Passage",
+      "Skeleton Key"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "key",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "achievement": "Watched # different mystery shows"
+  },
+  {
+    "key": "tv-comedy",
+    "name": "Cold Open",
+    "metric": "Watch different comedy shows.",
+    "group": "On TV",
+    "position": 83,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Cold Open",
+      "Laugh Track",
+      "Syndicated"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "mic",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "achievement": "Watched # different comedy shows"
+  },
+  {
+    "key": "tv-action",
+    "name": "Fast Start",
+    "metric": "Watch different action & adventure shows.",
+    "group": "On TV",
+    "position": 84,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Fast Start",
+      "Full Throttle",
+      "Edge of the Seat"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "eye",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "achievement": "Watched # different action & adventure shows"
+  },
+  {
+    "key": "tv-fantasy",
+    "name": "Signal Found",
+    "metric": "Watch different sci-fi & fantasy shows.",
+    "group": "On TV",
+    "position": 85,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Signal Found",
+      "Portal Pass",
+      "Parallel Worlds"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "color-palette",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "achievement": "Watched # different sci-fi & fantasy shows"
+  },
+  {
+    "key": "tv-drama",
+    "name": "Plot Twist",
+    "metric": "Watch different drama shows.",
+    "group": "On TV",
+    "position": 86,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Plot Twist",
+      "Cliffhanger",
+      "Showrunner"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "rainy",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "achievement": "Watched # different drama shows"
+  },
+  {
+    "key": "tv-throwback",
+    "name": "Rerun",
+    "metric": "Watch a pre-2010 season of different shows.",
+    "group": "On TV",
+    "position": 87,
+    "genre": null,
+    "targets": [
+      5,
+      12,
+      45
+    ],
+    "titles": [
+      "Rerun",
+      "Cable Box",
+      "Channel Guide"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "earth",
+    "goalLabels": [
+      "5",
+      "12",
+      "45"
+    ],
+    "achievement": "Watched a pre-2010 season of # different shows"
+  },
+  {
+    "key": "pilot-season",
+    "name": "Pilot Light",
+    "metric": "Watch the first season of shows.",
+    "group": "On TV",
+    "position": 88,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Pilot Light",
+      "Picked Up",
+      "Full Slate"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "tv",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "achievement": "Watched the first season of # shows"
+  },
+  {
+    "key": "long-haul",
+    "name": "Old Friends",
+    "metric": "Watch at least five seasons of shows.",
+    "group": "On TV",
+    "position": 89,
+    "genre": null,
+    "targets": [
+      5,
+      10,
+      20
+    ],
+    "titles": [
+      "Old Friends",
+      "The Long Run",
+      "Still Tuning In"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "hourglass",
+    "goalLabels": [
+      "5",
+      "10",
+      "20"
+    ],
+    "achievement": "Watched at least five seasons of # shows"
+  },
+  {
+    "key": "series-variety",
+    "name": "Channel Surfing",
+    "metric": "Watch regular seasons of different shows.",
+    "group": "On TV",
+    "position": 90,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Channel Surfing",
+      "Prime Time",
+      "Network Chief"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "grid",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "achievement": "Watched regular seasons of # different shows"
+  },
+  {
+    "key": "long-features",
+    "name": "Extra Reel",
+    "metric": "Watch movies lasting 150–179 minutes.",
+    "group": "Detours",
+    "position": 91,
+    "genre": null,
+    "targets": [
+      5,
+      10,
+      25
+    ],
+    "titles": [
+      "Extra Reel",
+      "Stretch Break",
+      "Intermission"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "time",
+    "goalLabels": [
+      "5",
+      "10",
+      "25"
+    ],
+    "achievement": "Watched # movies lasting 150–179 minutes"
+  },
+  {
+    "key": "period-action",
+    "name": "Chain Mail",
+    "metric": "Watch movies tagged Action and History.",
+    "group": "Detours",
+    "position": 92,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Chain Mail",
+      "Battle Cry",
+      "Victory Parade"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "shield",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies tagged Action and History"
+  },
+  {
+    "key": "feature-length",
+    "name": "In and Out",
+    "metric": "Watch movies lasting 90–99 minutes.",
+    "group": "Detours",
+    "position": 93,
+    "genre": null,
+    "targets": [
+      5,
+      10,
+      25
+    ],
+    "titles": [
+      "In and Out",
+      "Tight Edit",
+      "Just in Time"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "ticket",
+    "goalLabels": [
+      "5",
+      "10",
+      "25"
+    ],
+    "achievement": "Watched # movies lasting 90–99 minutes"
+  },
+  {
+    "key": "foreign-film",
+    "name": "Departure Gate",
+    "metric": "Watch movies originally in languages other than English.",
+    "group": "Detours",
+    "position": 94,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      125
+    ],
+    "titles": [
+      "Departure Gate",
+      "Frequent Flyer",
+      "Around the World"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "airplane",
+    "goalLabels": [
+      "5",
+      "25",
+      "125"
+    ],
+    "achievement": "Watched # movies originally in languages other than English"
+  },
+  {
+    "key": "animation-japan",
+    "name": "Cel Collector",
+    "metric": "Watch Japanese-language animated movies.",
+    "group": "Detours",
+    "position": 95,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Cel Collector",
+      "Ink and Light",
+      "Sakuga Star"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "brush",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # Japanese-language animated movies"
+  },
+  {
+    "key": "thrills-abroad",
+    "name": "Lost in Transit",
+    "metric": "Watch non-English thrillers.",
+    "group": "Detours",
+    "position": 96,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Lost in Transit",
+      "Border Crossing",
+      "International Intrigue"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "compass",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # non-English thrillers"
+  },
+  {
+    "key": "romantic-drama",
+    "name": "Love Letter",
+    "metric": "Watch movies tagged Drama and Romance.",
+    "group": "Detours",
+    "position": 97,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Love Letter",
+      "Missed Connection",
+      "Hopeless Romantic"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "rose",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # movies tagged Drama and Romance"
+  },
+  {
+    "key": "pre-2000-horror",
+    "name": "Night Light",
+    "metric": "Watch horror movies released before 2000.",
+    "group": "Detours",
+    "position": 98,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Night Light",
+      "VHS Frights",
+      "Creature Feature"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "flashlight",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # horror movies released before 2000"
+  },
+  {
+    "key": "classic-sci-fi",
+    "name": "Retro Rocket",
+    "metric": "Watch sci-fi movies released before 2000.",
+    "group": "Detours",
+    "position": 99,
+    "genre": null,
+    "targets": [
+      5,
+      15,
+      50
+    ],
+    "titles": [
+      "Retro Rocket",
+      "Analog Future",
+      "Yesterday’s Tomorrow"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "telescope",
+    "goalLabels": [
+      "5",
+      "15",
+      "50"
+    ],
+    "achievement": "Watched # sci-fi movies released before 2000"
+  },
+  {
+    "key": "triple-genre",
+    "name": "Mixed Bag",
+    "metric": "Watch movies with at least four genres.",
+    "group": "Detours",
+    "position": 100,
+    "genre": null,
+    "targets": [
+      5,
+      25,
+      100
+    ],
+    "titles": [
+      "Mixed Bag",
+      "Plot Thickener",
+      "Genre Blender"
+    ],
+    "tierKeys": [
+      "bronze",
+      "silver",
+      "gold"
+    ],
+    "concept": "layers",
+    "goalLabels": [
+      "5",
+      "25",
+      "100"
+    ],
+    "achievement": "Watched # movies with at least four genres"
+  }
+]

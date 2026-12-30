@@ -317,7 +317,7 @@ export default function CreateProfileScreen() {
   if (refused) {
     return (
       <Screen airy includeBottomInset>
-        <Text variant="title1">bingd is for ages 13 and over</Text>
+        <Text variant="title1" heading="page" accessibilityRole="header">bingd is for ages 13 and over</Text>
         <Text variant="body" tone="secondary">
           We could not create this account with that date of birth. We have not kept your
           details.
@@ -374,7 +374,7 @@ export default function CreateProfileScreen() {
               title changed with the founder's flow; nothing else on the screen did, and
               the age gate, the birthday, the visibility default and the Terms line are all
               exactly where they were. */}
-          <Text variant="title1">Set up your profile</Text>
+          <Text variant="title1" heading="page" accessibilityRole="header">Set up your profile</Text>
           {/* `body`, not `footnote` (Onboarding 2.0, OB-2): the one sentence under the title
               is the reason for the field below it, and it was the smallest text on the
               screen. It names the app because a username is how friends find you *on

@@ -1,0 +1,264 @@
+{
+  "generatedBy": "assets/brand/e1/render.mjs",
+  "source": "E1 sheet, Honey panel / top lockup / launcher",
+  "sourceTargets": {
+    "perforations": 10,
+    "quadrants": {
+      "topLeft": 3,
+      "topRight": 2,
+      "bottomLeft": 2,
+      "bottomRight": 3
+    },
+    "openingWidth": [
+      41.8,
+      41.9
+    ],
+    "openingHeight": [
+      18.4,
+      18.7
+    ],
+    "ink": [
+      62.5,
+      62.9
+    ]
+  },
+  "raster": {
+    "launcher/ios-1024.png": {
+      "size": [
+        1024,
+        1024
+      ],
+      "tightBox": [
+        642,
+        454
+      ],
+      "ink": 62.7,
+      "perforations": 10,
+      "quadrants": {
+        "topLeft": 3,
+        "topRight": 2,
+        "bottomLeft": 2,
+        "bottomRight": 3
+      },
+      "opening": {
+        "width": 41.9,
+        "height": 18.5
+      }
+    },
+    "launcher/android-foreground.png": {
+      "size": [
+        1024,
+        1024
+      ],
+      "tightBox": [
+        428,
+        304
+      ],
+      "ink": 62.7,
+      "perforations": 10,
+      "quadrants": {
+        "topLeft": 3,
+        "topRight": 2,
+        "bottomLeft": 2,
+        "bottomRight": 3
+      },
+      "opening": {
+        "width": 41.8,
+        "height": 18.4
+      }
+    },
+    "launcher/android-monochrome.png": {
+      "size": [
+        1024,
+        1024
+      ],
+      "tightBox": [
+        428,
+        304
+      ],
+      "ink": 62.7,
+      "perforations": 10,
+      "quadrants": {
+        "topLeft": 3,
+        "topRight": 2,
+        "bottomLeft": 2,
+        "bottomRight": 3
+      },
+      "opening": {
+        "width": 41.8,
+        "height": 18.4
+      }
+    },
+    "splash/splash-light.png": {
+      "size": [
+        1024,
+        1024
+      ],
+      "tightBox": [
+        428,
+        304
+      ],
+      "ink": 62.7,
+      "perforations": 10,
+      "quadrants": {
+        "topLeft": 3,
+        "topRight": 2,
+        "bottomLeft": 2,
+        "bottomRight": 3
+      },
+      "opening": {
+        "width": 41.8,
+        "height": 18.4
+      }
+    },
+    "png/symbol-on-light@3x.png": {
+      "size": [
+        106,
+        75
+      ],
+      "tightBox": [
+        106,
+        75
+      ],
+      "ink": 62.6,
+      "perforations": 10,
+      "quadrants": {
+        "topLeft": 3,
+        "topRight": 2,
+        "bottomLeft": 2,
+        "bottomRight": 3
+      },
+      "opening": {
+        "width": 41.5,
+        "height": 18.7
+      }
+    },
+    "png/symbol-on-dark@3x.png": {
+      "size": [
+        106,
+        75
+      ],
+      "tightBox": [
+        106,
+        75
+      ],
+      "ink": 62.6,
+      "perforations": 10,
+      "quadrants": {
+        "topLeft": 3,
+        "topRight": 2,
+        "bottomLeft": 2,
+        "bottomRight": 3
+      },
+      "opening": {
+        "width": 41.5,
+        "height": 18.7
+      }
+    }
+  },
+  "smallSizes": {
+    "16": {
+      "perforations": 0,
+      "opening": false
+    },
+    "20": {
+      "perforations": 0,
+      "opening": true
+    },
+    "24": {
+      "perforations": 2,
+      "opening": true
+    },
+    "29": {
+      "perforations": 10,
+      "opening": true
+    },
+    "32": {
+      "perforations": 10,
+      "opening": true
+    },
+    "40": {
+      "perforations": 10,
+      "opening": true
+    },
+    "48": {
+      "perforations": 10,
+      "opening": true
+    },
+    "60": {
+      "perforations": 10,
+      "opening": true
+    },
+    "76": {
+      "perforations": 10,
+      "opening": true
+    },
+    "120": {
+      "perforations": 10,
+      "opening": true
+    }
+  },
+  "minimum": {
+    "symbolWidthPx": 19,
+    "horizontalLockupWidthPx": 65
+  },
+  "masks": {
+    "androidSafeCircle": {
+      "limit": 0.3055555555555556,
+      "reach": 0.2254
+    },
+    "android12SplashCircle": {
+      "limit": 0.3333333333333333,
+      "reach": 0.2254
+    },
+    "iosSquircle": {
+      "limit": 1,
+      "reach": 0.627
+    }
+  },
+  "hashes": {
+    "png/symbol-on-light@1x.png": "68f476149d4defc346390b28b92115d24a6f202aff69b37b2d93f5ff3d872c04",
+    "png/symbol-on-light@2x.png": "d623fc16788b08098088a4718b3652aee6c8f6f3cd2e5226a3b1237eb00c42b8",
+    "png/symbol-on-light@3x.png": "6b8b8c8d9380789dfc67e1f036044d4279e87d9e852625c3877319a424cf5897",
+    "png/symbol-on-dark@1x.png": "e40dd446fa0717a7ff9eb71fe312de2f7e67ad723aa0d0f5e028992c6808710e",
+    "png/symbol-on-dark@2x.png": "71cb266c03d0eaa6a4ab9361952ed89ef201000bebabaf7f0fde4363e3f31a8b",
+    "png/symbol-on-dark@3x.png": "784a604ae89234b682498475af897b28974939df696d67357055a7357b710d41",
+    "png/wordmark-on-light@1x.png": "73875d082c52ea613f1bf3b088c492dea9cec01a154749482943caed3d7a0e62",
+    "png/wordmark-on-light@2x.png": "42f2a8c117c96af5ac9be36cd721a675e18ed9e4d570f1baebd09720c0bd2dbb",
+    "png/wordmark-on-light@3x.png": "0aeb336f66f131c035c99e2fa05c60b5b0e76f4b83122fb11be7fa527af293f3",
+    "png/wordmark-on-dark@1x.png": "38800b1b8ca942371f977d311925d6f86ce4ae7bf76a82b245421cd854aef7a7",
+    "png/wordmark-on-dark@2x.png": "fc5eaf2cc231ff416e950474ec68a93c7012dffb92d6b086d54c7283a8afc165",
+    "png/wordmark-on-dark@3x.png": "1af588a81b69c18a2bc4f050722bf50a410c24666e39960d3cea581f7a858089",
+    "png/horizontal-on-light@1x.png": "59df1125ce2539a82a5a633b3015d140fa008c20d6da9d7cf89e9ba70c89f08c",
+    "png/horizontal-on-light@2x.png": "c2e8103aa47d124e7c29843b711c59399a8e7cd937e3a331dbced75cf5edcf1d",
+    "png/horizontal-on-light@3x.png": "a1f921a90822b40fb7b5a7b25d5b71ada5a68c5ce3dd6176d496c92282ab8978",
+    "png/horizontal-on-dark@1x.png": "9fa3c82d7d426e844518f9ab0bc5d86cee1add2d195be425df405485ab80cc5f",
+    "png/horizontal-on-dark@2x.png": "470ec95437ec71bf353fd997294ad2297d2a45e2b0cd9c5c6ccadb8a44f7fb7d",
+    "png/horizontal-on-dark@3x.png": "4c3d892ac3fbb8ff7678bfb6c54e51eb974b0a01b45b6c81b15a2754076d9c94",
+    "png/stacked-on-light@1x.png": "d50ff43a6663e944e7cbd2fa5daaece4b25d07892234e1b995a2a8f02e31fdb5",
+    "png/stacked-on-light@2x.png": "20a734f29c725a2d422d347326e7a3dc1864fe5b07333642925f1e7f098cb192",
+    "png/stacked-on-light@3x.png": "636664023a72b9d8fc4377ba4081de1c899b56012c5e30f6fe97a1d51801256b",
+    "png/stacked-on-dark@1x.png": "301e51ce83231c9812a806f0d7adbdbd519bf86b05f7b63dc8a0d02771ba04e2",
+    "png/stacked-on-dark@2x.png": "20158562a0610c18c107e562ff4899a4d2e1f57766cc4dcfff223cdc7bce28b9",
+    "png/stacked-on-dark@3x.png": "79735fb77ca38ca321d024559b0a7e015c214c6e9bf5f61a51757c94f34d2f22",
+    "png/symbol-black-512.png": "228293379b721cd8ec8a8980fd498d5f74f5718277988a5415036cdc3179a1df",
+    "png/symbol-white-512.png": "043084fc5380af3b1c20c12cfc8b2c95ce5dd467b1d4fdc3aaf4be5ce4891cf2",
+    "png/compact@1x.png": "75d6b037dfff8f95f802bcb402c512350bd7a0e9de6aad3525d97a81e704b060",
+    "png/compact@2x.png": "f2aa44c99bca1c6cc3aa9d5f44362ba76b3d66a9350dd2621c8954e1c11cbbb4",
+    "png/compact@3x.png": "758c59d578de21407ad74fd32b88adb6c2bb9aeff467d8ef2d395d2aa1603b0d",
+    "favicon/favicon-16.png": "ba65bd2e0e9fd6f629e512d77232fec66c674307882fd3e289f9919941fcc42d",
+    "favicon/favicon-32.png": "413c6704ef507da6a27fe7217f1bf540cd6624dd16c31aadd0a75eb08d3c8178",
+    "favicon/favicon-48.png": "dbdd342ab47281102da7e614c760a2b66da62db340d0995d72a054a23e3bb40e",
+    "favicon/apple-touch-icon-180.png": "dd15e87cbad11ac16ad1b67b656af1b615e88e97847c8bc5fc3cfe4c2274f44b",
+    "favicon/icon-192.png": "37ffce30f70977f3339084006bcacb7439c84eea2b41be7568765daabf4f8cf5",
+    "favicon/icon-512.png": "fbbce9c004e48f6f3017bb015f41cddfb5df4f45ed3aa223673d777bd5808a9c",
+    "social/og-1200x630.png": "cd6b1f136dea081f62d95c365e0fac93fb2fe08dd0a1cc1a99c6e2aa33d18550",
+    "social/square-1080.png": "27b806e509c2f3304329b6a89aecf69cc0b17426c2c9e60bb62497d574dbe1ec",
+    "launcher/ios-1024.png": "6556409751c5da3b20d1828150f4e7eec4c106878dbe3d22b97e8d7da5e4a591",
+    "launcher/android-foreground.png": "f3e6e0adf85a167305d43960106272f3d49f3ed1835b8e227f5e259102d61e79",
+    "launcher/android-background.png": "7e9894399b4e6427a22a2094cd0f559399c0f5f3e782902f94b4d1c185e2caf9",
+    "launcher/android-monochrome.png": "2d981aa78717c4baba98138b57010fbbe312dfd4009b38bde6c6e8c108aa5f8e",
+    "splash/splash-light.png": "8c117f03dcf96098e9242b8f335450c33a8c3b60fa97627be7378a8632488e3d",
+    "splash/splash-dark.png": "f3e6e0adf85a167305d43960106272f3d49f3ed1835b8e227f5e259102d61e79"
+  }
+}

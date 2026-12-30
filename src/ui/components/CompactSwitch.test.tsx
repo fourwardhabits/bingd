@@ -4,6 +4,12 @@ import { StyleSheet, type TextStyle, type ViewStyle } from 'react-native';
 import { theme } from '../tokens';
 import { CompactSwitch } from './CompactSwitch';
 
+/** The chosen half's word and fill: Maroon on Parchment, or Honey's dark ink on solid Honey. */
+const [CHOSEN_INK, CHOSEN_FILL] =
+  process.env.EXPO_PUBLIC_BINGD_HONEY === '1'
+    ? [theme.semantic.actionText, theme.semantic.action]
+    : [theme.semantic.action, theme.surface.sunken];
+
 /**
  * Movies | TV in the header of Collection and For You (founder, nav cohesion sprint,
  * 2026-11-06): the chosen half Parchment with a Maroon word, as Collection's Watched |
@@ -27,10 +33,8 @@ it('marks the chosen half Parchment with a Maroon word, the other quiet', async 
   expect(movies.props.accessibilityState).toMatchObject({ selected: true });
 
   const chosenWord = within(movies).getByText('Movies');
-  expect(flat<TextStyle>(chosenWord.props.style).color).toBe(theme.semantic.action);
-  expect(flat<ViewStyle>(chosenWord.parent?.props.style).backgroundColor).toBe(
-    theme.surface.sunken,
-  );
+  expect(flat<TextStyle>(chosenWord.props.style).color).toBe(CHOSEN_INK);
+  expect(flat<ViewStyle>(chosenWord.parent?.props.style).backgroundColor).toBe(CHOSEN_FILL);
   expect(flat<TextStyle>(within(tv).getByText('TV').props.style).color).toBe(
     theme.text.secondary,
   );

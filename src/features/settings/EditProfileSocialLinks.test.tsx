@@ -56,6 +56,7 @@ let mockProfile = {
 jest.mock('@/lib/supabase', () => ({
   supabase: {
     rpc: (name: string, args: Record<string, unknown>) => {
+      if (name === 'award_book_v2') return Promise.resolve({data:{pins:[],counts:{},earned:{}},error:null});
       mockRpc(name, args);
       if (mockSaveAnswer) return Promise.resolve(mockSaveAnswer);
       return Promise.resolve({ data: { status: 'ok' }, error: null });
@@ -138,7 +139,7 @@ describe('the section', () => {
   it('offers exactly the five networks, and says they are optional', async () => {
     const view = await renderWithProviders(<EditProfileScreen />);
 
-    expect(view.getByText('SOCIAL LINKS')).toBeTruthy();
+    expect(view.getByText(/^Social links$/i)).toBeTruthy();
     for (const label of ['Instagram', 'TikTok', 'YouTube', 'X', 'Website']) {
       expect(view.getByLabelText(label)).toBeTruthy();
     }
@@ -380,6 +381,42 @@ describe('Save in the header', () => {
     await waitFor(() => expect(mockRpc).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
     expect(mockRpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not write twice after success when the header is still mounted beyond the tap guard', async () => {
+    const view = await renderWithProviders(<EditProfileScreen />);
+    await fireEvent.changeText(view.getByLabelText('Bio'), 'Mostly thrillers.');
+    await fireEvent.press(save(view));
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    // The mock navigator deliberately leaves the original header on screen.
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
+    try {
+      await fireEvent.press(save(view));
+      expect(mockRpc).toHaveBeenCalledTimes(1);
+      expect(mockBack).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('accepts a corrected draft after a refusal', async () => {
+    mockSaveAnswer = { data: null, error: new Error('Try again.') };
+    const view = await renderWithProviders(<EditProfileScreen />);
+    await fireEvent.changeText(view.getByLabelText('Bio'), 'Mostly thrillers.');
+    await fireEvent.press(save(view));
+    await waitFor(() => expect(view.getByRole('alert')).toBeTruthy());
+    expect(mockBack).not.toHaveBeenCalled();
+    mockSaveAnswer = null;
+    await fireEvent.changeText(view.getByLabelText('Bio'), 'Mostly comedies.');
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
+    try {
+      await fireEvent.press(save(view));
+      await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+      expect(mockRpc).toHaveBeenCalledTimes(2);
+      expect(mockRpc.mock.calls[1]?.[1]).toMatchObject({ p_bio: 'Mostly comedies.' });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('is disabled until something has changed, and says why', async () => {

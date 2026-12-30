@@ -161,7 +161,7 @@ export function TasteBucketSheet({
         bounces={false}
       >
         <View style={styles.head}>
-          <Text variant="title2" style={styles.heading}>
+          <Text variant="title2" accessibilityRole="header" heading="page" style={styles.heading}>
             How was it?
           </Text>
           {/* The way out, in words, because the way out cannot be the scrim alone.
@@ -186,7 +186,7 @@ export function TasteBucketSheet({
         <View style={styles.subject}>
           <Poster uri={subject.posterUri} title={subject.title} size="sm" />
           <View style={styles.subjectText}>
-            <Text variant="headline" numberOfLines={2}>
+            <Text variant="headline">
               {subject.title}
             </Text>
             {subject.year ? (

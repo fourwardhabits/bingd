@@ -5,7 +5,7 @@ import { Alert, Pressable, StyleSheet, View } from 'react-native';
 import { ReportSheet } from '@/features/moderation/ReportSheet';
 import type { Surface } from '@/lib/analytics';
 import { Sheet, SheetRow } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
 
 import { useSocialWrites, type Relationship } from './use-social';
 
@@ -47,6 +47,7 @@ export type ProfileMenuProps = {
  * self-report with a 22023 anyway.
  */
 export function ProfileMenu({ userId, name, viewerId, relationship, surface }: ProfileMenuProps) {
+  const theme = useTheme();
   const [open, setOpen] = useState(false);
   const [reporting, setReporting] = useState(false);
   const { block, unblock, busy } = useSocialWrites(viewerId, surface);

@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native'
 
 import { track } from '@/lib/analytics';
 import { Button, Sheet, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 
 import { FIRST_FIVE_CARD_SIZE, FirstFiveCard } from './FirstFiveCard';
 import { firstFiveMessage, firstFiveSpokenSummary, type FirstFiveRow } from './first-five';
@@ -51,6 +51,7 @@ const TEXT_PRESENTATION_HOLD_MS = 1500;
  * called back, and it is being presented from this one, so this one stays until it is done.
  */
 export function FirstFiveShareSheet({ rows, username, onClose }: FirstFiveShareSheetProps) {
+  const styles = useStyles();
   const card = useRef<View>(null);
   const open = useRef(true);
   const presenting = useRef(false);
@@ -181,7 +182,7 @@ export function FirstFiveShareSheet({ rows, username, onClose }: FirstFiveShareS
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   sheet: { flexShrink: 1 },
   body: { flexGrow: 0, flexShrink: 1 },
   content: {
@@ -208,4 +209,4 @@ const styles = StyleSheet.create({
     paddingTop: theme.space[3],
   },
   action: { flex: 1 },
-});
+}));

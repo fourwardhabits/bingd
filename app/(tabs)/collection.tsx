@@ -1,8 +1,10 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { warmTitle } from '@/features/title/warm-title';
 import { useCurrentProfile } from '@/features/auth';
 import {
   useLoggedCollection,
@@ -28,7 +30,7 @@ import { useRefineCard } from '@/features/ranking/use-refine';
 import { track } from '@/lib/analytics';
 import { readPref, writePref } from '@/lib/prefs';
 import { useTabReset } from '@/ui/use-tab-reset';
-import { fontFamily, theme } from '@/ui/tokens';
+import { fontFamily, createThemedStyles, useTheme } from '@/ui/tokens';
 import {
   AppHeader,
   Button,
@@ -40,6 +42,7 @@ import {
   Text,
 } from '@/ui/components';
 import { CompactSwitch, type CompactSwitchOption } from '@/ui/components/CompactSwitch';
+import { HONEY } from '@/ui/tokens/wine';
 
 type Segment = 'watched' | 'watchlist' | 'unranked';
 /** Movies or TV; TV draws two rankings, seasons and shows (`CollectionMedium`). */
@@ -155,12 +158,14 @@ const isSegment = (value: unknown): value is Segment =>
  * exist yet — see `client.md` §3.
  */
 export default function CollectionScreen() {
+  const styles = useStyles();
   const profile = useCurrentProfile();
   /** The side a navigation asked for, if any. See the effect that applies it. */
   const { medium: mediumParam, show: showParam } = useLocalSearchParams<{
     medium?: string;
     show?: string;
   }>();
+  const navigation = useNavigation();
   const router = useRouter();
   const { data: loggedSummary } = useLoggedCollection(profile.id);
   /**
@@ -316,8 +321,12 @@ export default function CollectionScreen() {
     if (showParam !== 'unranked') return;
     chosenMedium.current = true;
     chosenSegment.current = true;
-    router.setParams({ show: undefined });
-  }, [showParam, router]);
+    // This screen's own setParams, not the router's: a launch at the link mounts the tab
+    // before the root navigator is ready, and `router.setParams` throws there (C16;
+    // LinkParamsRouter.test.tsx). The screen's navigation object clears this route's own
+    // parameter, including on a tab entered by `router.replace`.
+    navigation.setParams({ show: undefined } as never);
+  }, [showParam, navigation]);
 
   /**
    * The remembered view mode, applied when it arrives.
@@ -550,13 +559,21 @@ export default function CollectionScreen() {
    * state, in For You's dropdown at the marquee size, at the left of the toolbar that
    * scrolls with the titles. The open menu marks the one showing.
    */
+  const menuOptions: { id: Segment | 'lists'; label: string }[] = HONEY
+    ? [...segments, { id: 'lists', label: 'Lists' }]
+    : segments;
+  const menuChoices = menuOptions.filter((option) => option.id !== 'lists').map((option) => option.label);
+  const menuHint = HONEY
+    ? `Choose ${menuChoices.slice(0, -1).join(', ')} or ${menuChoices.slice(-1).join('')}, or open Lists`
+    : 'Choose Watched, Watchlist or Unranked';
   const marquee = (
     <MediumSelector
       size="marquee"
+      marqueeTone={HONEY ? 'section' : 'action'}
       value={active}
-      options={segments}
-      onChange={chooseSegment}
-      accessibilityHint="Choose Watched, Watchlist or Unranked"
+      options={menuOptions}
+      onChange={(next: Segment | 'lists') => (next === 'lists' ? openLists() : chooseSegment(next))}
+      accessibilityHint={menuHint}
       testID="collection-mode"
     />
   );
@@ -643,13 +660,13 @@ export default function CollectionScreen() {
     medium,
     state: viewState,
     onChange: changeView,
-    lists: <MyListsLink onPress={openLists} />,
+    lists: HONEY ? null : <MyListsLink onPress={openLists} />,
     title: marquee,
     lead,
   };
 
   return (
-    <Screen>
+    <Screen masthead>
       {/**
        * **Movies | TV in the header's right corner** (founder, UI cohesion pass,
        * 2026-11-06), where Feed keeps its bell. The same switch, the same state and the
@@ -701,7 +718,10 @@ function Watched({
   title,
   lead,
 }: SectionProps) {
+  const isScreenFocused = useScreenFocused();
+  const styles = useStyles();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const ranked = useRankedCollection(userId, medium);
   /**
    * **TV is two rankings** (TV show & season ranking, 2026-11-14): the seasons above and
@@ -757,6 +777,7 @@ function Watched({
 
   return (
     <CollectionView
+      isFocused={isScreenFocused}
       items={items}
       segment="watched"
       state={state}
@@ -765,7 +786,10 @@ function Watched({
       title={title}
       lead={lead}
       placeholder={placeholder}
-      onPressItem={(id) => router.push(`/title/${id}`)}
+      onPressItem={(id) => {
+        warmTitle(queryClient, id);
+        router.push(`/title/${id}`);
+      }}
       rerank={{
         controller: rerank,
         pool: medium === 'movies' ? 'movies' : null,
@@ -799,7 +823,9 @@ function Watchlist({
   title,
   lead,
 }: SectionProps) {
+  const isScreenFocused = useScreenFocused();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { data, isPending, isError, refetch } = useWatchlist(userId);
   const items = useMemo(() => watchlistItems(data ?? [], medium), [data, medium]);
 
@@ -812,6 +838,7 @@ function Watchlist({
 
   return (
     <CollectionView
+      isFocused={isScreenFocused}
       items={items}
       segment="watchlist"
       state={state}
@@ -820,7 +847,10 @@ function Watchlist({
       title={title}
       lead={lead}
       placeholder={placeholder}
-      onPressItem={(id) => router.push(`/title/${id}`)}
+      onPressItem={(id) => {
+        warmTitle(queryClient, id);
+        router.push(`/title/${id}`);
+      }}
       empty={
         <EmptyState
           kind="nothingYet"
@@ -843,7 +873,9 @@ function Unranked({
   title,
   lead,
 }: SectionProps) {
+  const isScreenFocused = useScreenFocused();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { data, isPending, isError, refetch } = useLoggedCollection(userId);
   const items = useMemo(() => watchlistItems(data?.unranked ?? [], medium), [data, medium]);
 
@@ -856,6 +888,7 @@ function Unranked({
 
   return (
     <CollectionView
+      isFocused={isScreenFocused}
       items={items}
       segment="unranked"
       state={state}
@@ -864,7 +897,10 @@ function Unranked({
       title={title}
       lead={lead}
       placeholder={placeholder}
-      onPressItem={(id) => router.push(`/title/${id}`)}
+      onPressItem={(id) => {
+        warmTitle(queryClient, id);
+        router.push(`/title/${id}`);
+      }}
       empty={
         <EmptyState
           kind="nothingYet"
@@ -890,6 +926,7 @@ function Unranked({
  * (`useRefineCard`). The number it names is the server's, at most five.
  */
 function RefineCard({ userId, medium }: { userId: string; medium: Medium }) {
+  const styles = useStyles();
   const router = useRouter();
   const card = useRefineCard(userId, medium);
   const analyticsMedium = medium === 'movies' ? 'movies' : 'tv';
@@ -931,6 +968,8 @@ function RefineCard({ userId, medium }: { userId: string; medium: Medium }) {
  * because the list glyph is already the List view's, one row up.
  */
 function MyListsLink({ onPress }: { onPress: () => void }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="link"
@@ -967,7 +1006,7 @@ function CouldNotLoad({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   listsLink: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1016,7 +1055,7 @@ const styles = StyleSheet.create({
   },
   list: { paddingBottom: theme.space[8] },
   padded: { padding: theme.layout.gutter },
-});
+}));
 
 /**
  * Whether to draw the unranked card.
@@ -1071,4 +1110,10 @@ function shouldShowUnrankedNudge({
   if (elapsedDays < NUDGE_COOLDOWN_DAYS) return false;
 
   return rankedCount > pref.rankedCountAtDismissal;
+}
+
+/** For the inline filter panel's Android Back (P17-4): only while this tab is on top. */
+function useScreenFocused() {
+  const navigation = useNavigation();
+  return useCallback(() => navigation.isFocused(), [navigation]);
 }

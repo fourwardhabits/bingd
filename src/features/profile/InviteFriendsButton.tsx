@@ -3,7 +3,7 @@ import { Alert, Share } from 'react-native';
 
 import { newOperationId } from '@/features/collection/writes';
 import { createInviteLink } from '@/features/recommendations/use-recommend';
-import { Button } from '@/ui/components';
+import { Button, TextAction } from '@/ui/components';
 
 /**
  * Invite friends, from the one page that is about the person doing the inviting.
@@ -45,7 +45,8 @@ export function InviteFriendsButton({
    * onboarding People step, whose Continue is primary (Onboarding 2.0, OB-6). Defaults
    * to `primary`, so Profile and every other caller are unchanged.
    */
-  kind?: 'primary' | 'secondary';
+  /** `text`: a word in the action colour, as the Profile's §68 actions row. */
+  kind?: 'primary' | 'secondary' | 'text' | 'profile';
 } = {}) {
   /**
    * **"Opening…" covers the mint and nothing after it.**
@@ -100,6 +101,28 @@ export function InviteFriendsButton({
     }
   };
 
+  if (kind === 'profile') {
+    return (
+      <Button
+        label={opening ? 'Opening…' : 'Invite friends'}
+        kind="secondary"
+        icon="person-add-outline"
+        inset="snug"
+        stretch
+        onPress={() => void invite()}
+        testID="profile-invite"
+      />
+    );
+  }
+  if (kind === 'text') {
+    return (
+      <TextAction
+        label={opening ? 'Opening…' : 'Invite friends'}
+        onPress={() => void invite()}
+        testID="profile-invite"
+      />
+    );
+  }
   return (
     <Button
       label={opening ? 'Opening…' : 'Invite friends'}

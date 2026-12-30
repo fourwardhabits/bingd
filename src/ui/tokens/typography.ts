@@ -1,4 +1,6 @@
-import type { TextStyle } from 'react-native';
+import { Platform, type TextStyle } from 'react-native';
+
+import { HONEY } from './wine';
 
 /**
  * Source: docs/design/design-system.md §4.
@@ -6,12 +8,54 @@ import type { TextStyle } from 'react-native';
  * DM Serif Display ships Regular and Italic only — there is no bold. Serif
  * emphasis therefore comes from size and space, never from weight.
  */
-export const fontFamily = {
+const LEGACY_FONTS = {
   serif: 'DMSerifDisplay_400Regular',
   serifItalic: 'DMSerifDisplay_400Regular_Italic',
   sans: 'Inter_400Regular',
   sansMedium: 'Inter_500Medium',
   sansSemibold: 'Inter_600SemiBold',
+  /** The large single-title Feed score. Legacy has no display face: the semibold sans. */
+  block: 'Inter_600SemiBold',
+};
+
+/**
+ * **The owner's study fonts** (§68 Suraj's U4 review, site v9), new layout only: Playfair
+ * Display for editorial headings, Figtree 500 for copy and 700 for semibold and bold, Lilita
+ * One for every score numeral (P17: badges, the title's scores, the Feed). Bundled unmodified with their OFL notices in
+ * `assets/fonts/study` and loaded locally at launch (`STUDY_FONT_ASSETS`), never fetched.
+ * No Playfair italic was supplied, so italic stays DM Serif's. The minimal layout keeps
+ * Inter and DM Serif exactly.
+ */
+const STUDY_FONTS: typeof LEGACY_FONTS = {
+  serif: 'PlayfairDisplay_400Regular',
+  serifItalic: 'DMSerifDisplay_400Regular_Italic',
+  sans: 'Figtree_500Medium',
+  sansMedium: 'Figtree_500Medium',
+  sansSemibold: 'Figtree_700Bold',
+  block: 'LilitaOne_400Regular',
+};
+
+export const fontFamily = HONEY ? STUDY_FONTS : LEGACY_FONTS;
+
+/**
+ * A line box with room on Android, which clips a glyph drawn outside its text view where
+ * iOS and the web do not: the study's tight line (22/25.3) on iOS, the face's own ascent
+ * plus descent on Android, so descenders, scaled text and long names are never cut.
+ */
+export const lineBox = ({ tight, android }: { tight: number; android: number }) =>
+  Platform.OS === 'android' ? android : tight;
+
+/** The study line boxes, exported so a test can hold Android's to the face's height. */
+export const STUDY_LINES = {
+  title2: { tight: 25.3, android: 30 },
+  title3: { tight: 23.1, android: 28 },
+  scoreDisplay: { tight: 30, android: 35 },
+  /** Search's category card title, Figtree 700 at 14 (site v9: 14/17.5). */
+  cardTitle: { tight: 17.5, android: 21 },
+  /** Search's Popular chip, Figtree 700 at 14 (site v9: 14/19.6). */
+  chip: { tight: 19.6, android: 22 },
+  /** For You's lead title, Playfair at 19 (site v9: 19/23). */
+  leadTitle: { tight: 23, android: 26 },
 } as const;
 
 /** Display tokens cap their Dynamic Type scaling because they are already at
@@ -33,7 +77,30 @@ export const typography = {
     maxFontSizeMultiplier: 1.3,
   },
   title1: { fontFamily: fontFamily.serif, fontSize: 28, lineHeight: 34 },
-  title2: { fontFamily: fontFamily.serif, fontSize: 22, lineHeight: 28 },
+  /**
+   * The editorial heading: *Trending now*, *Recent activity*. The study's Playfair 22/25.3
+   * at -0.44 in the new layout (Android 30, the face's ascent plus descent).
+   */
+  title2: HONEY
+    ? {
+        fontFamily: 'PlayfairDisplay_500Medium',
+        fontSize: 22,
+        lineHeight: lineBox(STUDY_LINES.title2),
+        letterSpacing: -0.44,
+      }
+    : { fontFamily: fontFamily.serif, fontSize: 22, lineHeight: 28 },
+  /**
+   * **A Search section title** (§68 site v9): Playfair 21/23.1 at -0.21 in the new layout
+   * (Android 28). The minimal layout draws no such heading; it is `title2` there.
+   */
+  title3: HONEY
+    ? {
+        fontFamily: 'PlayfairDisplay_500Medium',
+        fontSize: 21,
+        lineHeight: lineBox(STUDY_LINES.title3),
+        letterSpacing: -0.21,
+      }
+    : { fontFamily: fontFamily.serif, fontSize: 22, lineHeight: 28 },
   headline: { fontFamily: fontFamily.sansSemibold, fontSize: 17, lineHeight: 22 },
   body: { fontFamily: fontFamily.sans, fontSize: 16, lineHeight: 24 },
   /**
@@ -58,11 +125,34 @@ export const typography = {
    * bold, and a serif score reads as editorial rather than as data.
    */
   score: {
-    fontFamily: fontFamily.sansSemibold,
+    // P17: Lilita One in the new layout (its digits are proportional, so a badge centres
+    // each number in its circle rather than relying on tabular figures); Inter otherwise.
+    fontFamily: HONEY ? fontFamily.block : 'Inter_600SemiBold',
     fontSize: 17,
     lineHeight: 20,
     fontVariant: ['tabular-nums'],
   },
+  /**
+   * **The large score beside a Feed byline** (§68 A5): one right-aligned tabular number,
+   * 28/34, with room for `10.0`. It scales with the reader's text size (the 17pt pill it
+   * replaces did not), to the display ceiling, and the byline beside it reflows.
+   */
+  scoreDisplay: HONEY
+    ? {
+        // Lilita One 30 with room for `10.0`: 1.143em is the face's own line (P17).
+        fontFamily: fontFamily.block,
+        fontSize: 30,
+        lineHeight: lineBox(STUDY_LINES.scoreDisplay),
+        letterSpacing: -0.9,
+        maxFontSizeMultiplier: 1.6,
+      }
+    : {
+        fontFamily: fontFamily.sansSemibold,
+        fontSize: 28,
+        lineHeight: 34,
+        fontVariant: ['tabular-nums'],
+        maxFontSizeMultiplier: 1.6,
+      },
   ordinal: {
     fontFamily: fontFamily.sansSemibold,
     fontSize: 15,

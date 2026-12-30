@@ -10,7 +10,7 @@ import {
   type SortAxisSpec,
   type SortState,
 } from '../sort';
-import { theme } from '../tokens';
+import { createThemedStyles, useTheme } from '../tokens';
 import { FilterChip } from './FilterChip';
 import { Text } from './Text';
 
@@ -93,6 +93,8 @@ export function SortMenu<Axis extends string>({
   onClose,
   onRepeatUndirected,
 }: SortMenuProps<Axis>) {
+  const theme = useTheme();
+  const styles = useStyles();
   const press = (axis: Axis) => {
     const spec = axes.find((option) => option.axis === axis);
     if (spec && !isDirectional(spec) && axis === value.axis) {
@@ -159,7 +161,7 @@ export function SortMenu<Axis extends string>({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   menu: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -181,4 +183,4 @@ const styles = StyleSheet.create({
   },
   selected: { backgroundColor: theme.semantic.action, borderColor: theme.semantic.action },
   pressed: { opacity: 0.7 },
-});
+}));

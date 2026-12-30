@@ -18,7 +18,7 @@ import { withGrace } from '@/lib/grace';
 import { TAB_ROUTES } from '@/lib/routes';
 import { supabase } from '@/lib/supabase';
 import { Screen } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { useTheme } from '@/ui/tokens';
 
 /**
  * Step 10, and the end of the flow.
@@ -129,6 +129,7 @@ async function approvedFollow(profileId: string): Promise<boolean | null> {
 }
 
 export default function NotificationsStepScreen() {
+  const theme = useTheme();
   const router = useRouter();
   const profile = useCurrentProfile();
   const advance = useAdvanceStage(profile.id);

@@ -68,6 +68,9 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ push: (...a: unknown[]) => mockPush(...a), setParams: () => {} }),
   useLocalSearchParams: () => ({}),
   useFocusEffect: (callback: () => void) => callback(),
+  // The Feed is the focused screen in these suites, as `useFocusEffect` above treats it:
+  // the real module exports this hook and the Feed's focus-gated children read it.
+  useIsFocused: () => true,
   useNavigation: () => ({ addListener: () => () => {}, isFocused: () => true }),
 }));
 
@@ -158,7 +161,14 @@ const textOf = (json: unknown): string => {
   return parts.join(' ').replace(/\s+/g, ' ');
 };
 
+// Keep the relative date exactly 52 days after the fixed November 4 post.
+let clock: jest.SpyInstance<number, []>;
+afterEach(() => {
+  clock.mockRestore();
+});
+
 beforeEach(() => {
+  clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-26T10:00:00Z'));
   mockRows = [];
   mockRpc = {};
   mockWatched = [];
@@ -227,8 +237,11 @@ describe('a grouped watchlist post on the Feed', () => {
     const view = await renderWithProviders(<FeedScreen />);
     const card = await waitFor(() => view.getByTestId('feed-card'));
 
+    // §68 A5: in the new layout the year sits under the art with the other details.
     expect(textOf(view.toJSON())).toMatch(
-      /Ada added Oppenheimer \(2023\) and 2 others to their watchlist/,
+      process.env.EXPO_PUBLIC_BINGD_HONEY === '1'
+        ? /Ada added Oppenheimer and 2 others to their watchlist 52d ago 2023 ·/
+        : /Ada added Oppenheimer \(2023\) and 2 others to their watchlist/,
     );
     expect(within(card).getByRole('button', { name: '2 others' })).toBeTruthy();
   });
@@ -294,7 +307,12 @@ describe('a grouped watchlist post on the Feed', () => {
     const view = await renderWithProviders(<FeedScreen />);
     await waitFor(() => expect(view.getAllByTestId('feed-card')).toHaveLength(2));
     expect(view.queryByText(/\bothers?\b/)).toBeNull();
-    expect(textOf(view.toJSON())).toMatch(/Ada added Oppenheimer \(2023\) to their watchlist/);
+    // §68 A5: in the new layout the year sits under the art with the other details.
+    expect(textOf(view.toJSON())).toMatch(
+      process.env.EXPO_PUBLIC_BINGD_HONEY === '1'
+        ? /Ada added Oppenheimer to their watchlist 52d ago 2023 ·/
+        : /Ada added Oppenheimer \(2023\) to their watchlist/,
+    );
   });
 
   it('says nothing it cannot show when the member read fails', async () => {

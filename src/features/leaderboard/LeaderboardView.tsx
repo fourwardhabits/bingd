@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Pressable, useWindowDimensions, View } from 'react-native';
 
 import {
   Avatar,
@@ -10,7 +10,7 @@ import {
   Text,
 } from '@/ui/components';
 import { CompactSwitch } from '@/ui/components/CompactSwitch';
-import { fontFamily, medal, theme } from '@/ui/tokens';
+import { fontFamily, medal, theme, createThemedStyles, useTheme } from '@/ui/tokens';
 
 import {
   countLabel,
@@ -90,6 +90,7 @@ export function LeaderboardView({
   updating = false,
   onPressPerson,
 }: LeaderboardViewProps) {
+  const styles = useStyles();
   const rows = entries ?? [];
   const youAreListed = rows.some((entry) => entry.isYou);
   const empty = emptyCopy(metric, timeframe);
@@ -242,6 +243,7 @@ const MEDALS: Record<number, (typeof medal)[keyof typeof medal]> = {
 };
 
 function RankMedal({ rank }: { rank: number }) {
+  const styles = useStyles();
   const pair = MEDALS[rank]!;
   return (
     <View
@@ -270,6 +272,8 @@ function LeaderboardRow({
   metric: LeaderboardMetric;
   onPress: (username: string) => void;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   const top = entry.rank <= 3;
   const secondary = secondLine(entry);
 
@@ -429,6 +433,7 @@ export function secondLine(entry: LeaderboardEntry): string | null {
  * somewhere they would not expect is worse than one that goes nowhere.
  */
 function YouRow({ standing, metric }: { standing: MyStanding; metric: LeaderboardMetric }) {
+  const styles = useStyles();
   return (
     <View
       style={[styles.row, styles.rowYou]}
@@ -455,7 +460,7 @@ function YouRow({ standing, metric }: { standing: MyStanding; metric: Leaderboar
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   body: { paddingBottom: theme.space[6] },
   /**
    * Row 2 of the board's header: the category on the left gutter, the timeframe on the
@@ -505,4 +510,4 @@ const styles = StyleSheet.create({
   count: { flexShrink: 0, minWidth: 28, textAlign: 'right' },
   pinned: { paddingTop: theme.space[2] },
   pressed: { opacity: 0.7 },
-});
+}));

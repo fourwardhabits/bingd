@@ -53,6 +53,7 @@ jobs:
     env:
       APP_VARIANT: production
       BINGD_LANE: production
+      EXPO_PUBLIC_BINGD_HONEY: "1"
 
   # Refuses unless each hash is the runtime of the live store binary. No production variables.
   runtimes:
@@ -74,6 +75,7 @@ jobs:
     env:
       APP_VARIANT: production
       BINGD_LANE: production
+      EXPO_PUBLIC_BINGD_HONEY: "1"
     params:
       branch: production
       # Android and iOS together (founder, 2026-11-07, after Android Preview QA passed).

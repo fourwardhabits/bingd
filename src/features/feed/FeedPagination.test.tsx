@@ -86,6 +86,9 @@ jest.mock('expo-router', () => ({
   // parameter here: every test in this file is about the activity list.
   useLocalSearchParams: () => ({}),
   useFocusEffect: (callback: () => void) => callback(),
+  // The Feed is the focused screen in these suites, as `useFocusEffect` above treats it:
+  // the real module exports this hook and the Feed's focus-gated children read it.
+  useIsFocused: () => true,
   useNavigation: () => ({ addListener: () => () => {}, isFocused: () => true }),
 }));
 

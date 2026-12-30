@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, View } from 'react-native';
 
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
 
 /**
  * A goal-completion row's leading slot (20260829000200).
@@ -28,6 +28,7 @@ import { theme } from '@/ui/tokens';
  * the app's own accent, and the 🎉 in the sentence carries the celebration.
  */
 export function GoalActivityLead() {
+  const theme = useTheme();
   return (
     <View style={styles.box}>
       <Ionicons name="flag" size={theme.layout.icon.lg} color={theme.semantic.action} />

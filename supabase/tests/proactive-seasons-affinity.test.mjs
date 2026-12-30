@@ -966,8 +966,8 @@ describe('the social writer takes one qualifying event per transaction', () => {
     await friends(r, a);
     const m1 = await movie('First');
     const m2 = await movie('Second');
-    await save(r, m1);
-    await save(r, m2);
+    await t.sql('insert into watchlist(user_id,media_item_id) values ($1,$2)', [r, m1]);
+    await t.sql('insert into watchlist(user_id,media_item_id) values ($1,$2)', [r, m2]);
     await t.exec(`
       do $$
       begin
@@ -983,7 +983,7 @@ describe('the social writer takes one qualifying event per transaction', () => {
 
     // A later transaction starts clean.
     const m3 = await movie('Third');
-    await save(r, m3);
+    await t.sql('insert into watchlist(user_id,media_item_id) values ($1,$2)', [r, m3]);
     await t.sql(`insert into feed_events (actor_id, type, media_item_id) values ($1, 'title_ranked', $2)`, [a, m3]);
     assert.equal((await candidates(r, 'watchlist_social')).length, 2);
   });

@@ -7,11 +7,13 @@ import {
   type AccessibilityActionInfo,
 } from 'react-native';
 
-import { theme } from '../tokens';
+import { HONEY } from '../tokens/wine';
+import { createThemedStyles, fontFamily } from '../tokens';
 import { Poster } from './Poster';
 import { Text } from './Text';
 
 export type TitleRowProps = {
+  boldTitle?:boolean;
   title: string;
   year?: number | null;
   posterUri?: string | null;
@@ -19,6 +21,8 @@ export type TitleRowProps = {
    *  deliberate — a seasons list, where the poster is the differentiator. */
   size?: 'row' | 'xs' | 'sm';
   secondary?: ReactNode;
+  /** A group result must keep its title and reason readable beside the score and save control. */
+  wrapDetails?: boolean;
   tertiary?: ReactNode;
   /**
    * How many lines a string `tertiary` may wrap to before truncating. One by default;
@@ -41,6 +45,12 @@ export type TitleRowProps = {
    * globally, because the density of every other list is intentional.
    */
   spacious?: boolean;
+  /**
+   * The year opens the metadata line rather than following the title (BI3, the owner's
+   * active Search rows): in front of a `secondary` string here, and set by the caller in a
+   * drawn line (`TitleMetadata`'s `showYear`). Spoken once, with the title, either way.
+   */
+  yearInDetails?: boolean;
   onPress: () => void;
   /**
    * **Collection drag-to-rerank** (#318): a long-press lifts the row, and the same moves are
@@ -72,11 +82,12 @@ export type TitleRowProps = {
  * never a spinner and never greyed out, because the user's action did happen.
  */
 export function TitleRow({
-  title,
+  boldTitle=false,title,
   year,
   posterUri,
   size = 'row',
   secondary,
+  wrapDetails = false,
   tertiary,
   tertiaryLines = 1,
   leading,
@@ -84,6 +95,7 @@ export function TitleRow({
   pending = false,
   divided = false,
   spacious = false,
+  yearInDetails = false,
   onPress,
   onLongPress,
   onPressOut,
@@ -91,6 +103,7 @@ export function TitleRow({
   onAccessibilityAction,
   accessibilityHint,
 }: TitleRowProps) {
+  const styles = useStyles();
   const compact = size !== 'sm';
   const secondaryLabel = typeof secondary === 'string' ? secondary : null;
   const tertiaryLabel = typeof tertiary === 'string' ? tertiary : null;
@@ -115,13 +128,14 @@ export function TitleRow({
       {leading ? <View style={styles.leading}>{leading}</View> : null}
       <Poster uri={posterUri} title={title} size={size} />
       <View style={styles.text}>
-        <Text variant={compact ? 'callout' : 'headline'} numberOfLines={2}>
+        <Text variant={boldTitle?'headline':compact ? 'callout' : 'headline'} style={HONEY && { fontFamily: fontFamily.sansSemibold }} numberOfLines={wrapDetails ? undefined : 2}>
           {title}
-          {year ? ` (${year})` : ''}
+          {year && !yearInDetails ? ` (${year})` : ''}
         </Text>
         {typeof secondary === 'string' ? (
-          <Text variant="footnote" tone="secondary" numberOfLines={1}>
-            {secondary}
+          <Text variant="footnote" tone="secondary" numberOfLines={wrapDetails ? undefined : 1}>
+            {/* A line of words takes the year in front; a drawn line is the caller's to set. */}
+            {yearInDetails && year ? `${year} · ${secondary}` : secondary}
           </Text>
         ) : (
           secondary
@@ -141,7 +155,7 @@ export function TitleRow({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   row: {
     flexDirection: 'row',
     // Centred, not top-aligned. With the poster no longer taller than the text,
@@ -192,4 +206,4 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.full,
     backgroundColor: theme.semantic.progress,
   },
-});
+}));

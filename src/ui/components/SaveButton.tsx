@@ -1,8 +1,8 @@
 import { useRef } from 'react';
-import { Animated, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, Pressable, View } from 'react-native';
 
 import { usePressScale } from '../press';
-import { theme } from '../tokens';
+import { createThemedStyles } from '../tokens';
 import { Text } from './Text';
 
 export type SaveButtonProps = {
@@ -60,6 +60,7 @@ export function SaveButton({
   accessibilityLabel,
   testID = 'save-button',
 }: SaveButtonProps) {
+  const styles = useStyles();
   const inert = saving || disabled;
   const press = usePressScale({ enabled: !inert });
   const lastAccepted = useRef(0);
@@ -109,7 +110,7 @@ export function SaveButton({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   target: {
     minHeight: theme.layout.minTapTarget,
     minWidth: theme.layout.minTapTarget,
@@ -129,4 +130,4 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
   // Button's disabled state.
   inert: { opacity: 0.4 },
-});
+}));

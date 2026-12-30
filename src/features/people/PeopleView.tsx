@@ -18,7 +18,7 @@ import {
   UserRow,
 } from '@/ui/components';
 import { CompactSwitch } from '@/ui/components/CompactSwitch';
-import { fontFamily, theme } from '@/ui/tokens';
+import { fontFamily, theme, useTheme } from '@/ui/tokens';
 
 import {
   MUTUALS_WITH_PAGE,
@@ -330,6 +330,7 @@ function PersonRow({
   relationship: Parameters<typeof FollowControl>[0]['relationship'];
   onInspectMutuals: () => void;
 }) {
+  const theme = useTheme();
   const router = useRouter();
   const context =
     person.context.kind === 'mutuals' ? mutualsLine(person.context) : matchLine(person.context);

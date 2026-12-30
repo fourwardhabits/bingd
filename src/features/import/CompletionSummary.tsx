@@ -1,8 +1,8 @@
 import { useMemo, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 
 import { ActionPair, Button, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles } from '@/ui/tokens';
 
 import { buildImdbOutcomes } from './outcomes';
 import { Note, plural } from './PreviewSummary';
@@ -83,6 +83,7 @@ export function CompletionSummary({
   /** Clear the finished job and open the importer again. Off onboarding only. */
   onReset?: () => void;
 }) {
+  const styles = useStyles();
   const model = resultModel(counts, provider);
   const unmatched = model.unmatched ?? 0;
   const unresolved = useUnresolvedRows(jobId, unmatched);
@@ -174,6 +175,7 @@ export function CompletionSummary({
 
 /** The card, drawn only when it has a row: a file that brought nothing has no empty box. */
 function ResultCard({ children }: { children: ReactNode[] }) {
+  const styles = useStyles();
   if (!children.some(Boolean)) return null;
   return <View style={styles.card}>{children}</View>;
 }
@@ -202,6 +204,7 @@ function Row({
   sublabel?: string;
   testID?: string;
 }) {
+  const styles = useStyles();
   return (
     <View
       style={styles.row}
@@ -222,7 +225,7 @@ function Row({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   block: { gap: theme.space[4] },
   card: {
     backgroundColor: theme.surface.raised,
@@ -240,4 +243,4 @@ const styles = StyleSheet.create({
     paddingVertical: theme.space[1],
   },
   rowWords: { flex: 1, gap: theme.space[1] },
-});
+}));

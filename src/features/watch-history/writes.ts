@@ -128,7 +128,17 @@ export async function logRewatch(input: {
         p_basis: input.basis,
       });
 
-  if (error) return interpret(error);
+  if (error) {
+    // _apply_watch_details refuses a lapsed mutual follow with 42501. Other permission errors
+    // retain their usual interpretation.
+    if (error.code === '42501' && error.message === 'you can only add people who follow you back') {
+      return {
+        outcome: 'failed',
+        message: 'Someone you tagged can no longer be tagged. Remove them to save this watch.',
+      };
+    }
+    return interpret(error);
+  }
   const row = data as
     | { watch_event_id?: string; watch_count?: number; posted?: boolean }
     | null;
@@ -156,7 +166,14 @@ export async function setWatchDetails(input: {
   watchEventId: string;
   note: string | null;
   companionIds?: string[];
-}): Promise<WriteResult> {
+  /**
+   * The note the editor opened on (B403R). Compared by the server under the row's lock:
+   * when another device has changed it since, nothing is written (55000, `conflict`), so a
+   * stale draft never overwrites a newer private note, nor goes on to share it. Absent
+   * sends nothing, as an installed client does.
+   */
+  expectedNote?: string | null;
+}): Promise<WriteResult & { conflict?: boolean }> {
   // In code points, as the column's `char_length` check counts.
   if (watchNoteLength(input.note?.trim() ?? '') > WATCH_NOTE_MAX_LENGTH) {
     return {
@@ -164,14 +181,84 @@ export async function setWatchDetails(input: {
       message: `A watch note can be up to ${WATCH_NOTE_MAX_LENGTH.toLocaleString('en-US')} characters.`,
     };
   }
-  const { data, error } = await supabase.rpc('set_watch_details', {
+  const args = {
     p_operation_id: input.operationId,
     p_watch_event_id: input.watchEventId,
     p_note: input.note,
     p_companion_ids: input.companionIds ?? null,
+  };
+  let read =
+    input.expectedNote === undefined
+      ? await supabase.rpc('set_watch_details', args)
+      : await supabase.rpc('set_watch_details', {
+          ...args,
+          // '' says "no note", which the server tells apart from no expectation at all.
+          p_expected_note: input.expectedNote ?? '',
+        });
+  // An older server has no expectation to check: it is written as before.
+  if (
+    input.expectedNote !== undefined &&
+    (read.error?.code === 'PGRST202' || read.error?.code === '42883')
+  ) {
+    read = await supabase.rpc('set_watch_details', args);
+  }
+  const { data, error } = read;
+  if (error?.code === '55000') {
+    return {
+      outcome: 'failed',
+      conflict: true,
+      message: 'This note changed on another device, so nothing was saved. Check it and save again.',
+    };
+  }
+  return error ? interpret(error) : statusOf(data);
+}
+
+/**
+ * **This watch's own review, shared or taken back** (B403R). Never writes the text, so it
+ * can never publish an edit; the server takes any text change private, so an edited shared
+ * note is shared again by calling this after `setWatchDetails`. Refused for an empty note,
+ * and for the watch the title's public review already belongs to.
+ */
+export async function setWatchSharing(input: {
+  operationId: string;
+  watchEventId: string;
+  visibility: 'public' | 'private';
+  spoilers: boolean;
+  /**
+   * The text this publishes, as the caller last saved or read it. The server compares it
+   * with the stored note under its lock, so a device holding an older version can never
+   * publish text written since, privately, elsewhere (55000, `conflict`).
+   */
+  expectedNote: string | null;
+}): Promise<WriteResult & { conflict?: boolean }> {
+  const { data, error } = await supabase.rpc('set_watch_sharing', {
+    p_operation_id: input.operationId,
+    p_watch_event_id: input.watchEventId,
+    p_visibility: input.visibility,
+    p_spoilers: input.spoilers,
+    p_expected_note: input.expectedNote,
   });
 
-  return error ? interpret(error) : statusOf(data);
+  if (error) {
+    if (error.code === '55000') {
+      return {
+        outcome: 'failed',
+        conflict: true,
+        message: 'This note changed on another device, so it wasn’t shared. Check it and save again.',
+      };
+    }
+    if (error.code === '23505') {
+      return {
+        outcome: 'failed',
+        message: 'Your review of this title belongs to this watch. Edit it from its own card.',
+      };
+    }
+    if (error.code === 'P0002') {
+      return { outcome: 'failed', message: 'This watch is no longer in your history.' };
+    }
+    return interpret(error);
+  }
+  return statusOf(data);
 }
 
 /** One row's date, changed or cleared. It never creates a viewing (§D.5). */

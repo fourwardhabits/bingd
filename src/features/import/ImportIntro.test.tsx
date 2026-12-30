@@ -4,6 +4,7 @@ import { Linking, StyleSheet, useWindowDimensions } from 'react-native';
 import { renderWithProviders } from '@/test-utils/render';
 import { Button } from '@/ui/components';
 import { actionPairFitsRow } from '@/ui/components/ActionPair';
+import { HONEY } from '@/ui/tokens/wine';
 import { theme } from '@/ui/tokens';
 
 import { IMDB_HOW_TO_STEPS, HOW_TO_STEPS } from './ExportHelp';
@@ -52,7 +53,10 @@ describe.each(['imdb', 'letterboxd'] as const)('%s’s page', (provider) => {
   it('heads the page with title1, not display, as a header', async () => {
     const view = await draw(provider);
     const heading = view.getByRole('header', { name: copy.title });
-    expect(StyleSheet.flatten(heading.props.style)).toMatchObject(theme.typography.title1);
+    expect(StyleSheet.flatten(heading.props.style)).toMatchObject({
+      ...theme.typography.title1,
+      ...(HONEY ? { fontFamily: 'PlayfairDisplay_700Bold', color: theme.text.primary } : {}),
+    });
     expect(StyleSheet.flatten(heading.props.style).fontSize).not.toBe(
       theme.typography.display.fontSize,
     );

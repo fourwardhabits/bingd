@@ -17,6 +17,8 @@
  * hand should work rather than fail with an error about which secret was expected.
  */
 
+import { discoverQuery, TITLE_SIGNALS_QUERY } from './similar-title.ts';
+
 const BASE = 'https://api.themoviedb.org/3';
 
 /**
@@ -30,11 +32,14 @@ const REQUEST_TIMEOUT_MS = 8_000;
 const MAX_RETRIES = 2;
 
 export class TmdbError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
+  // A plain field rather than a constructor parameter property, so this file stays inside
+  // the TypeScript that Node can strip: `similar-eval.test.mjs` imports it to compare this
+  // client's blend requests with the eval's (IQA round 2).
+  readonly status: number;
+
+  constructor(message: string, status: number) {
     super(message);
+    this.status = status;
     this.name = 'TmdbError';
   }
 }
@@ -482,13 +487,13 @@ export function searchKind(
   charge?: Charge,
   page = 1,
   patience?: RequestPatience,
+  // TMDB's own year filter: the primary release year of a film, the first-air year of a
+  // series. Used only by a search that named a year ("MAD 2023").
+  filters?: { year?: number },
 ): Promise<TmdbSearchPage<TmdbSearchResult>> {
-  return request(
-    `/search/${kind}`,
-    { query, include_adult: 'false', page: String(page) },
-    charge,
-    patience,
-  );
+  const params: Record<string, string> = { query, include_adult: 'false', page: String(page) };
+  if (filters?.year) params[kind === 'movie' ? 'primary_release_year' : 'first_air_date_year'] = String(filters.year);
+  return request(`/search/${kind}`, params, charge, patience);
 }
 
 /**
@@ -527,6 +532,46 @@ export function recommendations(
   charge?: Charge,
 ): Promise<{ results: TmdbSearchResult[] }> {
   return request(`/${kind}/${id}/recommendations`, {}, charge);
+}
+
+/**
+ * What the title page's Similar blend reads about its source, in **one** request (#398).
+ *
+ * `append_to_response` returns the keywords, `/recommendations` and `/similar` with the
+ * detail, so the blend's two provider lists and its theme cost what `similar` alone cost.
+ * A movie sends `keywords.keywords`; a series sends `keywords.results`.
+ */
+export type TmdbTitleSignals = {
+  id: number;
+  original_language?: string;
+  overview?: string;
+  genres?: { id: number; name?: string }[];
+  keywords?: { keywords?: { id: number; name: string }[]; results?: { id: number; name: string }[] };
+  recommendations?: { results?: TmdbSearchResult[] };
+  similar?: { results?: TmdbSearchResult[] };
+};
+
+export function titleSignals(
+  kind: 'movie' | 'tv',
+  id: number,
+  charge: Charge | undefined,
+  patience: RequestPatience,
+): Promise<TmdbTitleSignals> {
+  return request(`/${kind}/${id}`, { ...TITLE_SIGNALS_QUERY }, charge, patience);
+}
+
+/**
+ * One page of `/discover`, for the blend's recall legs. Never adult; most-voted first, so a
+ * keyword shared by one obscure upload does not lead. The caller supplies the filters.
+ */
+export function discover(
+  kind: 'movie' | 'tv',
+  filters: Record<string, string>,
+  charge: Charge | undefined,
+  patience: RequestPatience,
+): Promise<{ results: TmdbSearchResult[] }> {
+  // The query is `similar-title.ts`'s, shared with the eval (IQA round 2).
+  return request(`/discover/${kind}`, discoverQuery(filters), charge, patience);
 }
 
 export function movieDetail(id: number, charge?: Charge): Promise<TmdbMovieDetail> {
@@ -633,8 +678,12 @@ export type TmdbPersonDetail = {
   };
 };
 
-export function personDetail(id: number, charge?: Charge): Promise<TmdbPersonDetail> {
-  return request(`/person/${id}`, { append_to_response: 'combined_credits' }, charge);
+export function personDetail(
+  id: number,
+  charge?: Charge,
+  patience?: RequestPatience,
+): Promise<TmdbPersonDetail> {
+  return request(`/person/${id}`, { append_to_response: 'combined_credits' }, charge, patience);
 }
 
 /**
@@ -651,14 +700,20 @@ export type TmdbPersonSearchResult = {
   profile_path?: string | null;
   known_for_department?: string | null;
   popularity?: number;
-  known_for?: { media_type?: string; title?: string | null; name?: string | null }[];
+  known_for?: {
+    media_type?: string;
+    title?: string | null;
+    name?: string | null;
+    original_language?: string | null;
+  }[];
 };
 
 export function searchPeople(
   query: string,
   charge?: Charge,
+  patience?: RequestPatience,
 ): Promise<{ results: TmdbPersonSearchResult[] }> {
-  return request('/search/person', { query, include_adult: 'false', page: '1' }, charge);
+  return request('/search/person', { query, include_adult: 'false', page: '1' }, charge, patience);
 }
 
 /**

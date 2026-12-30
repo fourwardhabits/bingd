@@ -15,7 +15,7 @@ import {
   SkeletonRow,
   Text,
 } from '@/ui/components';
-import { fontFamily, theme } from '@/ui/tokens';
+import { fontFamily, theme, useTheme } from '@/ui/tokens';
 
 import { ListRow } from './ListRow';
 import { NewListSheet } from './NewListSheet';
@@ -92,7 +92,7 @@ export function MyLists({ entry }: { entry: MyListsEntry }) {
       <HeaderBoundary />
       <View style={styles.titleRow} testID="my-lists-title-row">
         <View style={styles.titleLabel}>
-          <SectionHeader title="My lists" size="large" />
+          <SectionHeader pageTitle title="My lists" size="large" />
         </View>
         <NewListHeaderButton onPress={() => setCreating(true)} />
       </View>
@@ -149,6 +149,7 @@ export function MyLists({ entry }: { entry: MyListsEntry }) {
 
 /** `+ New list` in Maroon, a full 44pt target opposite MY LISTS. */
 function NewListHeaderButton({ onPress }: { onPress: () => void }) {
+  const theme = useTheme();
   return (
     <Pressable
       accessibilityRole="button"

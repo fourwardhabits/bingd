@@ -1,6 +1,6 @@
 import { StyleSheet, View } from 'react-native';
 
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
 
 export type TierDotsProps = {
   /** 0, 1, 2 — or -1 before anything is earned. `AwardProgress.earnedTierIndex`. */
@@ -32,6 +32,8 @@ export type TierDotsProps = {
  * because it is positioned absolutely inside the badge's own box.
  */
 export function TierDots({ earnedTierIndex }: TierDotsProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <View
       style={styles.strip}
@@ -63,7 +65,7 @@ const METALS = ['bronze', 'silver', 'gold'] as const;
 
 const DOT = 5;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   /**
    * Absolutely positioned over the bottom of the badge, so the row's height is still
    * set by the badge and the text beside it. Centred by stretching the full width of
@@ -87,4 +89,4 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth * 2,
     borderColor: theme.tier.locked,
   },
-});
+}));

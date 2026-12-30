@@ -1,6 +1,13 @@
+import {watchLabel as viewingLabel} from '../feed/activity';
+import {RankReceipt} from '../collection/RankReceipt';
+import {LogPageHead} from '../collection/LogPageHead';
+import {WatchEditor} from '../watch-history/WatchRow';
+import {saveWatchEdit} from '../watch-history/save-edit';
+import {useWatchHistory} from '../watch-history/use-watch-history';
+import {useTaggablePeople} from '../collection/use-companions';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
@@ -13,7 +20,7 @@ import {
 
 import { useCurrentProfile } from '@/features/auth';
 import {
-  enqueueCelebrations,
+  trackCelebrations,
   useCelebrationHandoff,
 } from '@/features/awards/celebration-queue';
 import { awardAnnouncement } from '@/features/awards/announcement';
@@ -43,9 +50,10 @@ import { supabase } from '@/lib/supabase';
 import { compactName } from '@/lib/titles';
 import { movementSentence } from '@/features/watch-history/watch-history';
 import { hapticDecision, hapticSuccess } from '@/ui/haptics';
-import { useReducedMotion, useReducedMotionState } from '@/ui/motion';
+import { useReducedMotionState } from '@/ui/motion';
 import { usePressScale } from '@/ui/press';
-import { fontFamily, theme } from '@/ui/tokens';
+import { brand, fontFamily, inkAlpha, paperAlpha, theme, createThemedStyles, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 import { Button, Poster, Sheet, Text, type BucketId } from '@/ui/components';
 
 import { useOperationIntent } from '@/lib/operation-intent';
@@ -73,11 +81,13 @@ import {
 import { seedPivotCard } from './pivot-card';
 import { groupFirstRanking } from './backlog';
 import { TitleRecallSheet } from './TitleRecallSheet';
+import { useCountUp } from './count-up';
 
 export type RankingSubject = {
   id: string;
   title: string;
   bucket: BucketId;
+  receiptTitle?:string; receiptMeta?:string; backdropUri?:string|null;
   posterUri?: string | null;
   /**
    * A film or one season, in `LoggableTitle`'s own words — every caller builds this
@@ -196,6 +206,7 @@ export type RankingSheetProps = {
      * Present when the reveal offered Update Show (WS-TVC): the decision is still the
      * reader's, so the details sheet carries it on. Absent everywhere else.
      */
+    movementLabel?: string;
     showDecision?: ShowDecision;
   }) => void;
   /**
@@ -410,6 +421,7 @@ function Session({
   onShown,
   onboardingContext,
 }: RankingSheetProps & { subject: NonNullable<RankingSheetProps['subject']> }) {
+  const styles = useStyles();
   const queryClient = useQueryClient();
   /**
    * The run's context, readable from `apply` without joining its dependency list —
@@ -489,7 +501,7 @@ function Session({
    * `placedToken` ties an answer to the placement that asked for it, so a slow ledger
    * read can never attach one placement's award to another's reveal.
    */
-  const [earned, setEarned] = useState<{ awardKey: string; tierKey: string }[]>([]);
+  const [earned, setEarned] = useState<{ awardKey: string; tierKey: string; goalVersion?: number }[]>([]);
   const placedToken = useRef(0);
   // Starts true: the session is already being opened by the time anything renders.
   const [busy, setBusy] = useState(true);
@@ -769,20 +781,11 @@ function Session({
          */
         const token = ++placedToken.current;
         setEarned([]);
-        void detectNewUnlocks()
-          .then((unlocked) => {
-            enqueueCelebrations(
-              unlocked.map((row) => ({
-                kind: 'award' as const,
-                awardKey: row.awardKey,
-                tierKey: row.tierKey,
-              })),
-            );
-            if (token === placedToken.current) {
-              setEarned(unlocked.map(({ awardKey, tierKey }) => ({ awardKey, tierKey })));
-            }
-          })
-          .catch(() => {});
+        trackCelebrations(detectNewUnlocks().then(unlocked=>{
+          const awards=unlocked.map(({awardKey,tierKey,goalVersion})=>({kind:'award' as const,awardKey,tierKey,goalVersion}));
+          if(token===placedToken.current) setEarned(awards);
+          return awards;
+        }));
 
         /**
          * A correction is not a ranking act, so it is not asked about the streak.
@@ -797,11 +800,7 @@ function Session({
          * reached. `start` and `again` are the two acts that place a title today.
          */
         if (subject.mode !== 'rerank' && subject.mode !== 'rebucket') {
-          void detectStreak()
-            .then((weeks) => {
-              if (weeks != null) enqueueCelebrations([{ kind: 'streak', weeks }]);
-            })
-            .catch(() => {});
+          trackCelebrations(detectStreak().then(weeks=>weeks==null?[]:[{kind:'streak' as const,weeks}]));
         }
       } else if (next.state === 'failed' && next.changed) {
         /**
@@ -1054,6 +1053,23 @@ function Session({
    * the post exactly as it was. Never from Unranked, which does not use this sheet and has
    * its own sitting.
    */
+  // First watches use the existing log editor as the result itself. Rewatches
+  // stay on their event so no edit can target the original title review.
+  const sent = useRef(false);
+  const eventBack = useRef<(() => void) | null>(null);
+  const inlineLog = HONEY && !!onFinishLog && !onPlaced && !subject.watchEventId;
+  useEffect(()=>{
+    if (!inlineLog || !onFinishLog || step?.state!=='placed' || sent.current) return;
+    sent.current=true;
+    const decision=onUpdateShow && offersUpdateShow(subject,step) ? {
+      showId:step.parent!.mediaItemId,bucket:step.parent!.bucket,linkedPlacementId:step.placementId!,
+      showScore:myScores.data?.get(step.parent!.mediaItemId)?.score??null
+    } : undefined;
+    onFinishLog({score:step.score, position:step.position, category:step.category,
+      movementLabel:step.movement?movementSentence(step.movement,step.position)??undefined:undefined,
+      ...(decision?{showDecision:decision}:{})});
+  },[inlineLog,onFinishLog,step,subject,onUpdateShow,myScores.data]);
+
   const grouped = useRef(false);
   useEffect(() => {
     if (step?.state !== 'placed' || step.movement != null || grouped.current) return;
@@ -1071,14 +1087,23 @@ function Session({
        *
        * Only reachable when a caller passes `visible`, which today is onboarding alone.
        */
-      onClose={visible ? () => void close() : noopClose}
+      onClose={visible ? () => {
+        if (eventBack.current) return eventBack.current();
+        if (step?.state === 'placed' && !onPlaced) void closeAndCelebrate();
+        else void close();
+      } : noopClose}
       onDismissed={onDismissed}
       onShown={onShown}
       label={`Rank ${subject.title}`}
+      // P17 (owner review): the comparison is a page in the new layout; its back chevron
+      // and Android Back are the way out, with nothing else drawn to close it.
+      fullPage={HONEY}
     >
-      <View style={styles.sheet}>
-        {step?.state === 'placed' ? (
+      <View style={[styles.sheet, HONEY && (step?.state === 'comparing' || step?.state === 'placed') && styles.pageBody]}>
+        {step?.state === 'placed' ? inlineLog ? null : (
           <Reveal
+            art={subject} eventBack={eventBack}
+            eventId={HONEY ? subject.watchEventId : undefined}
             score={step.score}
             position={step.position}
             movement={step.movement}
@@ -1096,7 +1121,7 @@ function Session({
             keepError={keepError}
             onKeepShow={
               onUpdateShow && !onPlaced && offersUpdateShow(subject, step)
-                ? () => void keepFromReveal(step.placementId!)
+                ? () => keepFromReveal(step.placementId!)
                 : undefined
             }
             onUpdateShow={
@@ -1114,7 +1139,11 @@ function Session({
                 : undefined
             }
             onFinishLog={
-              onFinishLog && !onPlaced
+              // Keep both show choices on the reveal for a season rewatch. The regular
+              // details sheet edits the original title. Viewing notes live in History.
+              !HONEY && onFinishLog &&
+              !onPlaced &&
+              !(onUpdateShow && subject.watchEventId && offersUpdateShow(subject, step))
                 ? () => {
                     // `close` is a no-op against the server at this point — `apply` cleared
                     // `openSession` the moment the placement landed, because the server
@@ -1304,16 +1333,23 @@ function Session({
  * again against height so a short screen does not push the controls off the bottom. The
  * floor is the old 88, so the smallest phones are no worse off than they were.
  */
+/** The text scale from which the comparison takes its large-text layout (BI3). */
+const LARGE_TEXT = 1.3;
+
 export function useCardWidth() {
-  const { width, height } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   // Two gutters, the gap either side of the divider, and the divider itself.
-  const room = width - theme.layout.gutter * 2 - theme.space[4] * 2 - 2;
+  const room = width - theme.layout.gutter * 2 - (HONEY ? theme.space[2] : theme.space[4]) * 2 - 2;
   // A poster is 2:3, so its height is width / aspect. Keep the pair under ~38% of the
   // screen so the question, the names and the controls all keep their places.
-  const byHeight = height * 0.38 * theme.layout.aspect.poster;
+  // At a large text size the names take a third line and the controls may wrap (BI3), so
+  // the posters give that height back rather than pushing Undo or Can't decide off a short
+  // phone. Both cards still share one width.
+  const share = HONEY && fontScale >= LARGE_TEXT ? 0.3 : 0.38;
+  const byHeight = height * share * theme.layout.aspect.poster;
   return Math.max(
     theme.poster.md.width,
-    Math.min(Math.floor(room / 2), Math.floor(byHeight), 156),
+    Math.min(Math.floor(room / 2), Math.floor(byHeight), HONEY ? 180 : 156),
   );
 }
 
@@ -1375,6 +1411,7 @@ export function Comparison({
    */
   onCoachShown?: () => void;
 }) {
+  const styles = useStyles();
   /**
    * Which title the reader asked to be reminded about, if any.
    *
@@ -1464,8 +1501,7 @@ export function Comparison({
     pivot?.kind === 'season' ? 'season' : pivot?.kind === 'series' ? 'series' : 'movie';
 
   return (
-    <View style={styles.comparison}>
-      {topBar ? <TopBar onClose={onClose} /> : null}
+    <ComparisonFrame topBar={topBar} onClose={onClose}>
       {/**
        * The question and, on the First Five's first comparison, the coach line under it
        * (OB-3), held as one block so the line sits with the question it explains — a line
@@ -1474,7 +1510,7 @@ export function Comparison({
        * controls or the reveal moves.
        */}
       <View style={styles.question}>
-        <Text variant="headline" style={styles.centre} accessibilityRole="header">
+        <Text variant={HONEY ? 'title2' : 'headline'} style={styles.centre} accessibilityRole="header">
           Which did you like more?
         </Text>
         {coach ? (
@@ -1561,16 +1597,15 @@ export function Comparison({
        *
        * What survives is the one message that is not encouragement: after a skip the
        * pair changes, and without a word for it a poster silently becoming a different
-       * poster looks like a bug. The slot keeps its height either way so the controls
-       * below do not jump when the sentence appears.
+       * poster looks like a bug. Only the compact sheet reserves space for that message.
        */}
-      <View style={styles.note}>
+      {(!HONEY || skipped) && <View style={styles.note}>
         {skipped ? (
           <Text variant="footnote" tone="tertiary" style={styles.centre}>
             Try this one instead
           </Text>
         ) : null}
-      </View>
+      </View>}
 
       {/**
        * One row, and subordinate — but a row of *controls*.
@@ -1596,7 +1631,7 @@ export function Comparison({
        * the same physical size — two controls of the same rank should not differ in
        * width because one word is longer than the other.
        */}
-      <View style={styles.controls}>
+      <View style={styles.controls} testID="ranking-controls">
         {/**
          * `Undo`, not `Back`.
          *
@@ -1620,6 +1655,7 @@ export function Comparison({
             kind="secondary"
             size="sm"
             tone="secondary"
+            stretch={HONEY}
             // 36pt plus 4 either side is the 44 design-system.md §8 requires. `sm` is
             // deliberately shorter than that on its own and says so — slop is the right
             // tool for a compact control, and a taller box is not — but the slop has to
@@ -1715,6 +1751,7 @@ export function Comparison({
             kind="secondary"
             size="sm"
             tone="secondary"
+            stretch={HONEY}
             hitSlop={theme.space[1]}
             onPress={onSkip}
             disabled={busy}
@@ -1760,11 +1797,50 @@ export function Comparison({
         mediaItemId={recalling}
         onClose={() => setRecalling(null)}
       />
+    </ComparisonFrame>
+  );
+}
+
+function ComparisonFrame({ topBar, onClose, children }: {
+  topBar: boolean;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const styles = useStyles();
+  const back = topBar ? <TopBar onClose={onClose} /> : null;
+  if (!HONEY) return <View style={styles.comparison}>{back}{children}</View>;
+  return (
+    <View style={styles.pageBody}>
+      {back && <View style={styles.backRow}>{back}</View>}
+      <ScrollView
+        contentContainerStyle={[styles.comparison, styles.pageComparison]}
+        testID="comparison-scroll"
+      >
+        {children}
+      </ScrollView>
     </View>
   );
 }
 
 function TopBar({ onClose }: { onClose: () => void }) {
+  const styles = useStyles();
+  const theme = useTheme();
+  if (HONEY) {
+    // P17: the page's exit, a compact 44pt back chevron at the left; no worded Close.
+    return (
+      <View style={styles.topBarPage}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+          onPress={onClose}
+          style={({ pressed }) => [styles.pageBack, pressed && styles.pressed]}
+          testID="ranking-page-back"
+        >
+          <Ionicons name="chevron-back" size={theme.layout.icon.md} color={theme.text.primary} />
+        </Pressable>
+      </View>
+    );
+  }
   return (
     <View style={styles.topBar}>
       <Pressable
@@ -1803,7 +1879,15 @@ function Card({
   onPress: () => void;
   onRecall: () => void;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   const press = usePressScale({ enabled: !disabled });
+  const { fontScale } = useWindowDimensions();
+  // A longer name gets a third line at a large text size rather than an ellipsis after two
+  // (BI3). Both cards read the same scale, so each name's box is one height and the two
+  // Details controls stay level.
+  const titleLines = HONEY && fontScale >= LARGE_TEXT ? 3 : 2;
+  const labelHeight = titleLines * theme.typography.callout.lineHeight * Math.max(1, fontScale);
 
   return (
     <View style={[styles.card, { maxWidth: width }]}>
@@ -1861,9 +1945,19 @@ function Card({
           onPressOut={press.onPressOut}
           style={({ pressed }) => [styles.cardPress, pressed && styles.pressed]}
         >
-          <Poster uri={posterUri} title={title} width={width} size="md" />
-          <View style={styles.cardTitleBox}>
-            <Text variant="callout" numberOfLines={2} style={styles.centre}>
+          {HONEY ? (
+            // P17: subtle depth, the shared lift under both posters, equal and 2:3.
+            <View style={[styles.posterLift, { width }]} testID="ranking-card-poster">
+              <Poster uri={posterUri} title={title} width={width} size="md" />
+            </View>
+          ) : (
+            <Poster uri={posterUri} title={title} width={width} size="md" />
+          )}
+          <View
+            style={HONEY ? [styles.cardTitleBox, { minHeight: labelHeight }] : styles.cardTitleBox}
+            testID="ranking-card-title"
+          >
+            <Text variant="callout" numberOfLines={titleLines} style={[styles.centre, HONEY && { fontFamily: fontFamily.sansSemibold }]}>
               {title}
             </Text>
           </View>
@@ -1894,6 +1988,40 @@ function Card({
        * the row below. It is hidden from screen readers because the label on the
        * Pressable already says the whole sentence.
        */}
+      {HONEY ? (
+        /**
+         * **P17: a compact info button on the poster's bottom right** (owner review), in place of
+         * the Details caption under it. Ink round Parchment, legible on any poster; the whole
+         * 44pt square answers, and it is the poster's sibling rather than inside its choose
+         * control, so a tap on it opens the title's details and can never vote.
+         */
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Details about ${title}`}
+        accessibilityHint={
+          kind === null
+            ? undefined
+            : kind === 'season'
+              ? 'Shows the year, the episodes in it, and what it is about.'
+              : kind === 'series'
+                ? 'Shows the year, who created it, and what it is about.'
+                : 'Shows the year, the runtime, the cast, and what it is about.'
+        }
+          onPress={onRecall}
+          style={({ pressed }) => [styles.info, pressed && styles.pressed]}
+          testID="ranking-card-info"
+        >
+          <View style={styles.infoDisc}>
+            <Ionicons
+              name="information"
+              size={theme.layout.icon.sm}
+              color={brand.parchment}
+              accessibilityElementsHidden
+              importantForAccessibility="no"
+            />
+          </View>
+        </Pressable>
+      ) : (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Details about ${title}`}
@@ -1923,14 +2051,15 @@ function Card({
         <Ionicons
           name="information-circle-outline"
           size={theme.layout.icon.sm}
-          color={theme.text.tertiary}
+          color={HONEY ? theme.semantic.action : theme.text.tertiary}
           accessibilityElementsHidden
           importantForAccessibility="no"
         />
-        <Text variant="caption" tone="tertiary">
+        <Text variant="caption" tone={HONEY ? "action" : "tertiary"}>
           Details
         </Text>
       </Pressable>
+      )}
     </View>
   );
 }
@@ -1959,7 +2088,27 @@ function Card({
  * Share is absent because share cards are not built. An action that does nothing would be
  * worse than one that is not offered yet.
  */
+function ViewingDetails({item,id,user,finishRef}:{item:string;id:string;user:string;finishRef:{current:(()=>Promise<boolean>)|null}}){
+ const history=useWatchHistory(user,item);
+ const people=useTaggablePeople(user);
+ const client=useQueryClient();
+ const event=history.data?.events.find(row=>row.id===id);
+ const details=history.data?.details.get(id);
+ if(!event) return history.isFetching ? <Text tone="secondary">Loading this watch…</Text> :
+ <Button label="Reload watch details" kind="secondary" onPress={()=>void history.refetch()}/>;
+ return <View style={{alignSelf:'stretch'}}><WatchEditor key={id} event={event}
+   context={viewingLabel((history.data?.events.indexOf(event)??-1)+1)??'First watch'} finishRef={finishRef}
+   note={details?.note??null} companions={details?.companions??[]} shared={details?.shared??false}
+   sharedSpoilers={details?.spoilers??false} startSharing={false} holdsTitleReview={history.data?.titleReviewWatchId===id}
+   people={people.data??[]} peopleLoading={people.isPending} onlyWatch={false} busy={false}
+   onCancel={()=>{}} onRemove={()=>{}}
+   onSave={edit=>saveWatchEdit(id,edit,()=>invalidateAfterCollectionChange(client,user,item,{}))}/>
+ </View>
+}
 function Reveal({
+  art,
+  eventBack,
+  eventId,
   score,
   position,
   movement,
@@ -1977,6 +2126,9 @@ function Reveal({
   keeping = false,
   keepError = null,
 }: {
+  art:RankingSubject;
+  eventBack: { current: (() => void) | null };
+  eventId?: string | null;
   /** What *Add details* says (`RankingSheetProps.finishLogLabel`). */
   finishLogLabel?: string;
   /** Keep Show (WS-TVC): present exactly when Update Show is. */
@@ -1990,7 +2142,7 @@ function Reveal({
    */
   onUpdateShow?: () => void;
   /** Awards this placement unlocked, from the ledger diff. Empty is the ordinary case. */
-  earned?: { awardKey: string; tierKey: string }[];
+  earned?: { awardKey: string; tierKey: string; goalVersion?: number }[];
   score: number;
   position: number;
   /** Where it was before, on a re-ranking; null on a first one. */
@@ -2004,9 +2156,11 @@ function Reveal({
   onDone: () => void;
   onFinishLog?: () => void;
 }) {
+  const styles = useStyles();
   const profile = useCurrentProfile();
   const readableCategory = CATEGORY_NAME[asRankingCategory(category)];
-  const shown = useCountUp(score, bucket);
+  // Honey counts from 0.0; Paper from the band's own floor (count-up.ts).
+  const shown = useCountUp(score, HONEY ? 0 : revealFloor((bucket as Bucket) ?? 'loved'), HONEY ? 1000 : undefined);
 
   // The ranked list for this category, which the collection already caches under the
   // key `apply` invalidated when the title was placed — so this resolves to the list
@@ -2149,6 +2303,22 @@ function Reveal({
    * Done is not drawn: the sheet's close and system Back are the dismissal, and they
    * record nothing. Stacked, the primary leads. Everywhere else the exits are as they were.
    */
+  const editRef=useRef<(()=>Promise<boolean>)|null>(null);
+  const leaving=useRef(false);
+  async function complete(action:()=>void){
+    if(leaving.current || keeping) return;
+    leaving.current=true;
+    try{
+      if(eventId && editRef.current && !(await editRef.current())) {
+        leaving.current=false;
+        return;
+      }
+      await action();
+      if(action===onKeepShow) leaving.current=false;
+    }catch(error){leaving.current=false; throw error;}
+  }
+  // Keep Back on the same save-before-exit path as Done. React clears it on unmount.
+  useImperativeHandle(eventId ? eventBack : null, () => () => void complete(onDone));
   const deciding = Boolean(onUpdateShow);
   const exitPair: RevealExit[] = deciding
     ? [
@@ -2230,11 +2400,37 @@ function Reveal({
 
     Animated.timing(entrance, {
       toValue: 1,
-      duration: 280,
-      easing: Easing.out(Easing.cubic),
+      // BI3: a little longer and on a steeper ease, so the score lands rather than fades.
+      // Still one native-driven value under 400ms, and the exits below never move.
+      duration: HONEY ? 360 : 280,
+      easing: HONEY ? Easing.out(Easing.exp) : Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start();
   }, [motionKnown, reducedMotion, entrance]);
+
+  /**
+   * **The cinematic reveal** (BI3): the same one value, read two ways. The score panel
+   * blooms first, up from a deeper scale; the title and its placement follow a beat later,
+   * rising into place. No second animation and no timer, so Reduce Motion (value set to 1)
+   * still shows everything at once, and nothing waits on it.
+   */
+  const panelEntrance = HONEY
+    ? {
+        opacity: entrance.interpolate({ inputRange: [0, 0.45, 1], outputRange: [0, 1, 1] }),
+        transform: [
+          { scale: entrance.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] }) },
+          { translateY: entrance.interpolate({ inputRange: [0, 1], outputRange: [6, 0] }) },
+        ],
+      }
+    : null;
+  const identityEntrance = HONEY
+    ? {
+        opacity: entrance.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, 0, 1] }),
+        transform: [
+          { translateY: entrance.interpolate({ inputRange: [0, 0.3, 1], outputRange: [16, 16, 0] }) },
+        ],
+      }
+    : null;
 
   const entranceStyle = {
     opacity: entrance,
@@ -2273,14 +2469,16 @@ function Reveal({
    * relative to where it was, and the answer is the same kind of fact at #40 as at #4.
    */
   const moved = movement ? movementSentence(movement, position) : null;
-  const placement = moved ?? (showsOverall ? `#${position} in ${readableCategory}` : null);
+  const placement = HONEY
+    ? `${moved ?? '#' + position} in ${readableCategory}`
+    : moved ?? (showsOverall ? `#${position} in ${readableCategory}` : null);
 
   /**
    * `#6 Science Fiction · #7 Action`, and only when the overall placement is not being
    * shown — see the rule above. Two at most, none worse than tenth, and still no
    * denominator: that is on the title page.
    */
-  const genreContext = showsOverall || moved ? '' : genres.map(formatGenreRank).join('  ·  ');
+  const genreContext = HONEY || showsOverall || moved ? '' : genres.map(formatGenreRank).join('  ·  ');
 
   /**
    * The whole placement, said once, for the summary the panel carries.
@@ -2298,7 +2496,7 @@ function Reveal({
    */
   const awards = earned.slice(0, REVEAL_AWARDS_SHOWN).map((award) => ({
     ...award,
-    ...awardAnnouncement({ key: award.awardKey, tierKey: award.tierKey }),
+    ...awardAnnouncement({ key: award.awardKey, tierKey: award.tierKey, goalVersion: award.goalVersion }),
   }));
 
   const spokenPlacement = [
@@ -2316,24 +2514,33 @@ function Reveal({
     .join(' ');
 
   return (
-    <View style={styles.reveal}>
+    <View style={[styles.reveal,HONEY && styles.pageBody]}>
       <ScrollView
-        style={[styles.revealScroll, { maxHeight: revealBodyMax }]}
+        style={[styles.revealScroll, HONEY ? styles.pageBody : { maxHeight: revealBodyMax }]}
         contentContainerStyle={styles.revealBody}
         bounces={false}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         testID="reveal-body"
       >
+      {HONEY ? <View style={{alignSelf:'stretch',gap:8,flexGrow:1}}>
+        <LogPageHead heading={art.receiptTitle??displayTitle} posterTitle={title} posterUri={art.posterUri??null}
+          backdropUri={art.backdropUri} label="Ranked" onClose={()=>void complete(onDone)}
+          meta={art.receiptMeta??readableCategory}/>
+        <RankReceipt moved={!!moved} summary={spokenPlacement} score={score} shown={shown} placement={placement??'#'+position}
+/>
+      </View> : <>
       {/* The entrance is on the panel and the identity block together rather than on the
           whole reveal, so the buttons at the bottom of the sheet do not move — a control
           that slides while a thumb is travelling toward it is the one kind of motion that
           costs something. See `entranceStyle`. */}
       <Animated.View
-        style={[styles.panel, entranceStyle]}
+        style={[styles.panel, panelEntrance ?? entranceStyle]}
+        testID="reveal-panel"
         accessibilityRole="summary"
         accessibilityLabel={spokenPlacement}
       >
-        <Text variant="reveal" tone="inverse" accessibilityElementsHidden>
+        <Text variant="reveal" style={styles.revealScore} numberOfLines={1} adjustsFontSizeToFit accessibilityElementsHidden>
           {formatScore(shown)}
         </Text>
       </Animated.View>
@@ -2356,7 +2563,7 @@ function Reveal({
        * correction: what a reader sees is a title with a placement attached, then some
        * air, then where it landed.
        */}
-      <Animated.View style={[styles.identity, entranceStyle]}>
+      <Animated.View style={[styles.identity, identityEntrance ?? entranceStyle]}>
         <Text variant="title2" style={styles.centre}>
           {displayTitle}
         </Text>
@@ -2433,7 +2640,12 @@ function Reveal({
        * the label with the paragraph's own width (the anchors block stretches to the
        * reveal), and the reveal body above Done already scrolls when it runs long.
        */}
-      {higher || lower ? (
+      {HONEY && (higher || lower) ? (
+        <Text variant="footnote" tone="secondary" style={styles.centre} accessibilityElementsHidden>
+          {higher && lower ? `Between ${higher.name} and ${lower.name}` :
+            higher ? `Below ${higher.name}` : `Above ${lower!.name}`}
+        </Text>
+      ) : higher || lower ? (
         <View style={styles.anchors}>
           {higher ? (
             <Text
@@ -2471,6 +2683,7 @@ function Reveal({
         </View>
       ) : null}
 
+      </>}
       {/**
        * **What this ranking earned, if anything** (post-QA sprint 2, 2026-11-05).
        *
@@ -2543,6 +2756,8 @@ function Reveal({
        * the placement, exactly as it does for a ranking that met no Too tough at all,
        * and the title stays as movable from Rankings as every other one.
        */}
+
+      {eventId ? <ViewingDetails item={subjectId} id={eventId} user={profile.id} finishRef={editRef}/>:null}
 
       </ScrollView>
 
@@ -2618,7 +2833,7 @@ function Reveal({
        * order, when they would not. A label is never shrunk, clipped or truncated.
        */}
       <View
-        style={[styles.revealControls, deciding && styles.revealControlsWide]}
+        style={[styles.revealControls, deciding && styles.revealControlsWide,HONEY && {paddingHorizontal:16}]}
         testID="reveal-controls"
       >
         <View
@@ -2645,7 +2860,7 @@ function Reveal({
                 // The standard size (48pt, `headline`) on every reveal; the decision pair
                 // keeps a snug minimum inset so it shares a 360pt row (FU1113-D).
                 inset={deciding ? 'snug' : 'standard'}
-                onPress={exit.onPress}
+                onPress={()=>void complete(exit.onPress)}
                 disabled={deciding && keeping}
                 disabledReason={deciding && keeping ? 'Keeping your show score' : undefined}
                 accessibilityHint={exit.hint}
@@ -2665,7 +2880,7 @@ function Reveal({
               disabled={keeping}
               disabledReason={keeping ? 'Keeping your show score' : undefined}
               accessibilityHint="Keeps your show's ranking as it is"
-              onPress={onKeepShow}
+              onPress={()=>void complete(onKeepShow)}
               testID="reveal-keep-show"
             />
             {keepError ? (
@@ -2686,49 +2901,8 @@ function Reveal({
   );
 }
 
-/**
- * Counts from the low end of the title's own band up to its score.
- *
- * Not from zero: a *I didn’t like it* title would sprint through the whole scale to land at
- * 1.2, which reads as the app deciding the film was better than it was and then
- * correcting itself. Starting inside the band makes the animation say what actually
- * happened — the user chose a bucket, and this is where the title landed inside it
- * (design-system.md §9, `revealFloor` in score.ts).
- *
- * Plain state on a timer rather than Reanimated: the value is *text*, and a worklet
- * cannot drive a string through the JS bridge without re-rendering anyway.
- */
-function useCountUp(target: number, bucket: string) {
-  const reduced = useReducedMotion();
-  const floor = revealFloor((bucket as Bucket) ?? 'loved');
-
-  // Progress rather than the value itself, so the reduced-motion case is a plain
-  // branch on the way out instead of a state write. Nothing is set during the
-  // effect body — only from the timer — which keeps the render pass clean.
-  const [progress, setProgress] = useState(0);
-
-  useEffect(() => {
-    if (reduced) return;
-
-    const started = Date.now();
-    const id = setInterval(() => {
-      const elapsed = Date.now() - started;
-      const next = Math.min(1, elapsed / theme.duration.revealCount);
-      setProgress(next);
-      if (next >= 1) clearInterval(id);
-    }, 16);
-
-    return () => clearInterval(id);
-  }, [reduced]);
-
-  if (reduced) return target;
-
-  // Ease out, so it decelerates into the number rather than stopping dead.
-  const eased = 1 - (1 - progress) ** 3;
-  return floor + (target - floor) * eased;
-}
-
 function Centred({ children }: { children: React.ReactNode }) {
+  const styles = useStyles();
   return <View style={styles.centredBox}>{children}</View>;
 }
 
@@ -2762,6 +2936,7 @@ export function SkipTitleLink({
   side?: boolean;
   hint: string;
 }) {
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="button"
@@ -2875,17 +3050,14 @@ export function decisionExitsFitRow(labels: string[], windowWidth: number, fontS
 const REVEAL_BODY_MIN = 220;
 const REVEAL_AWARD_BADGE = 40;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   skipTitle: { paddingVertical: theme.space[3], paddingHorizontal: theme.layout.gutter },
   skipTitleLabel: { textAlign: 'center' },
-  // No flex: 1. The Sheet sizes itself to its content, which is the whole point of
-  // moving off a full-height page sheet — a comparison is a small question.
+  // The compact sheet hugs its content. Only a full-page comparison fills the viewport.
   sheet: { paddingBottom: theme.space[2] },
-  // No flex anywhere in here. Both halves of the old layout stretched: the screen was
-  // a full-height page sheet, and the card row inside it was `flex: 1` with the posters
-  // pinned to its top — so a tall device reserved ~500pt for ~330pt of content and put
-  // the surplus underneath as blank Paper. The sheet now sizes to this block, and this
-  // block sizes to the posters.
+  pageBody: { flex: 1 },
+  backRow: { paddingHorizontal: theme.layout.gutter, paddingTop: theme.space[4], paddingBottom: theme.space[2] },
+  pageComparison: { flexGrow: 1, justifyContent: 'center', gap: theme.space[4] },
   comparison: {
     padding: theme.layout.gutter,
     gap: theme.space[5],
@@ -2902,12 +3074,50 @@ const styles = StyleSheet.create({
   // In flow, not absolute. Absolute put it over the question once the sheet stopped
   // being full height and the content moved up to meet it.
   topBar: { alignItems: 'flex-end' },
+  topBarPage: { alignItems: 'flex-start', marginLeft: -theme.space[2], marginVertical: -theme.space[2] },
+  pageBack: {
+    width: theme.layout.minTapTarget,
+    height: theme.layout.minTapTarget,
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+    paddingLeft: theme.space[1],
+  },
+  posterLift: {
+    ...theme.elevation.e2,
+    shadowOpacity: 0.12,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 4,
+    borderRadius: theme.radius.control,
+    backgroundColor: theme.surface.raised,
+  },
+  // The poster's corner: a 44pt square, its 28pt disc 4pt in from the poster's edges.
+  info: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: theme.layout.minTapTarget,
+    height: theme.layout.minTapTarget,
+    alignItems: 'flex-end',
+    justifyContent: 'flex-end',
+    padding: theme.space[1],
+  },
+  infoDisc: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: inkAlpha(0.78),
+    borderWidth: StyleSheet.hairlineWidth * 2,
+    borderColor: paperAlpha(0.5),
+  },
   cards: {
     flexDirection: 'row',
     justifyContent: 'center',
-    alignItems: 'center',
+    alignItems: HONEY ? 'flex-start' : 'center',
     // Wider than it was: at 8pt the posters crowded the divider between them.
-    gap: theme.space[4],
+    gap: HONEY ? theme.space[2] : theme.space[4],
   },
   card: {
     flex: 1,
@@ -2930,6 +3140,11 @@ const styles = StyleSheet.create({
   // A row, so the glyph and the word read as one control rather than as an icon that
   // happens to sit above a caption.
   recall: {
+    ...(HONEY ? {
+      minHeight: theme.layout.minTapTarget, paddingHorizontal: theme.space[3],
+      backgroundColor: theme.surface.raised, borderRadius: theme.radius.control,
+      borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border.hairline,
+    } : null),
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -2960,9 +3175,10 @@ const styles = StyleSheet.create({
   controls: {
     flexDirection: 'row',
     justifyContent: 'center',
-    alignItems: 'center',
-    gap: theme.space[3],
-    paddingHorizontal: theme.layout.gutter,
+    // BI3: stretched, so a wrapped "Can't decide" and a one-line "Undo" share one height.
+    alignItems: HONEY ? 'stretch' : 'center',
+    gap: HONEY ? theme.space[2] : theme.space[3],
+    paddingHorizontal: HONEY ? 0 : theme.layout.gutter,
   },
   // Equal halves. Two controls of the same rank should be the same size, and letting
   // each hug its own label makes "Skip" visibly smaller than "Undo" for no reason.
@@ -3033,13 +3249,15 @@ const styles = StyleSheet.create({
     padding: theme.space[8],
   },
   reveal: {
+    ...(HONEY ? {flex:1} : {}),
     alignItems: 'center',
     gap: theme.space[6],
-    padding: theme.layout.gutter,
+    padding: HONEY?0:theme.layout.gutter,
   },
-  revealScroll: { alignSelf: 'stretch', flexGrow: 0 },
-  revealBody: { alignItems: 'center', gap: theme.space[6] },
-  panel: {
+  revealScroll: { alignSelf: 'stretch', flexGrow: HONEY ? 1 : 0 },
+  revealBody: { alignItems: 'center', flexGrow: HONEY ? 1 : 0, gap: HONEY?12:theme.space[6] },
+  revealScore: HONEY ? {fontFamily:theme.typography.score.fontFamily,fontSize:88,lineHeight:104,color:theme.semantic.action} : { color: theme.semantic.scoreInk },
+  panel: HONEY ? {alignItems:'center',paddingTop:12} : {
     backgroundColor: theme.semantic.score,
     borderRadius: theme.radius.card,
     paddingVertical: theme.space[8],
@@ -3047,4 +3265,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: theme.space[2],
   },
-});
+}));

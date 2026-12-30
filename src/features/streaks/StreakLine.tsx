@@ -1,9 +1,11 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { track } from '@/lib/analytics';
 import { Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, fontFamily, theme, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 import { daysLeftInWeek } from './streak';
 import { useStreak } from './use-streak';
@@ -49,6 +51,8 @@ export type StreakLineProps = {
  */
 export function StreakLine({ userId, inline = false }: StreakLineProps) {
   const streak = useStreak(userId);
+  const design = useDesign();
+  const palette = useTheme();
   const reported = useRef(false);
 
   const data = streak.data;
@@ -122,6 +126,33 @@ export function StreakLine({ userId, inline = false }: StreakLineProps) {
       ? 'Rank something this week to start a new one.'
       : null;
 
+  if (HONEY) {
+    return (
+      <View testID="profile-streak" style={[design.row, inline ? styles.inline : design.card]}>
+        <View style={inline ? undefined : design.mark} accessible={false}>
+          <Ionicons
+            name="flame-outline"
+            size={palette.layout.icon.sm}
+            color={palette.semantic.action}
+            accessible={false}
+            importantForAccessibility="no"
+          />
+        </View>
+        <Text
+          variant={inline ? 'footnote' : 'callout'}
+          accessibilityLabel={state ? `${run}. ${state}` : run}
+          style={design.copy}
+        >
+          {lapsed ? '0 weeks' : `${data.weeks} week streak`}
+          {state ? (
+            <Text variant="footnote" tone="secondary">
+              {` · ${state}`}
+            </Text>
+          ) : null}
+        </Text>
+      </View>
+    );
+  }
   return (
     <View style={inline ? styles.inline : styles.row}>
       {/**
@@ -156,6 +187,26 @@ export function StreakLine({ userId, inline = false }: StreakLineProps) {
     </View>
   );
 }
+
+const useDesign = createThemedStyles((t) => ({
+  row: { flexDirection: 'row', alignItems: 'center', gap: t.space[2] },
+  copy: { flexShrink: 1, fontFamily: fontFamily.sansSemibold },
+  mark: {
+    width: 34,
+    height: 34,
+    borderRadius: t.radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: t.surface.sunken,
+  },
+  card: {
+    marginHorizontal: t.layout.gutter,
+    padding: t.space[3],
+    borderWidth: 1,
+    borderColor: t.border.hairline,
+    borderRadius: t.radius.card,
+  },
+}));
 
 const styles = StyleSheet.create({
   // Under the goal bars, at the section's own gutter. No top section padding: it

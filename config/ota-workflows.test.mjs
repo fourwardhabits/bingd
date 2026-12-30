@@ -42,7 +42,10 @@ const live = {
     android: { runtime: 'android-runtime', version: '1.1.0 (15)' },
     ios: { runtime: 'ios-runtime', version: '1.1.0 (15)' },
   },
-  preview: { android: { runtime: 'android-runtime', version: '1.1.0 (10)' } },
+  preview: {
+    android: { runtime: 'android-runtime', version: '1.1.0 (17)' },
+    ios: { runtime: 'ios-runtime', version: '1.1.0 (10)' },
+  },
 };
 
 const run = (overrides = {}) => ({
@@ -128,6 +131,7 @@ describe('the OTA workflows', () => {
       it(`${lane}: ${name} resolves the lane the way a build does`, () => {
         const body = job(yaml, name);
         assert.match(body, new RegExp(`environment: ${profile.environment}\\n`));
+        assert.match(body, /EXPO_PUBLIC_BINGD_HONEY: "1"\n/);
         assert.match(body, new RegExp(`APP_VARIANT: ${profile.env.APP_VARIANT}\\n`));
         assert.match(body, new RegExp(`BINGD_LANE: ${profile.env.BINGD_LANE}\\n`));
       });
@@ -177,8 +181,7 @@ describe('the OTA workflows', () => {
   /**
    * Production publishes Android and iOS together (founder, 2026-11-07, after Android
    * Preview QA passed): `all`, written out in one publish job, so both platforms land as one
-   * update group or neither does. Preview stays Android, because no iOS Preview binary is
-   * listed for this runtime. Each platform is a fixed value in the file, like the branch, so
+   * update group or neither does. Preview also has both binaries. Each platform is a fixed value in the file, like the branch, so
    * nothing typed at dispatch can narrow or widen it.
    */
   it('production publishes Android and iOS from one job, fixed in the file', () => {
@@ -199,10 +202,10 @@ describe('the OTA workflows', () => {
     }
   });
 
-  it('preview publishes Android only, fixed in the file', () => {
+  it('preview publishes Android and iOS, fixed in the file', () => {
     const publish = job(read('preview'), 'publish');
-    assert.match(publish, /\n {6}platform: android\n/);
-    assert.doesNotMatch(publish, /\n {6}platform: (?:ios|all)\n/);
+    assert.match(publish, /\n {6}platform: all\n/);
+    assert.doesNotMatch(publish, /\n {6}platform: (?:ios|android)\n/);
   });
 
   it('the two differ only in the lane, the publish platform and the source-map upload, once the comments are gone', () => {
@@ -215,7 +218,7 @@ describe('the OTA workflows', () => {
         .replace(`\n      platform: ${platform}\n`, '\n      platform: PLATFORM\n')
         .replace(`\n      upload_sentry_sourcemaps: ${upload}\n`, '\n      upload_sentry_sourcemaps: UPLOAD\n');
     };
-    assert.equal(normal('production', 'all', 'true'), normal('preview', 'android', 'false'));
+    assert.equal(normal('production', 'all', 'true'), normal('preview', 'all', 'false'));
   });
 
   /**
@@ -236,7 +239,10 @@ describe('the OTA workflows', () => {
       assert.match(liveRuntimes.production[platform].runtime, /^[0-9a-f]{40}$/);
       assert.match(liveRuntimes.production[platform].build, /^[0-9a-f-]{36}$/);
     }
-    assert.match(liveRuntimes.preview.android.runtime, /^[0-9a-f]{40}$/);
+    for (const platform of ['android', 'ios']) {
+      assert.match(liveRuntimes.preview[platform].runtime, /^[0-9a-f]{40}$/);
+      assert.match(liveRuntimes.preview[platform].build, /^[0-9a-f-]{36}$/);
+    }
   });
 
   it('the production check can only be started by hand, and cannot publish', () => {
@@ -470,10 +476,12 @@ describe('the OTA gate', () => {
       assert.match(notes.join(), /Could not read GitHub/);
     });
 
-    it('reports no iOS binary rather than refusing', async () => {
-      const { fatal, notes } = await gate(preview);
-      assert.deepEqual(fatal, []);
-      assert.match(notes.join(), /ios: config\/live-runtimes\.json lists no preview binary/);
+    it('blocks the whole preview if iOS is absent or incompatible', async () => {
+      for (const value of ['', 'new']) {
+        const { fatal } = await gate({ ...preview, OTA_IOS_RUNTIME: value });
+        assert.equal(fatal.length, 1);
+        assert.match(fatal.join(), /ios:/i);
+      }
     });
 
     it('still refuses another Android runtime, wrong code and a dirty tree', async () => {

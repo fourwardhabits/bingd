@@ -1,13 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Alert, Linking, StyleSheet, View } from 'react-native';
+import { Alert, Linking, View } from 'react-native';
 
 import { useCurrentProfile } from '@/features/auth';
 import { queryKeys } from '@/lib/query';
 import { Avatar, Button, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 
-import { pickAndUploadAvatar, removeAvatar } from './avatar';
+import { pickAndUploadAvatar, pickLocalAvatar, removeAvatar } from './avatar';
 
 /**
  * The profile picture control, in Settings.
@@ -18,10 +18,21 @@ import { pickAndUploadAvatar, removeAvatar } from './avatar';
  * be unable to delete a refused account (20260813002200, and `set_avatar`
  * refuses it outright).
  */
-export function AvatarPicker() {
+export function AvatarPicker({
+  draft,
+  onDraft,
+  saving = false,
+}: {
+  draft?: string | null;
+  onDraft?: (uri: string | null | undefined) => void;
+  saving?: boolean;
+} = {}) {
+  const styles = useStyles();
   const profile = useCurrentProfile();
   const queryClient = useQueryClient();
-  const [busy, setBusy] = useState(false);
+  const [picking, setBusy] = useState(false);
+  const busy = picking || saving;
+  const uri = draft === undefined ? profile.avatarUri : draft;
 
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: queryKeys.myProfile(profile.id) });
@@ -29,8 +40,21 @@ export function AvatarPicker() {
   const choose = async () => {
     if (busy) return;
     setBusy(true);
-    const result = await pickAndUploadAvatar(profile.id, profile.avatar_path);
+    const result = await (
+      onDraft ? pickLocalAvatar() : pickAndUploadAvatar(profile.id, profile.avatar_path)
+    ).catch(
+      () =>
+        ({
+          outcome: 'failed',
+          message: 'Could not open your photos.',
+          changed: false,
+        }) as const,
+    );
     setBusy(false);
+    if (result.outcome === 'picked') {
+      onDraft?.(result.uri);
+      return;
+    }
 
     if (result.outcome === 'denied') {
       // Not an error and not retryable in-app: once the system dialog has been
@@ -62,6 +86,11 @@ export function AvatarPicker() {
   const remove = async () => {
     if (busy) return;
     setBusy(true);
+    if (onDraft) {
+      onDraft(profile.avatarUri ? null : undefined);
+      setBusy(false);
+      return;
+    }
     const result = await removeAvatar(profile.avatar_path);
     setBusy(false);
 
@@ -80,7 +109,8 @@ export function AvatarPicker() {
     <View style={styles.block}>
       <Text variant="subhead">Profile picture</Text>
 
-      <Avatar size="lg" uri={profile.avatarUri} name={profile.display_name || profile.username} />
+      <View style={{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:12}}>
+      <Avatar size="lg" uri={uri} name={profile.display_name || profile.username} />
 
       {/**
        * **The app's ordinary action row** (founder QA, 2026-11-12), where this used to be
@@ -91,7 +121,7 @@ export function AvatarPicker() {
        * it wraps, like Filters & Sort's, at the largest text sizes.
        */}
       <View style={styles.actions} testID="avatar-actions">
-        {profile.avatarUri ? (
+        {uri ? (
           <Button
             label="Remove"
             kind="secondary"
@@ -103,7 +133,7 @@ export function AvatarPicker() {
           />
         ) : null}
         <Button
-          label={busy ? 'Working…' : profile.avatarUri ? 'Change' : 'Choose a picture'}
+          label={busy ? 'Working…' : uri ? 'Change' : 'Choose a picture'}
           size="sm"
           hitSlop={COMPACT_SLOP}
           disabled={busy}
@@ -112,8 +142,9 @@ export function AvatarPicker() {
         />
       </View>
 
+      </View>
       <Text variant="footnote" tone="tertiary">
-        Your picture is public. It appears wherever your name does.
+        Your picture is public.
       </Text>
     </View>
   );
@@ -130,9 +161,10 @@ const COMPACT_SLOP = {
   bottom: (theme.layout.minTapTarget - theme.layout.control.compactAction.visibleHeight) / 2,
 } as const;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   block: {
-    marginTop: theme.space[6],
+    marginHorizontal:theme.layout.gutter,
+    marginTop: theme.space[4],
     gap: theme.space[3],
     padding: theme.space[4],
     borderRadius: theme.radius.card,
@@ -146,4 +178,4 @@ const styles = StyleSheet.create({
     gap: theme.space[2],
     paddingVertical: COMPACT_SLOP.top,
   },
-});
+}));

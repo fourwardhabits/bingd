@@ -15,6 +15,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import type { CastSearchResult, ReleaseObservation, SeasonRow, TitleRow } from './normalize.ts';
+import type { CreditedTitle } from './title-cast.ts';
 
 export type Db = SupabaseClient;
 
@@ -104,12 +105,49 @@ export async function readPeopleIndex(db: Db) {
  * ceiling is no help at all because they are different users — which is precisely the
  * population that shares an anchor.
  */
+/**
+ * The database does not know this facet: `media_cache_known_facet` refused it.
+ *
+ * Its own class because it is a deployment state rather than a fault. An adapter that
+ * writes `similar_title` (#398) can meet a database without it: deployed ahead of
+ * 20261212000100, or left running after `rollback-20261212000100.sql`. The `similar-title`
+ * action answers that with BG400, which the client already treats as "this backend has no
+ * title-page facet" and reads `similar` instead, rather than with a BG500 that empties the tab.
+ */
+export class UnknownFacet extends Error {
+  constructor(readonly facet: string) {
+    super(`media_cache does not accept the facet "${facet}"`);
+    this.name = 'UnknownFacet';
+  }
+}
+
+/**
+ * Postgres `check_violation`, on the one check constraint `media_cache` has.
+ *
+ * **Why `message`** (verified in IQA round 2, 2026-12-19). PostgREST forwards a Postgres
+ * error as `{code, message, details, hint}`: the SQLSTATE, the primary message, DETAIL and
+ * HINT. The supabase-js this function pins (2.58.0, postgrest-js 1.21.4) hands that body
+ * back as `error` unchanged on any non-2xx answer. For this violation real Postgres puts the
+ * constraint's name in the primary message (`new row for relation "media_cache" violates
+ * check constraint "media_cache_known_facet"`); DETAIL is the failing row and HINT is empty,
+ * and the separate `constraint` field is not forwarded at all. Pinned at both ends:
+ * `supabase/tests/similar-title-facet.test.mjs` against Postgres for the claim and the
+ * write, and `index.test.ts` through the real client with that body
+ * (`testdata/postgrest-check-violation.json`).
+ */
+function isUnknownFacet(error: { code?: string; message?: string }): boolean {
+  return error.code === '23514' && String(error.message ?? '').includes('media_cache_known_facet');
+}
+
 export async function claimFacet(db: Db, mediaItemId: string, facet: string) {
   const { data, error } = await db.rpc('tmdb_claim_facet', {
     p_media_item_id: mediaItemId,
     p_facet: facet,
   });
-  if (error) throw new Error(`tmdb_claim_facet: ${error.message}`);
+  if (error) {
+    if (isUnknownFacet(error)) throw new UnknownFacet(facet);
+    throw new Error(`tmdb_claim_facet: ${error.message}`);
+  }
   return data === true;
 }
 
@@ -119,7 +157,10 @@ export async function putFacet(db: Db, mediaItemId: string, facet: string, paylo
     p_facet: facet,
     p_payload: payload,
   });
-  if (error) throw new Error(`tmdb_put_facet: ${error.message}`);
+  if (error) {
+    if (isUnknownFacet(error)) throw new UnknownFacet(facet);
+    throw new Error(`tmdb_put_facet: ${error.message}`);
+  }
 }
 
 /**
@@ -141,6 +182,100 @@ export async function putPerson(db: Db, personId: number, payload: unknown) {
     p_payload: payload,
   });
   if (error) throw new Error(`tmdb_put_person: ${error.message}`);
+}
+
+/** A catalogue row the title blend can rank: what `media_items` keeps of a search result. */
+export type CatalogueKin = {
+  tmdb_id: number;
+  title: string;
+  original_title: string | null;
+  release_date: string | null;
+  overview: string | null;
+  poster_path: string | null;
+  backdrop_path: string | null;
+  original_language: string | null;
+  genres: string[];
+  popularity: number | null;
+};
+
+/**
+ * Titles of one kind already in our catalogue, in one original language, whose synopsis
+ * contains any of `terms` (B403Q): the title blend's free same-language leg. One database
+ * read; no provider request. `terms` are `plotTerms` words, letters only, so they cannot
+ * break out of the filter. Unordered: the blend ranks them by the words they share.
+ */
+export async function readCatalogueKin(
+  db: Db,
+  kind: 'movie' | 'tv',
+  language: string,
+  terms: readonly string[],
+  limit: number,
+): Promise<CatalogueKin[]> {
+  const words = terms.filter((term) => /^\p{L}+$/u.test(term));
+  if (!words.length) return [];
+  const { data, error } = await db
+    .from('media_items')
+    .select('tmdb_id, title, original_title, release_date, overview, poster_path, backdrop_path, original_language, genres, popularity')
+    .eq('kind', kind === 'movie' ? 'movie' : 'series')
+    .eq('original_language', language)
+    .not('tmdb_id', 'is', null)
+    .or(words.map((word) => `overview.ilike.*${word}*`).join(','))
+    .limit(limit);
+  if (error) throw new Error(`media_items: ${error.message}`);
+  return (data ?? []) as CatalogueKin[];
+}
+
+/**
+ * One performer's cached movie acting credits with their catalogue titles, for the
+ * title + cast search (`title-cast.ts`). Two database reads; no provider request.
+ * Empty when the person has no cached row yet.
+ */
+export async function readCreditedTitles(db: Db, personId: number): Promise<CreditedTitle[]> {
+  const { data, error } = await db
+    .from('person_cache')
+    .select('payload')
+    .eq('tmdb_person_id', personId)
+    .maybeSingle();
+  if (error) throw new Error(`person_cache: ${error.message}`);
+  const credits = ((data?.payload as { credits?: unknown } | null)?.credits ?? []) as {
+    id?: string;
+    kind?: string;
+    as?: string;
+    self?: boolean;
+  }[];
+  const acted = credits.filter((credit) => credit.kind === 'movie' && credit.as === 'cast' && !credit.self && credit.id);
+  if (!acted.length) return [];
+
+  const { data: items, error: itemsError } = await db
+    .from('media_items')
+    .select('id, title, original_title, original_language, release_date')
+    .in('id', acted.map((credit) => credit.id as string));
+  if (itemsError) throw new Error(`media_items: ${itemsError.message}`);
+  type Item = {
+    id: string;
+    title: string;
+    original_title: string | null;
+    original_language: string | null;
+    release_date: string | null;
+  };
+  const byId = new Map(((items ?? []) as Item[]).map((row) => [row.id, row]));
+  return acted.flatMap((credit) => {
+    const item = byId.get(credit.id as string);
+    return item
+      ? [
+          {
+            id: item.id,
+            kind: 'movie' as const,
+            title: item.title,
+            original_title: item.original_title,
+            as: 'cast' as const,
+            self: false,
+            original_language: item.original_language,
+            release_date: item.release_date,
+          },
+        ]
+      : [];
+  });
 }
 
 /**

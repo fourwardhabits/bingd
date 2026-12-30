@@ -7,6 +7,7 @@ import { theme } from '@/ui/tokens';
 // Not colocated with the screen: everything under app/ is pulled into the bundle by
 // expo-router's require.context. See app-directory.test.ts.
 import FeedScreen from '../../../app/(tabs)/feed';
+const HONEY_CINEMATIC = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
 
 /**
  * ---------------------------------------------------------------------------
@@ -79,6 +80,9 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ push: (...a: unknown[]) => mockPush(...a), setParams: () => {} }),
   useLocalSearchParams: () => ({}),
   useFocusEffect: (callback: () => void) => callback(),
+  // The Feed is the focused screen in these suites, as `useFocusEffect` above treats it:
+  // the real module exports this hook and the Feed's focus-gated children read it.
+  useIsFocused: () => true,
   useNavigation: () => ({ addListener: () => () => {}, isFocused: () => true }),
 }));
 
@@ -355,6 +359,30 @@ describe('reviews', () => {
     expect(view.queryByText(/The ending is a dream/)).toBeNull();
   });
 
+  it('keeps a review open once its reader has asked, the next time the Feed draws it', async () => {
+    // B1225: the Feed keeps the review's own id, `user_media.id`, so the tap is
+    // remembered for that review rather than for one mount of one card.
+    mockRows = [event('e1', 'title_ranked', OPPENHEIMER)];
+    mockRpc.public_notes = [
+      {
+        id: 'note-asked-e1',
+        user_id: 'friend',
+        media_item_id: 'film-e1',
+        note: 'The test worked, and that was the problem.',
+        has_spoilers: true,
+      },
+    ];
+    const first = await renderWithProviders(<FeedScreen />);
+    await fireEvent.press(
+      await waitFor(() => first.getByLabelText(/Contains spoilers for Oppenheimer/)),
+    );
+    await waitFor(() => expect(first.getByText(/that was the problem/)).toBeTruthy());
+
+    const again = await renderWithProviders(<FeedScreen />);
+
+    await waitFor(() => expect(again.getByText(/that was the problem/)).toBeTruthy());
+  });
+
   it('draws no review area at all without a review', async () => {
     mockRows = [event('e1', 'title_ranked', OPPENHEIMER)];
     const view = await renderWithProviders(<FeedScreen />);
@@ -427,7 +455,14 @@ describe('the actions', () => {
     await waitFor(() => expect(mockFromCalls('reactions')).toBeGreaterThan(reads));
     // Still a Like to press, and nothing claims a reaction that was never stored.
     expect(view.getByTestId('feed-card-like')).toBeTruthy();
-    expect(within(view.getByTestId('feed-card-like')).getByText('Like')).toBeTruthy();
+    if (HONEY_CINEMATIC) {
+      const like = view.getByTestId('feed-card-like');
+      expect(within(like).queryByText('Like')).toBeNull();
+      expect(like.props.accessibilityLabel).toMatch(/^React to /);
+      expect(like.props.accessibilityState).toMatchObject({ selected: false });
+    } else {
+      expect(within(view.getByTestId('feed-card-like')).getByText('Like')).toBeTruthy();
+    }
     alert.mockRestore();
   });
 
@@ -474,14 +509,26 @@ describe('the actions', () => {
 
     const like = await waitFor(() => {
       const control = view.getByTestId('feed-card-like');
-      expect(within(control).getByText(labelled(word))).toBeTruthy();
+      if (HONEY_CINEMATIC) {
+        expect(control.props.accessibilityState).toMatchObject({ selected: true });
+        expect(within(control).queryByText(labelled(word))).toBeNull();
+      } else {
+        expect(within(control).getByText(labelled(word))).toBeTruthy();
+      }
       return control;
     });
-    expect(within(like).getByText(glyph)).toBeTruthy();
-    expect(
-      (StyleSheet.flatten(within(like).getByText(labelled(word)).props.style) as TextStyle)
-        .color,
-    ).toBe(theme.semantic.action);
+    if (HONEY_CINEMATIC) {
+      expect(within(like).getByText(glyph)).toBeTruthy();
+      for (const node of within(like).getAllByText(/^\(\d+\)$/)) {
+        expect((StyleSheet.flatten(node.props.style) as TextStyle).color).toBe(theme.semantic.action);
+      }
+    } else {
+      expect(within(like).getByText(glyph)).toBeTruthy();
+      expect(
+        (StyleSheet.flatten(within(like).getByText(labelled(word)).props.style) as TextStyle)
+          .color,
+      ).toBe(theme.semantic.action);
+    }
     expect(like.props.accessibilityLabel).toMatch(new RegExp(`^${word}\\. You reacted to `));
     expect(like.props.accessibilityState).toMatchObject({ selected: true });
     expect(within(like).queryByText('Like')).toBeNull();
@@ -528,7 +575,14 @@ describe('the actions', () => {
     await waitFor(() => expect(view.getByTestId('feed-card-like')).toBeTruthy());
     expect(view.queryByTestId('feed-card-reactions')).toBeNull();
     expect(view.queryByText(/reactions?$/)).toBeNull();
-    expect(view.getByText('Like')).toBeTruthy();
+    if (HONEY_CINEMATIC) {
+      const like = view.getByTestId('feed-card-like');
+      expect(view.queryByText('Like')).toBeNull();
+      expect(like.props.accessibilityLabel).toMatch(/^React to /);
+      expect(like.props.accessibilityState).toMatchObject({ selected: false });
+    } else {
+      expect(view.getByText('Like')).toBeTruthy();
+    }
   });
 
   it('names the one person who reacted, with their glyph and no line under it', async () => {
@@ -580,7 +634,13 @@ describe('the actions', () => {
 
     const like = view.getByTestId('feed-card-like');
     expect(like.props.accessibilityState).toMatchObject({ selected: true });
-    expect(within(like).getByText(labelled('Wow'))).toBeTruthy();
+    if (HONEY_CINEMATIC) {
+      expect(within(like).queryByText(labelled('Wow'))).toBeNull();
+      expect(within(like).getByText('😮')).toBeTruthy();
+      expect(like.props.accessibilityLabel).toMatch(/^Wow\. You reacted to /);
+    } else {
+      expect(within(like).getByText(labelled('Wow'))).toBeTruthy();
+    }
     // Long press still opens the six to change it.
     fireEvent(like, 'longPress');
     await waitFor(() => expect(view.getByLabelText('Laugh')).toBeTruthy());
@@ -633,11 +693,19 @@ describe('the actions', () => {
     const view = await renderWithProviders(<FeedScreen />);
     // Waits for the reaction itself, not just the card: the card draws before the
     // reactions read lands, and under load the label was asserted in between.
-    await waitFor(() =>
-      expect(
-        within(view.getByTestId('feed-card-like')).getByText(labelled('Laugh')),
-      ).toBeTruthy(),
-    );
+    if (HONEY_CINEMATIC) {
+      await waitFor(() => {
+        const like = view.getByTestId('feed-card-like');
+        expect(like.props.accessibilityLabel).toMatch(/^Laugh\. You reacted to /);
+        expect(within(like).queryByText(labelled('Laugh'))).toBeNull();
+      });
+    } else {
+      await waitFor(() =>
+        expect(
+          within(view.getByTestId('feed-card-like')).getByText(labelled('Laugh')),
+        ).toBeTruthy(),
+      );
+    }
     expect(view.queryByText('Funny')).toBeNull();
   });
 
@@ -663,22 +731,38 @@ describe('the actions', () => {
     const summary = await waitFor(() => view.getByTestId('feed-card-reactions-line'));
     expect(StyleSheet.flatten(summary.props.style).marginHorizontal).toBe(theme.space[3]);
     // No Save under the artwork since 2026-11-22: the reader's bookmark is on it.
-    expect(
-      within(view.getByTestId('feed-card-actions')).queryByTestId('feed-card-save'),
-    ).toBeNull();
-    for (const id of ['feed-card-like', 'feed-card-comment', 'feed-card-share']) {
-      const style = StyleSheet.flatten(view.getByTestId(id).props.style);
-      expect(style.minHeight).toBeGreaterThanOrEqual(44);
-      expect(style.minWidth).toBeGreaterThanOrEqual(44);
-      // Sized to its words, never a third of the row (founder, 2026-11-23: nothing cut off).
-      expect(style.flexGrow).toBe(0);
+    if (HONEY_CINEMATIC) {
+      expect(
+        within(view.getByTestId('feed-card-actions')).getByTestId('feed-card-save'),
+      ).toBeTruthy();
+      expect(view.getAllByTestId('feed-card-save')).toHaveLength(1);
+      for (const id of ['feed-card-like', 'feed-card-comment', 'feed-card-save', 'feed-card-share']) {
+        const style = StyleSheet.flatten(view.getByTestId(id).props.style);
+        expect(style.minHeight).toBeGreaterThanOrEqual(44);
+        expect(style.minWidth).toBeGreaterThanOrEqual(44);
+        // P17: four equal cells, not four content-sized ones spread apart.
+        expect(style).toMatchObject({ flexGrow: 1, flexShrink: 1, flexBasis: 0 });
+      }
+    } else {
+      expect(
+        within(view.getByTestId('feed-card-actions')).queryByTestId('feed-card-save'),
+      ).toBeNull();
+      for (const id of ['feed-card-like', 'feed-card-comment', 'feed-card-share']) {
+        const style = StyleSheet.flatten(view.getByTestId(id).props.style);
+        expect(style.minHeight).toBeGreaterThanOrEqual(44);
+        expect(style.minWidth).toBeGreaterThanOrEqual(44);
+        // Sized to its words, never a third of the row (founder, 2026-11-23: nothing cut off).
+        expect(style.flexGrow).toBe(0);
+      }
     }
     const row = StyleSheet.flatten(view.getByTestId('feed-card-actions').props.style);
-    expect(row).toMatchObject({
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      paddingHorizontal: theme.space[3],
-    });
+    expect(row).toMatchObject(
+      HONEY_CINEMATIC
+        ? // P17: four equal cells across the card, 4pt in from its edge.
+          { flexDirection: 'row', paddingHorizontal: theme.space[1] }
+        : { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: theme.space[3] },
+    );
+    if (HONEY_CINEMATIC) expect(row.justifyContent).toBeUndefined();
   });
 
   it('saves to the watchlist and shares into Recommend', async () => {
@@ -718,9 +802,18 @@ describe('the actions', () => {
     const save = await waitFor(() => view.getByTestId('feed-card-save'));
     expect(save.props.accessibilityLabel).toBe('Add Oppenheimer to your watchlist');
     expect(save.props.accessibilityState).toMatchObject({ selected: false });
-    const box = StyleSheet.flatten(save.props.style);
-    expect(box.width).toBeGreaterThanOrEqual(44);
-    expect(box.height).toBeGreaterThanOrEqual(44);
+    if (HONEY_CINEMATIC) {
+      expect(
+        within(view.getByTestId('feed-card-actions')).queryAllByTestId('feed-card-save'),
+      ).toHaveLength(1);
+      const box = StyleSheet.flatten(save.props.style);
+      expect(box.minWidth).toBeGreaterThanOrEqual(44);
+      expect(box.minHeight).toBeGreaterThanOrEqual(44);
+    } else {
+      const box = StyleSheet.flatten(save.props.style);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
     fireEvent.press(save);
     await waitFor(() =>
       expect(mockRpcCalls.find((call) => call.name === 'set_watchlist')?.args).toMatchObject({
@@ -748,7 +841,13 @@ describe('the actions', () => {
       mockRows = [own()];
       const view = await renderWithProviders(<FeedScreen />);
       const like = await waitFor(() => view.getByTestId('feed-card-like'));
-      expect(within(like).getByText('Like')).toBeTruthy();
+      if (HONEY_CINEMATIC) {
+        expect(within(like).queryByText('Like')).toBeNull();
+        expect(like.props.accessibilityLabel).toMatch(/^React to /);
+        expect(like.props.accessibilityState).toMatchObject({ selected: false });
+      } else {
+        expect(within(like).getByText('Like')).toBeTruthy();
+      }
       expect(view.queryByTestId('feed-card-reactions')).toBeNull();
     });
 
@@ -772,9 +871,16 @@ describe('the actions', () => {
         p_feed_event_id: 'e1',
         p_kind: 'love',
       });
-      expect(
-        within(view.getByTestId('feed-card-like')).getByText(labelled('Liked')),
-      ).toBeTruthy();
+      if (HONEY_CINEMATIC) {
+        const liked = view.getByTestId('feed-card-like');
+        expect(within(liked).queryByText(labelled('Liked'))).toBeNull();
+        expect(liked.props.accessibilityLabel).toMatch(/^Liked\. You reacted to /);
+        expect(liked.props.accessibilityState).toMatchObject({ selected: true });
+      } else {
+        expect(
+          within(view.getByTestId('feed-card-like')).getByText(labelled('Liked')),
+        ).toBeTruthy();
+      }
       expect(alert).not.toHaveBeenCalled();
       alert.mockRestore();
     });
@@ -795,9 +901,16 @@ describe('the actions', () => {
       const summary = await waitFor(() =>
         view.getByLabelText('You and PRIYA like this. See who reacted.'),
       );
-      expect(
-        within(view.getByTestId('feed-card-like')).getByText(labelled('Liked')),
-      ).toBeTruthy();
+      if (HONEY_CINEMATIC) {
+        const liked = view.getByTestId('feed-card-like');
+        expect(within(liked).queryByText(labelled('Liked'))).toBeNull();
+        expect(liked.props.accessibilityLabel).toMatch(/^Liked\. You reacted to /);
+        expect(liked.props.accessibilityState).toMatchObject({ selected: true });
+      } else {
+        expect(
+          within(view.getByTestId('feed-card-like')).getByText(labelled('Liked')),
+        ).toBeTruthy();
+      }
       fireEvent.press(summary);
       await waitFor(() =>
         expect(view.getByLabelText('PRIYA, Liked. Open their profile.')).toBeTruthy(),
@@ -823,8 +936,15 @@ describe('the actions', () => {
     const view = await renderWithProviders(<FeedScreen />);
     const [set, unset] = await waitFor(() => {
       const likes = view.getAllByTestId('feed-card-like');
-      expect(within(likes[0]!).getByText(labelled('Wow'))).toBeTruthy();
-      expect(within(likes[1]!).getByText('Like')).toBeTruthy();
+      if (HONEY_CINEMATIC) {
+        expect(likes[0]!.props.accessibilityState).toMatchObject({ selected: true });
+        expect(likes[1]!.props.accessibilityState).toMatchObject({ selected: false });
+        expect(within(likes[0]!).queryByText(labelled('Wow'))).toBeNull();
+        expect(within(likes[1]!).queryByText('Like')).toBeNull();
+      } else {
+        expect(within(likes[0]!).getByText(labelled('Wow'))).toBeTruthy();
+        expect(within(likes[1]!).getByText('Like')).toBeTruthy();
+      }
       return likes;
     });
     const slot = (like: typeof set) =>

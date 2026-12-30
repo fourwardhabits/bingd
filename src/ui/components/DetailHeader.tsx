@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { theme } from '../tokens';
+import { theme, createThemedStyles } from '../tokens';
 import { Text } from './Text';
 
 /**
@@ -141,6 +141,7 @@ export function DetailHeaderTitle({
   title: string;
   subtitle?: string | null;
 }) {
+  const styles = useStyles();
   // Lazy initialiser rather than a ref, matching `SkeletonRow`: a ref read during
   // render is what `react-hooks/refs` forbids, and the value has to be constructed
   // once rather than on every render either way.
@@ -181,10 +182,11 @@ export function DetailHeaderTitle({
  * part the founder asked to be consistent.
  */
 export function DetailHeaderBackground() {
+  const styles = useStyles();
   return <View style={styles.background} />;
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   title: { alignItems: 'center', justifyContent: 'center' },
   background: {
     flex: 1,
@@ -192,4 +194,4 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: theme.border.hairline,
   },
-});
+}));

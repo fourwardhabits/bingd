@@ -162,7 +162,13 @@ describe('the reported case', () => {
   it('seven first rankings are one carousel; a reviewed eighth four minutes later joins that post', async () => {
     const seven = [];
     for (let i = 1; i <= 7; i += 1) seven.push((await rankFirst('movie', `Seven ${i}`)).id);
-    const [group] = await visibleTo(friend);
+    // The first seven can also earn an award. Preserve every existing award
+    // post across the join and require exactly one non-award post.
+    const beforeJoin = await visibleTo(friend);
+    const awards = beforeJoin.filter((p) => p.type === 'award_earned');
+    const batches = beforeJoin.filter((p) => p.type !== 'award_earned');
+    assert.equal(batches.length, 1);
+    const [group] = batches;
     assert.equal(group.type, 'ranking_batch');
     assert.equal(group.payload.count, 7, '"ranked 7 titles"');
 
@@ -175,7 +181,9 @@ describe('the reported case', () => {
     assert.equal(invincible.result.event_id, group.id, 'the same post, not a new group');
     assert.equal(invincible.result.count, 8);
 
-    const seen = await visibleTo(friend);
+    const afterJoin = await visibleTo(friend);
+    assert.deepEqual(afterJoin.filter((p) => p.type === 'award_earned'), awards);
+    const seen = afterJoin.filter((p) => p.type !== 'award_earned');
     assert.deepEqual(
       seen.map((p) => [p.id, p.type]),
       [[group.id, 'ranking_batch']],

@@ -1,3 +1,4 @@
+import { HONEY } from '@/ui/tokens/wine';
 import { Ionicons } from '@expo/vector-icons';
 import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
 import { Alert, StyleSheet, type AlertButton } from 'react-native';
@@ -260,6 +261,8 @@ describe('Watch History — a historical feed of this title (founder QA, 2026-09
       note: 'With popcorn.',
       // Companions unchanged: absent leaves them.
       companionIds: undefined,
+      // The note this editor opened on (none), which the server must still hold (B403R).
+      expectedNote: null,
     });
     expect(mockSaveNote).not.toHaveBeenCalled();
     // The date was not touched, so it is not rewritten, and nothing is re-ranked.
@@ -469,7 +472,7 @@ describe('the page', () => {
     expect(view.getAllByTestId('app-header')).toHaveLength(1);
     expect(view.getByRole('button', { name: 'Back' })).toBeTruthy();
     // The count rides in the heading; the "Watched 2 times" heading under it is gone (B3).
-    expect(view.getAllByText('WATCH HISTORY (2)')).toHaveLength(1);
+    expect(view.getAllByText(HONEY ? 'Watch history (2)' : 'WATCH HISTORY (2)')).toHaveLength(1);
     expect(view.queryByText(/^Watched /)).toBeNull();
     expect(view.getByTestId('watch-history-first').props.children).toMatch(/^First watch: /);
     expect(view.getByTestId('watch-history-latest').props.children).toMatch(/^Latest watch: /);
@@ -500,7 +503,7 @@ describe('the page', () => {
       event('w2', '2026-10-12', '2026-10-12T22:00:00Z'),
     ]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getByText('WATCH HISTORY (2)')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Watch history (2)' : 'WATCH HISTORY (2)')).toBeTruthy();
     expect(view.queryByTestId('watch-history-span')).toBeNull();
   });
 
@@ -510,7 +513,7 @@ describe('the page', () => {
       event('w1', '2026-10-12', '2026-10-12T10:00:00Z'),
     ]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getByText('WATCH HISTORY (2)')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Watch history (2)' : 'WATCH HISTORY (2)')).toBeTruthy();
     expect(view.queryByTestId('watch-history-span')).toBeNull();
   });
 
@@ -933,7 +936,7 @@ describe('Rerank', () => {
     expect(mockRankingSheet.props?.subject).toBeNull();
     expect(mockLogSheet.props?.title).toBeNull();
     noWatchWrites();
-    expect(view.getByText('WATCH HISTORY (2)')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Watch history (2)' : 'WATCH HISTORY (2)')).toBeTruthy();
     expect(view.getAllByTestId(/^watch-row-/)).toHaveLength(2);
     expect(mockBack).not.toHaveBeenCalled();
   });

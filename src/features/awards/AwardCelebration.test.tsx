@@ -1,3 +1,4 @@
+import { HONEY } from '@/ui/tokens/wine';
 import { fireEvent, waitFor } from '@testing-library/react-native';
 
 import { renderWithProviders } from '@/test-utils/render';
@@ -54,15 +55,15 @@ describe('one award', () => {
 
     // The metal tracks are titled by the family name — `awardAnnouncement`'s rule, and
     // the same one the feed post and the inbox congratulations use.
-    await waitFor(() => expect(view.getByText('Movie Muncher')).toBeTruthy());
-    expect(view.getByText('Watched 50 movies')).toBeTruthy();
+    await waitFor(() => expect(view.getByText(HONEY ? 'Small Pop Bronze' : 'Movie Muncher')).toBeTruthy());
+    expect(view.getByText(HONEY ? 'Watched 5 movies' : 'Watched 50 movies')).toBeTruthy();
   });
 
   it('names the tier itself on a creative track', async () => {
     mockParams = { awards: 'lol-mode:giggle' };
     const view = await open();
 
-    await waitFor(() => expect(view.getByText('Giggle')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(HONEY ? 'Giggle Bronze' : 'Giggle')).toBeTruthy());
   });
 
   it('offers no pagination for a single award', async () => {
@@ -70,7 +71,7 @@ describe('one award', () => {
     mockParams = { awards: 'lol-mode:giggle' };
     const view = await open();
 
-    await waitFor(() => expect(view.getByText('Giggle')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(HONEY ? 'Giggle Bronze' : 'Giggle')).toBeTruthy());
     expect(view.queryByText(/1 of 1/)).toBeNull();
   });
 
@@ -84,7 +85,7 @@ describe('one award', () => {
     mockParams = { awards: 'lol-mode:giggle' };
     const view = await open();
 
-    await waitFor(() => expect(view.getByText('Giggle')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(HONEY ? 'Giggle Bronze' : 'Giggle')).toBeTruthy());
     expect(view.queryByLabelText(/react/i)).toBeNull();
     expect(view.queryByLabelText(/comment/i)).toBeNull();
   });
@@ -100,8 +101,10 @@ describe('several awards from one ranking', () => {
     mockParams = { awards: 'movie-muncher:bronze,two-screen-life:tourist' };
     const view = await open();
 
-    await waitFor(() => expect(view.getByText('Movie Muncher')).toBeTruthy());
-    expect(view.getByText('Tourist')).toBeTruthy();
+    await waitFor(() => expect(view.getByText(HONEY ? 'Small Pop Bronze' : 'Movie Muncher')).toBeTruthy());
+    expect(view.queryByText(HONEY ? 'Channel Hopper Bronze' : 'Tourist')).toBeNull();
+    await fireEvent.press(view.getByText('Done'));
+    expect(view.getByText(HONEY ? 'Channel Hopper Bronze' : 'Tourist')).toBeTruthy();
   });
 
   it('says where the reader is in it', async () => {
@@ -111,20 +114,15 @@ describe('several awards from one ranking', () => {
     await waitFor(() => expect(view.getByText('1 of 2')).toBeTruthy());
   });
 
-  it('says Next until the last page, then Done', async () => {
-    /**
-     * A reader with two awards and a streak is never told the flow has ended before it
-     * has. One control that advances and then finishes, rather than a Done on every page
-     * that would dismiss the rest of what they just earned.
-     */
+  it('advances one page per Done before exiting', async () => {
     mockParams = { awards: 'movie-muncher:bronze,two-screen-life:tourist' };
     const view = await open();
 
-    await waitFor(() => expect(view.getByText('Next')).toBeTruthy());
-    expect(view.queryByText('Done')).toBeNull();
-
-    await fireEvent.press(view.getByText('Next'));
-    await waitFor(() => expect(view.getByText('Done')).toBeTruthy());
+    await fireEvent.press(await view.findByText('Done'));
+    expect(view.getByText('2 of 2')).toBeTruthy();
+    expect(mockBack).not.toHaveBeenCalled();
+    await fireEvent.press(view.getByText('Done'));
+    expect(mockBack).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -146,7 +144,7 @@ describe('Done', () => {
     mockParams = { awards: 'lol-mode:giggle' };
     const view = await open();
 
-    await waitFor(() => expect(view.getByText('Giggle')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(HONEY ? 'Giggle Bronze' : 'Giggle')).toBeTruthy());
     await fireEvent.press(view.getByText('Done'));
 
     expect(mockBack).toHaveBeenCalled();

@@ -1,3 +1,4 @@
+import { HONEY } from '@/ui/tokens/wine';
 import { fireEvent, waitFor } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 
@@ -250,7 +251,7 @@ describe('the header', () => {
     await waitFor(() => view.getByText('Movies for Dad'));
     expect(view.getByTestId('app-header')).toBeTruthy();
     expect(view.getByRole('button', { name: 'Back' })).toBeTruthy();
-    expect(view.getByText('MY LISTS')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'My lists' : 'MY LISTS')).toBeTruthy();
     expect(view.getByTestId('my-lists-new')).toBeTruthy();
   });
 
@@ -271,7 +272,7 @@ describe('the header', () => {
     expect(row.marginTop ?? 0).toBe(0);
     // The header itself is intact, and New list keeps its full target.
     expect(view.getByTestId('app-header')).toBeTruthy();
-    expect(view.getByText('MY LISTS')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'My lists' : 'MY LISTS')).toBeTruthy();
     const create = view.getByTestId('my-lists-new');
     const style = StyleSheet.flatten(
       typeof create.props.style === 'function' ? create.props.style({ pressed: false }) : create.props.style,

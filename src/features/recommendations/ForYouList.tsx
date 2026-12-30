@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { ScoreBadge, TitleRow, type PosterTile } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
 
 /** A wall tile, plus what a row says under the title that a poster leaves to its artwork. */
 export type ForYouListTile = PosterTile & { kind?: 'movie' | 'series' | 'season' };
@@ -32,6 +32,7 @@ export type ForYouListProps = {
  * the same control in either mode.
  */
 export function ForYouList({ tiles, onPressTile, onToggleSave, onDismissTile }: ForYouListProps) {
+  const theme = useTheme();
   return (
     <View testID="for-you-list">
       {tiles.map((tile, index) => (

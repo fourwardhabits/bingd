@@ -4,7 +4,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Avatar, SearchField, Text } from '@/ui/components';
 import { hapticSelection } from '@/ui/haptics';
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
 
 /**
  * A person as the picker draws them. `Recipient` from `use-recommend` satisfies this
@@ -47,6 +47,7 @@ export type PeoplePickerProps = {
    * not apply then.
    */
   inline?: boolean;
+  portraitRail?: boolean;
 };
 
 /**
@@ -97,29 +98,101 @@ export function PeoplePicker({
   searchPlaceholder,
   listMaxHeight = 300,
   inline = false,
+  portraitRail = false,
 }: PeoplePickerProps) {
+  const theme = useTheme();
   const [query, setQuery] = useState('');
   const shown = filterPeople([...people], query);
 
   // The pinned row spends one of the seats, which is what "a group of six" means.
   const full = max != null && selected.size + (pinned ? 1 : 0) >= max;
 
+  const search =
+    people.length > SEARCH_THRESHOLD ? (
+      <View style={styles.search}>
+        <SearchField
+          value={query}
+          onChangeText={setQuery}
+          onClear={() => setQuery('')}
+          placeholder={searchPlaceholder}
+          autoCorrect={false}
+          autoCapitalize="none"
+          returnKeyType="search"
+        />
+      </View>
+    ) : null;
+  if (portraitRail) {
+    const tile = (id: string, name: string, uri: string | null, handle?: string) => {
+      const self = handle === undefined;
+      const checked = self || selected.has(id);
+      const locked = self || disabled || (full && !checked);
+      return (
+        <Pressable
+          key={id}
+          accessibilityRole="checkbox"
+          accessibilityLabel={self ? name : `${name}, @${handle}`}
+          accessibilityState={{ checked, disabled: locked }}
+          disabled={locked}
+          onPress={() => {
+            hapticSelection();
+            onToggle(id);
+          }}
+          style={({ pressed }) => [
+            styles.tile,
+            pressed && styles.pressed,
+            !checked && locked && styles.unavailable,
+          ]}
+        >
+          <View
+            style={[
+              styles.ring,
+              { borderColor: checked ? theme.semantic.action : 'transparent' },
+            ]}
+          >
+            <Avatar size="md" name={name} uri={uri} />
+            {checked ? (
+              <View style={[styles.tick, { backgroundColor: theme.semantic.action }]}>
+                <Ionicons name="checkmark" size={14} color={theme.semantic.actionText} />
+              </View>
+            ) : null}
+          </View>
+          <Text
+            variant="caption"
+            tone={checked ? 'primary' : 'secondary'}
+            numberOfLines={2}
+            style={styles.tileLabel}
+          >
+            {name.trim().split(/\s+/)[0]}
+          </Text>
+        </Pressable>
+      );
+    };
+    return (
+      <>
+        {search}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.rail}
+          testID="group-portrait-rail"
+        >
+          {pinned ? tile('viewer', pinned.name, pinned.avatarUri ?? null) : null}
+          {shown.map((person) =>
+            tile(person.id, person.name, person.avatarUri, person.username),
+          )}
+        </ScrollView>
+        {!shown.length ? (
+          <Text variant="footnote" tone="tertiary" style={styles.status}>
+            Nobody by that name.
+          </Text>
+        ) : null}
+      </>
+    );
+  }
   return (
     <>
-      {people.length > SEARCH_THRESHOLD ? (
-        <View style={styles.search}>
-          <SearchField
-            value={query}
-            onChangeText={setQuery}
-            onClear={() => setQuery('')}
-            placeholder={searchPlaceholder}
-            autoCorrect={false}
-            autoCapitalize="none"
-            returnKeyType="search"
-          />
-        </View>
-      ) : null}
-
+      {search}
       {pinned ? (
         // Checked and inert, in the same shape as every row below it, so the reader's
         // own seat reads as part of the list rather than as a heading about it.
@@ -139,10 +212,7 @@ export function PeoplePicker({
         </View>
       ) : null}
 
-      <List
-        inline={inline}
-        maxHeight={listMaxHeight}
-      >
+      <List inline={inline} maxHeight={listMaxHeight}>
         {shown.length === 0 ? (
           <Text variant="footnote" tone="tertiary" style={styles.status}>
             Nobody by that name.
@@ -239,6 +309,20 @@ const styles = StyleSheet.create({
    * in both callers, Recommend and Group Recommendations), and the bottom 2pt comes out of
    * this padding. The people list does not move.
    */
+  rail: { paddingHorizontal: theme.layout.gutter, paddingVertical: 6, gap: 6 },
+  tile: { alignItems: 'center', minHeight: 76, width: 64, gap: 5, paddingVertical: 4 },
+  tileLabel: { textAlign: 'center' },
+  ring: { padding: 2, borderWidth: 2, borderRadius: 26 },
+  tick: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+  },
   search: {
     paddingHorizontal: theme.layout.gutter,
     marginTop: -2,

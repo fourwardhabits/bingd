@@ -6,7 +6,7 @@ import type { Edge } from 'react-native-safe-area-context';
 import type { ImportSurface } from '@/lib/analytics';
 import { unrankedMovies } from '@/lib/routes';
 import { Button, Screen, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
 
 import { CompletionSummary } from './CompletionSummary';
 import { ExportHelp } from './ExportHelp';
@@ -521,7 +521,7 @@ function OnboardingQuestion({
   return (
     <ScrollView contentContainerStyle={onboardingStyles.body}>
       <View style={onboardingStyles.intro}>
-        <Text variant="title1">Already use Letterboxd?</Text>
+        <Text variant="title1" heading="page" accessibilityRole="header">Already use Letterboxd?</Text>
         <Text variant="body" tone="secondary">
           Bring over what you’ve watched, your ratings, diary dates, and watchlist. Imported
           titles start unranked, so your bingd rankings stay yours.
@@ -825,7 +825,7 @@ function ChooseProvider({
     return (
       <ScrollView contentContainerStyle={onboardingStyles.body}>
         <View style={onboardingStyles.intro}>
-          <Text variant="title1">Already tracking movies somewhere else?</Text>
+          <Text variant="title1" heading="page" accessibilityRole="header">Already tracking movies somewhere else?</Text>
           <Text variant="body" tone="secondary">
             Bring your history over from Letterboxd or IMDb. Imported titles start unranked, so
             your bingd rankings stay yours.
@@ -848,7 +848,7 @@ function ChooseProvider({
       <View style={styles.block}>
         {/* `title1`, the page title the onboarding sibling and each service's page use
             (QA 11-14, §7); `display` stays with the summaries. */}
-        <Text variant="title1">Bring your watch history</Text>
+        <Text variant="title1" heading="page" accessibilityRole="header">Bring your watch history</Text>
         <Text variant="body" tone="secondary">
           Already track movies somewhere else? Bring your history into bingd.
         </Text>
@@ -872,6 +872,7 @@ export function Waiting({
   note?: string;
   action?: React.ReactNode;
 }) {
+  const theme = useTheme();
   /**
    * **Heading, then the indicator, then one line** (founder QA, 2026-11-16). The spinner sat
    * above everything, apart from the work it stood for; under the heading it reads as that

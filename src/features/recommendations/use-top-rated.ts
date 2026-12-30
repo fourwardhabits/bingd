@@ -1,4 +1,5 @@
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback } from 'react';
 
 import type { CollectionItem } from '@/features/collection/filters';
 import {
@@ -9,6 +10,7 @@ import {
 import { supabase } from '@/lib/supabase';
 
 import type { Medium } from './use-for-you';
+import { mayFetchNextNow, type LivePagingState } from './wall-paging';
 
 /**
  * Top Rated: the catalogue in the community's order, a page at a time.
@@ -178,9 +180,7 @@ async function readPage(medium: Medium, cursor: TopRatedCursor | null): Promise<
     );
   if (mediaError) throw mediaError;
 
-  const byId = new Map(
-    ((media ?? []) as unknown as MediaRow[]).map((row) => [row.id, row]),
-  );
+  const byId = new Map(((media ?? []) as unknown as MediaRow[]).map((row) => [row.id, row]));
 
   // The server's order is the total order and is preserved exactly: this walks the RPC's
   // rows, never the catalogue read's, which PostgREST returns in whatever order it likes.
@@ -251,4 +251,21 @@ export function useTopRated(userId: string, medium: Medium, enabled: boolean) {
     queryFn: ({ pageParam }) => readPage(medium, pageParam),
     getNextPageParam: (last) => last.next,
   });
+}
+
+/**
+ * Whether the wall may ask for its next page **at this moment**, read from the cache rather
+ * than from a render (L1e). For scroll handlers and effects, which can run with the previous
+ * render's flags; see `mayFetchNextNow`.
+ */
+export function useTopRatedMayFetchNow(userId: string, medium: Medium) {
+  const client = useQueryClient();
+  // Stable for a given wall, so an effect can depend on it without running every render.
+  return useCallback(
+    () =>
+      mayFetchNextNow(
+        client.getQueryState(topRatedKey(userId, medium)) as LivePagingState | undefined,
+      ),
+    [client, userId, medium],
+  );
 }

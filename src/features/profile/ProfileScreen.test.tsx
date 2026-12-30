@@ -1,13 +1,23 @@
+import { badgeFor } from '@/features/awards/badges';
 import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
 import { Share, StyleSheet, type TextStyle } from 'react-native';
 
 import { renderWithProviders } from '@/test-utils/render';
 import { theme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
+import { AVATAR_MEET } from '@/features/profile/ProfileCover';
 
 // Not colocated with the screen: everything under app/ is pulled into the bundle by
 // expo-router's require.context, which has no exclusion for test files. See
 // app-directory.test.ts.
 import ProfileScreen from '../../../app/(tabs)/profile';
+
+/** A profile heading as drawn: serif sentence case in the new layout (§68 A2), the label in the minimal one. */
+const asDrawn = (title: string) => (HONEY ? title : title.toUpperCase());
+/** §68 C: the owner's actions are text actions in sentence case in the new layout. */
+const SHARE = HONEY ? 'Share profile' : 'Share Profile';
+const TV_SHOWS = 'TV Shows';
+
 
 const mockTables: Record<string, unknown[]> = {};
 /**
@@ -217,6 +227,15 @@ jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({}),
 }));
 
+/**
+ * The status bar, as a stand-in (as `TitleScreen.test.tsx` does). The new layout's masthead
+ * mounts one, and React Native's keeps the id of the last update it scheduled in a static
+ * that outlives a test: scheduled under the streak test's fake timers, then cleared by the
+ * next test on real ones, that id leaves Node's immediate queue spinning and the suite
+ * never ends (R2, test-only). `Masthead.test.tsx` holds the bar itself.
+ */
+jest.mock('expo-status-bar', () => ({ StatusBar: () => null }));
+
 jest.mock('@/features/auth', () => ({
   useCurrentProfile: () => ({
     id: 'user-1',
@@ -333,7 +352,7 @@ describe('the profile controls', () => {
   it('leads with Share Profile', async () => {
     const view = await open();
 
-    await waitFor(() => expect(view.getByText('Share Profile')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(SHARE)).toBeTruthy());
     expect(view.queryByText('Edit Profile')).toBeNull();
   });
 
@@ -354,8 +373,8 @@ describe('the profile controls', () => {
     const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction' });
     const view = await open();
 
-    await waitFor(() => expect(view.getByText('Share Profile')).toBeTruthy());
-    await fireEvent.press(view.getByText('Share Profile'));
+    await waitFor(() => expect(view.getByText(SHARE)).toBeTruthy());
+    await fireEvent.press(view.getByText(SHARE));
 
     await waitFor(() => expect(share).toHaveBeenCalled());
     expect(share).toHaveBeenCalledWith({
@@ -457,7 +476,7 @@ describe('the stat row', () => {
     await waitFor(async () => expect(await stat(view, 'Movies')).toBe('3'));
     expect(await stat(view, 'Followers')).toBeDefined();
     expect(await stat(view, 'Following')).toBeDefined();
-    expect(await stat(view, 'TV Shows')).toBeDefined();
+    expect(await stat(view, TV_SHOWS)).toBeDefined();
     expect(view.queryByLabelText(/^Watchlist: /)).toBeNull();
     expect(view.queryByLabelText(/^Watched: /)).toBeNull();
   });
@@ -591,10 +610,17 @@ describe('recent activity', () => {
     const view = await open();
 
     await waitFor(() => expect(view.getAllByText(/Film number 5/)).toHaveLength(1));
-    // The sixth is on the page now. A first page is twenty, so all six fit in it.
-    expect(view.getAllByText(/Film number 0/)).toHaveLength(1);
     const drawn = renderedText(view.toJSON());
     expect(drawn.indexOf('Film number 5')).toBeLessThan(drawn.indexOf('Film number 4'));
+    if (HONEY) {
+      // The new layout (§65.2 #04): five rows here, newest first, and See all for the rest.
+      expect(view.queryByText(/Film number 0/)).toBeNull();
+      expect(drawn.indexOf('Film number 2')).toBeLessThan(drawn.indexOf('Film number 1'));
+      expect(view.getByLabelText('See all activity')).toBeTruthy();
+      return;
+    }
+    // The sixth is on the page now. A first page is twenty, so all six fit in it.
+    expect(view.getAllByText(/Film number 0/)).toHaveLength(1);
     expect(drawn.indexOf('Film number 1')).toBeLessThan(drawn.indexOf('Film number 0'));
   });
 
@@ -606,6 +632,13 @@ describe('recent activity', () => {
 
     const view = await open();
 
+    if (HONEY) {
+      // The new layout pages on the full activity screen, so the profile draws its rows and
+      // See all, and no end-of-list line of its own (§65.2 #04).
+      await waitFor(() => expect(view.getByLabelText('See all activity')).toBeTruthy());
+      expect(view.queryByText(/That’s the end of the list/)).toBeNull();
+      return;
+    }
     await waitFor(() => expect(view.getByText(/That’s the end of the list/)).toBeTruthy());
   });
 
@@ -902,12 +935,12 @@ describe('the shape of the page', () => {
       '@sai',
       'Films, mostly.',
       'Followers',
-      'Share Profile',
+      SHARE,
       // `bingd. Awards` was the second button in this row until 2026-09-06. It is a
       // section now and Invite friends took the slot — see `ProfileActions`.
       'Invite friends',
       // `SectionHeader` upper-cases, so both shelves are matched on what they render.
-      'YOUR 2026',
+      asDrawn('Your 2026'),
       'bingd AWARDS',
       // Top ranked’s empty state, which is its only marker on an empty account.
       'Nothing ranked yet',
@@ -946,8 +979,8 @@ describe('the shape of the page', () => {
 
       const view = await open();
 
-      await waitFor(() => expect(view.getByText(/🔥 1 week streak/)).toBeTruthy());
-      const found = positions(view, ['YOUR 2026', '🔥', 'bingd AWARDS']);
+      await waitFor(() => expect(view.getByText(HONEY ? /^1 week streak/ : /🔥 1 week streak/)).toBeTruthy());
+      const found = positions(view, [asDrawn('Your 2026'), HONEY ? '1 week streak' : '🔥', 'bingd AWARDS']);
       for (const piece of found)
         expect([piece.want, piece.at >= 0]).toEqual([piece.want, true]);
       const order = found.map((piece) => piece.at);
@@ -975,12 +1008,18 @@ describe('the shape of the page', () => {
     ];
 
     const view = await open();
-    await waitFor(() => expect(view.getByText('WATCHLIST')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(asDrawn('Watchlist'))).toBeTruthy());
 
     // `SectionHeader` upper-cases, so these are the headings as they appear in the tree.
-    const found = positions(view, ['TOP RANKED', 'WATCHLIST', 'RECENT ACTIVITY']);
+    const found = positions(view, [asDrawn('Top ranked'), asDrawn('Watchlist'), asDrawn('Recent activity')]);
     for (const piece of found) expect([piece.want, piece.at >= 0]).toEqual([piece.want, true]);
     const [top, watchlist, activity] = found.map((piece) => piece.at);
+    if (HONEY) {
+      // §65.2 #04 in the new layout: Top ranked → Recent activity → Watchlist.
+      expect(top).toBeLessThan(activity!);
+      expect(activity!).toBeLessThan(watchlist!);
+      return;
+    }
     expect(top).toBeLessThan(watchlist!);
     expect(watchlist!).toBeLessThan(activity!);
   });
@@ -990,8 +1029,8 @@ describe('the shape of the page', () => {
     // section. On somebody else's profile this is also the privacy behaviour — see
     // `ProfileWatchlist.test.tsx`.
     const view = await open();
-    await waitFor(() => expect(view.getByText('TOP RANKED')).toBeTruthy());
-    expect(view.queryByText('WATCHLIST')).toBeNull();
+    await waitFor(() => expect(view.getByText(asDrawn('Top ranked'))).toBeTruthy());
+    expect(view.queryByText(asDrawn('Watchlist'))).toBeNull();
   });
 
   it('keeps the bio out of the name column, where it used to wrap early', async () => {
@@ -1053,12 +1092,12 @@ describe('an award in Recent activity', () => {
 
     await waitFor(() => expect(view.getByText(/Spark/)).toBeTruthy());
 
-    // `boom-club-spark` is one of the thirty tiers still standing in with an emoji
-    // (`badges.ts`). The glyph is the proof that the badge table was consulted at all —
-    // before the fix this row drew `MissingArtwork` and there was no ✨ anywhere on the
-    // page. `ActivityLead.test.tsx` asserts the other half: that no award row can fall
-    // back to an initial.
-    expect(renderedText(view.toJSON())).toContain('✨');
+    if (HONEY) {
+      expect(badgeFor('boom-club', 'spark').kind).toBe('art');
+      expect(renderedText(view.toJSON())).not.toContain('✨');
+    } else {
+      expect(renderedText(view.toJSON())).toContain('✨');
+    }
   });
 
   it('keeps the sentence, the timestamp and the comment control it already had', async () => {
@@ -1069,7 +1108,8 @@ describe('an award in Recent activity', () => {
     mockTables.feed_events = [awardActivity()];
     const view = await open();
 
-    await waitFor(() => expect(view.getByText(/earned the/)).toBeTruthy());
+    // §68 C: on the actor's own page the row names the act alone ("Earned the …").
+    await waitFor(() => expect(view.getByText(/earned the/i)).toBeTruthy());
     expect(view.getByText(/Spark/)).toBeTruthy();
     expect(view.getByLabelText(/Comment on Sai's activity/)).toBeTruthy();
     expect(renderedText(view.toJSON())).toContain('2026');
@@ -1151,19 +1191,22 @@ describe('the Profile headings', () => {
       },
     ];
     const view = await open();
-    await waitFor(() => expect(view.getByText('WATCHLIST')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(asDrawn('Watchlist'))).toBeTruthy());
 
     // bingd AWARDS is stubbed in this file (see the mock above), so here it is the size
     // the tab asks for; `ProfileAwards.test.tsx` asserts the section draws it at that size.
     expect(view.getByTestId('awards-heading-large')).toBeTruthy();
 
-    const headings = [/^YOUR \d{4}$/, 'TOP RANKED', 'WATCHLIST', 'LISTS', 'RECENT ACTIVITY'];
+    const headings = [(HONEY ? /^Your \d{4}$/ : /^YOUR \d{4}$/), asDrawn('Top ranked'), asDrawn('Watchlist'), asDrawn('Lists'), asDrawn('Recent activity')];
     const sizes = headings.map((heading) => {
       const style = StyleSheet.flatten(view.getByText(heading).props.style) as TextStyle | undefined;
       return [String(heading), style?.fontSize];
     });
     expect(sizes).toEqual(
-      headings.map((heading) => [String(heading), theme.typography.sectionHeading.fontSize]),
+      headings.map((heading) => [
+        String(heading),
+        (HONEY ? theme.typography.title2 : theme.typography.sectionHeading).fontSize,
+      ]),
     );
   });
 });
@@ -1175,6 +1218,28 @@ describe('the Profile headings', () => {
 describe('the profile card', () => {
   it('holds the identity, the stats and the centred actions on one raised surface', async () => {
     const view = await open();
+    if (HONEY) {
+      // §68 C, BI3: no card. The identity is on the page: the name leads at the left, level
+      // with the photo, which alone meets the cover at the right; one rule above the stats and
+      // one above two text actions. Editing lives in Settings, so no Edit profile here.
+      expect(view.queryByTestId('profile-card')).toBeNull();
+      const identity = view.getByTestId('profile-identity');
+      const flat = StyleSheet.flatten(identity.props.style);
+      expect(flat.backgroundColor).toBeUndefined();
+      expect(flat.borderWidth).toBeUndefined();
+      const top = within(identity).getByTestId('profile-identity-row');
+      expect(StyleSheet.flatten(top.props.style).marginTop).toBe(-AVATAR_MEET);
+      const [lead, trail] = top.children as unknown as Parameters<typeof within>[0][];
+      expect(within(lead!).getByTestId('profile-name')).toBeTruthy();
+      expect(within(trail!).getByTestId('profile-avatar-ring')).toBeTruthy();
+      expect(within(top).queryByRole('button', { name: 'Edit profile' })).toBeNull();
+      expect(within(identity).getByText('@sai')).toBeTruthy();
+      expect(within(identity).getAllByTestId('profile-rule')).toHaveLength(2);
+      const actions = within(identity).getByTestId('profile-actions-text');
+      expect(within(actions).getByRole('button', { name: 'Share profile' })).toBeTruthy();
+      expect(within(actions).getByRole('button', { name: 'Invite friends' })).toBeTruthy();
+      return;
+    }
     const card = view.getByTestId('profile-card');
     const style = StyleSheet.flatten(card.props.style);
     expect(style.backgroundColor).toBeDefined();

@@ -1,9 +1,13 @@
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 
 import { CATEGORY_NAME, type RankingCategory } from '@/features/collection/use-collection';
 import { posterUri } from '@/lib/images';
 import { Poster, ScoreBadge, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
+
+import { useCount, type CountUpLedger } from './count-up';
 
 /**
  * **What you just ranked** — the payoff both ranking sources end on (founder,
@@ -54,7 +58,9 @@ export function placeLabel(position: number | null | undefined, medium: RankingC
  * The ranking a grouped sitting's "N more" sheet reads, from the kind of title it shows:
  * a film, a season, or (20261114000100) a whole show, each in its own pool.
  */
-export const batchMedium = (kind: 'movie' | 'season' | 'series' | null | undefined): RankingCategory =>
+export const batchMedium = (
+  kind: 'movie' | 'season' | 'series' | null | undefined,
+): RankingCategory =>
   kind === 'season' ? 'tv_seasons' : kind === 'series' ? 'tv_shows' : 'movies';
 
 /** The server's band name, only when it is one the badge can speak aloud. */
@@ -65,17 +71,29 @@ function bucketOf(bucket: string | null | undefined) {
 export function RankedSummaryRow({
   title,
   medium,
+  countUp,
 }: {
   title: RankedSummaryTitle;
   medium: RankingCategory;
+  /**
+   * The sitting's record of what has counted, from the screen that ran it. Only a
+   * completion summary passes one: a row in the Feed's batch sheet is somebody's
+   * standing, not a score just earned, and never counts.
+   */
+  countUp?: CountUpLedger;
 }) {
+  const styles = useStyles();
   const place = placeLabel(title.position, medium);
 
   return (
     <View style={styles.row} accessible accessibilityRole="text" testID="ranked-summary-row">
-      <Poster uri={posterUri(title.posterPath ?? null, 'card')} title={title.title} size="row" />
+      <Poster
+        uri={posterUri(title.posterPath ?? null, 'card')}
+        title={title.title}
+        size="row"
+      />
       <View style={styles.rowText}>
-        <Text variant="callout" numberOfLines={2}>
+        <Text variant="headline">
           {title.title}
         </Text>
         {place ? (
@@ -85,8 +103,60 @@ export function RankedSummaryRow({
         ) : null}
       </View>
       {typeof title.score === 'number' ? (
-        <ScoreBadge score={title.score} bucket={bucketOf(title.bucket)} size="sm" />
+        HONEY && countUp ? (
+          <EarnedScore
+            id={title.mediaItemId}
+            score={title.score}
+            bucket={bucketOf(title.bucket)}
+            ledger={countUp}
+          />
+        ) : (
+          <ScoreBadge score={title.score} bucket={bucketOf(title.bucket)} size="sm" />
+        )
       ) : null}
+    </View>
+  );
+}
+
+/**
+ * **A newly earned score counts up from 0.0, once** (§65.2 #05; new layout only).
+ *
+ * Once per title per sitting: whether it counts is settled when its badge first appears
+ * and written to the sitting's ledger, so a second summary (Keep ranking, the next
+ * checkpoint) or a later move shows the score as it stands. Reduced motion shows the
+ * score and nothing else (count-up.ts).
+ */
+function EarnedScore({
+  id,
+  score,
+  bucket,
+  ledger,
+}: {
+  id: string;
+  score: number;
+  bucket: ReturnType<typeof bucketOf>;
+  ledger: CountUpLedger;
+}) {
+  const [counts] = useState(() => !ledger.has(id));
+  useEffect(() => {
+    ledger.add(id);
+  }, [ledger, id]);
+  if (!counts) return <ScoreBadge score={score} bucket={bucket} size="sm" />;
+  return <CountingScore score={score} bucket={bucket} />;
+}
+
+function CountingScore({
+  score,
+  bucket,
+}: {
+  score: number;
+  bucket: ReturnType<typeof bucketOf>;
+}) {
+  const styles = useStyles();
+  const { value, ready } = useCount(score, 0);
+  return (
+    <View style={!ready && styles.countWaiting} testID="ranked-summary-count">
+      <ScoreBadge score={score} shown={value} bucket={bucket} size="sm" />
     </View>
   );
 }
@@ -114,6 +184,7 @@ export function RankedSummary({
   actions,
   standing = 'settled',
   onRetry,
+  countUp,
 }: {
   heading: string;
   titles: readonly RankedSummaryTitle[];
@@ -129,7 +200,11 @@ export function RankedSummary({
    */
   standing?: 'settling' | 'settled' | 'failed';
   onRetry?: () => void;
+  /** Newly earned scores count up from 0.0 in the new layout (`EarnedScore`). */
+  countUp?: CountUpLedger;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <View style={styles.screen}>
       <ScrollView
@@ -138,7 +213,7 @@ export function RankedSummary({
         // A long sitting is the case this exists for, so the indicator is worth having.
         showsVerticalScrollIndicator
       >
-        <Text variant="title2" accessibilityRole="header">
+        <Text variant="title2" heading="page" accessibilityRole="header">
           {heading}
         </Text>
         {standing === 'settling' ? (
@@ -153,9 +228,16 @@ export function RankedSummary({
           </View>
         ) : (
           <View style={styles.rows}>
-            {titles.map((title) => (
-              <RankedSummaryRow key={title.mediaItemId} title={title} medium={medium} />
-            ))}
+            {[...titles]
+              .sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity))
+              .map((title) => (
+                <RankedSummaryRow
+                  key={title.mediaItemId}
+                  title={title}
+                  medium={medium}
+                  countUp={countUp}
+                />
+              ))}
           </View>
         )}
         {standing === 'failed' ? (
@@ -185,8 +267,10 @@ export function RankedSummary({
 export const rankedHeading = (count: number, verb: 'ranked' | 'checked') =>
   count === 1 ? `1 title ${verb}` : `${count} titles ${verb}`;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   screen: { flex: 1 },
+  // Laid out but not drawn until the reduced-motion answer is in, so nothing flashes 0.0.
+  countWaiting: { opacity: 0 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -216,7 +300,7 @@ const styles = StyleSheet.create({
     paddingTop: theme.space[2],
     paddingBottom: theme.space[3],
   },
-});
+}));
 
 /**
  * **The session header, with Done where the close button was** (founder addendum,
@@ -251,6 +335,7 @@ export function SessionHeader({
    */
   onDone?: () => void;
 }) {
+  const styles = useStyles();
   return (
     <View style={styles.header}>
       <Text variant="headline" accessibilityRole="header" style={styles.headerTitle}>
@@ -258,18 +343,18 @@ export function SessionHeader({
       </Text>
       {progress}
       {onDone ? (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Done"
-        accessibilityHint="Ends this sitting and shows what you ranked"
-        hitSlop={theme.space[3]}
-        onPress={onDone}
-        style={({ pressed }) => (pressed ? styles.pressed : undefined)}
-      >
-        <Text variant="callout" style={styles.done}>
-          Done
-        </Text>
-      </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Done"
+          accessibilityHint="Ends this sitting and shows what you ranked"
+          hitSlop={theme.space[3]}
+          onPress={onDone}
+          style={({ pressed }) => (pressed ? styles.pressed : undefined)}
+        >
+          <Text variant="callout" style={styles.done}>
+            Done
+          </Text>
+        </Pressable>
       ) : null}
     </View>
   );

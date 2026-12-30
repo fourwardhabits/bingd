@@ -1,9 +1,18 @@
+import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import {
+  Platform,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 
-import { theme } from '../tokens';
+import { createThemedStyles, ThemeContext, useTheme, wineSurfaceTheme } from '../tokens';
 import { BrandLockup, LOCKUP_TOP_MARGIN } from './BrandLockup';
+import { BrandMark } from './BrandMark';
+import { HONEY } from '../tokens/wine';
 import { Text } from './Text';
 
 export type AppHeaderProps = {
@@ -43,12 +52,54 @@ export type AppHeaderProps = {
  * - Profile: the Settings gear alone. Its second bell went; notifications stay on Feed.
  * - Search: nothing.
  *
- * Pushed screens use `Stack.Screen`'s own header and never this component, so nothing
- * here can displace a Back control.
+ * Pushed screens reuse the masthead with a back chevron and contextual actions.
  */
-export function AppHeader({ right, notifications, settings, back }: AppHeaderProps) {
+/**
+ * **On the deep masthead in the new layout** (§68, Suraj's U4 review, site v9): the header
+ * draws on maroon in Light and in Dark, inside the masthead's own dark theme, so the
+ * cream E1 with a tan period, the bell, its count and a Movies | TV switch all take their on-dark
+ * colours (cream accents in Light, Honey in Dark). The minimal layout is unchanged.
+ */
+export function AppHeader(props: AppHeaderProps) {
+  const page = useTheme();
+  if (!HONEY) return <AppHeaderBody {...props} />;
   return (
-    <View style={styles.wrap} accessibilityRole="header" testID="app-header">
+    <ThemeContext.Provider value={wineSurfaceTheme('masthead', page.scheme)}>
+      <AppHeaderBody {...props} />
+    </ThemeContext.Provider>
+  );
+}
+
+function AppHeaderBody({ right, notifications, settings, back }: AppHeaderProps) {
+  const theme = useTheme();
+  const styles = useStyles();
+  // Honey: symbol only below 390pt at 1.5x text or more, where the web sweep found the switch
+  // wrapping (320pt at 1.6x/2x, 360pt at 1.8x/2x, 375pt at 2x); the same rule on every tab,
+  // the name at ordinary scales, and the row's own wrap still catches anything else.
+  const { width, fontScale } = useWindowDimensions();
+  const compact = HONEY && width < COMPACT_BELOW_WIDTH && fontScale >= COMPACT_FROM_SCALE;
+  const brand = !HONEY ? (
+    <BrandLockup size="sm" />
+  ) : compact ? (
+    <View accessible accessibilityLabel="bingd." testID="app-header-symbol">
+      <BrandMark size="sm" decorative />
+    </View>
+  ) : (
+    <Image
+      source={require('../../../assets/brand/e1-header.svg')}
+      style={styles.lockup}
+      contentFit="contain"
+      accessible
+      accessibilityLabel="bingd."
+      testID="app-header-lockup"
+    />
+  );
+  return (
+    <View
+      style={[styles.wrap, HONEY && styles.masthead]}
+      accessibilityRole="header"
+      testID="app-header"
+    >
       {back ? (
         <View style={styles.left}>
           <Pressable
@@ -60,10 +111,10 @@ export function AppHeader({ right, notifications, settings, back }: AppHeaderPro
           >
             <Ionicons name="chevron-back" size={theme.layout.icon.md} color={theme.text.primary} />
           </Pressable>
-          <BrandLockup size="sm" />
+          <>{brand}</>
         </View>
       ) : (
-        <BrandLockup size="sm" />
+        <>{brand}</>
       )}
       <View style={styles.right}>
         {settings ? (
@@ -72,7 +123,7 @@ export function AppHeader({ right, notifications, settings, back }: AppHeaderPro
             accessibilityLabel="Settings"
             onPress={settings.onPress}
             hitSlop={theme.space[3]}
-            style={({ pressed }) => [styles.bell, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.bell,HONEY && {alignItems:'center',justifyContent:'center'},pressed && styles.pressed]}
           >
             <Ionicons
               name="settings-outline"
@@ -115,11 +166,8 @@ export function AppHeader({ right, notifications, settings, back }: AppHeaderPro
             ) : null}
           </Pressable>
         ) : null}
-        {/* On the logo's centre line, not the row's (founder, nav cohesion sprint,
-            2026-11-06). The lockup carries a top margin, so a centred row puts the
-            mark half that margin below the switch's centre. A transform, so the header's
-            height and every touch target stay where they were. Collection and For You. */}
-        {right ? <View style={styles.rightSlot}>{right}</View> : null}
+        {/* Only the legacy text lockup has an optical top margin. */}
+        {right ? <View style={HONEY ? undefined : styles.rightSlot}>{right}</View> : null}
       </View>
     </View>
   );
@@ -139,6 +187,8 @@ export function AppHeader({ right, notifications, settings, back }: AppHeaderPro
  * The bell is centred in it and its hit area (`hitSlop`) is unchanged.
  */
 const ACTIONS_HEIGHT = 34;
+const COMPACT_BELOW_WIDTH = 390;
+const COMPACT_FROM_SCALE = 1.5;
 /**
  * **The right side's box is a full 44pt, and still takes 34pt of the row.**
  *
@@ -150,11 +200,12 @@ const ACTIONS_HEIGHT = 34;
  * rather than a fixed height, so a switch grown by a large system text size enlarges the
  * header instead of being cut.
  */
-const ACTIONS_BOX = 44;
+// Honey on Android: 48dp, bleeding 7 each way, so the row still takes 34.
+const ACTIONS_BOX = HONEY && Platform.OS === 'android' ? 48 : 44;
 const ACTIONS_BLEED = (ACTIONS_BOX - ACTIONS_HEIGHT) / 2;
 
-const styles = StyleSheet.create({
-  left: { flexDirection: 'row', alignItems: 'center' },
+const useStyles = createThemedStyles((theme) => ({
+  left: { flexDirection: 'row', alignItems: 'center', ...(HONEY && { marginVertical: -(theme.layout.minTapTarget - ACTIONS_HEIGHT) / 2 }) },
   // The glyph's own edge on the gutter: the 44pt cell reaches 10pt past it to the left.
   back: {
     width: theme.layout.minTapTarget,
@@ -164,23 +215,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   /**
-   * **4pt more below the logo, and the same above it** (founder final polish, 2026-11-04).
-   *
-   * Only the bottom grew: the top inset is what keeps the logo clear of the Android
-   * status bar, so the bar breathes below its content rather than moving it up.
-   */
-  /**
    * **Wraps, and only when it must** (independent review, UI cohesion pass, 2026-11-06).
    * Movies | TV beside the lockup fits every phone at ordinary text sizes; at the largest
    * system sizes on a 320–360pt phone the two together are wider than the row. The right
    * side then moves to a line of its own, still right-aligned and wholly inside the header,
    * rather than overlapping the logo or leaving part of a target outside its parent.
    */
+  masthead: { backgroundColor: theme.surface.base },
   wrap: {
     minHeight: theme.layout.control.headerHeight,
     paddingHorizontal: theme.layout.gutter,
-    paddingTop: theme.space[2],
-    paddingBottom: theme.space[2] + theme.space[1],
+    paddingVertical: HONEY ? theme.space[2] + theme.space[1] / 2 : undefined,
+    ...(!HONEY && { paddingTop: theme.space[2], paddingBottom: theme.space[2] + theme.space[1] }),
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
@@ -203,6 +249,8 @@ const styles = StyleSheet.create({
     gap: theme.space[2],
   },
   bell: { padding: theme.space[1] },
+  // 90% of the 114 pt review mark, on the same centre as the right actions.
+  lockup: { width: 103, height: 24.6, flexShrink: 0 },
   rightSlot: { transform: [{ translateY: LOCKUP_TOP_MARGIN / 2 }] },
   /**
    * Parchment carrying Maroon, outlined in it — the founder's correction, and the
@@ -230,4 +278,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pressed: { opacity: 0.7 },
-});
+}));

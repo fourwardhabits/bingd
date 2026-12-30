@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { theme } from '../tokens';
+import { theme, useTheme } from '../tokens';
 import { Text } from './Text';
 
 export type ReactionControlProps = {
@@ -223,6 +223,7 @@ function ReactionGlyph({
   filled?: boolean;
   color?: string;
 }) {
+  const theme = useTheme();
   if (glyph) {
     return (
       <Text variant="caption" allowFontScaling={false} style={styles.emoji}>

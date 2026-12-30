@@ -4,7 +4,12 @@ import { Animated, Pressable, StyleSheet, View, useWindowDimensions } from 'reac
 import { Text } from '@/ui/components';
 import { hapticSelection } from '@/ui/haptics';
 import { usePressScale, usePulse } from '@/ui/press';
-import { brand, paperAlpha, theme } from '@/ui/tokens';
+import { brand, paperAlpha, theme, createThemedStyles, useTheme } from '@/ui/tokens';
+import { WORD_EM } from '@/ui/reflow';
+import { HONEY } from '@/ui/tokens/wine';
+
+import { useAccentColour } from '../title-accent/blend';
+import type { TitleAccent } from '../title-accent/pair';
 
 /**
  * The icon controls' own width; `hitSlop` makes up the rest of the 44pt target.
@@ -185,7 +190,42 @@ export type RankAction = {
    * enough for it; the original page's narrow identity column keeps its ceiling.
    */
   unclamped?: boolean;
+  /**
+   * **The broad filled pill** (§68, checkpoint 3 review, site v9 Title; new layout only).
+   * Rank, or Log rewatch once ranked, takes the row as one filled pill, 44pt tall and fully
+   * rounded, and the bookmark, Recommend and ⋯ follow it in their own 44pt boxes. The label,
+   * handlers and every action are the ones the page already passes. Where the label would
+   * not fit beside the icons at this width and text size, the pill takes the whole row and
+   * the icons follow on the next, so the label is never cut.
+   */
+  broad?: boolean;
 };
+
+/** The broad pill's drawn label size and the row it shares (§68 D3; the study's 19pt body). */
+const BROAD_LABEL_SIZE = 17;
+const BROAD_INSET = 19;
+
+/**
+ * Whether the broad pill's label, at its own capped text size, fits beside the icons on one
+ * row (estimated wide, as the app's other reflow rules are): the icon, its gap and the pill's
+ * padding, against the row less the 44pt icon boxes and their gaps.
+ */
+export function broadPillFits({
+  label,
+  width,
+  fontScale,
+  icons,
+}: {
+  label: string;
+  width: number;
+  fontScale: number;
+  icons: number;
+}): boolean {
+  const drawn = BROAD_LABEL_SIZE * Math.min(Math.max(fontScale, 1), RANK_LABEL_MAX_SCALE);
+  const pill = [...label].length * WORD_EM * drawn + 18 + 8 + 32;
+  const room = width - BROAD_INSET * 2 - icons * (44 + 4);
+  return pill <= room;
+}
 
 export type IconAction = {
   accessibilityLabel: string;
@@ -220,6 +260,16 @@ export type TitleActionsProps = {
    * controls draw in Parchment. Nothing else about them changes.
    */
   tone?: 'paper' | 'artwork';
+  /**
+   * **The title's artwork accent** (§65.4.5), on the page tone only: Rank's fill, or Log
+   * rewatch's outline, label and mark. Nothing else in the cluster takes it. Null, the
+   * theme's own action colour, as before.
+   */
+  iconInk?:string;
+  accent?: TitleAccent | null;
+  /** The accent arrived after the first frame, so it blends in (`useAccentStep`). */
+  accentAnimate?: boolean;
+  neutralPending?: boolean;
 };
 
 /**
@@ -280,14 +330,32 @@ export type TitleActionsProps = {
  * Ranked draws outlined — it is a fact you may edit. That pair is the app's standing
  * button hierarchy (design-system.md §8) and is unchanged from before this redesign.
  */
+/**
+ * **A pressed control stays readable** (C17, new layout).
+ *
+ * The press dims the whole control, so its label and fill blend toward the page together.
+ * At 0.7 that took Light Rank to 3.60:1 (#F5EBDD on #773744 over #FBF8F4), Light Log
+ * rewatch to 4.04 and Dark Log rewatch to 4.42. At 0.9 the worst state is 5.05 (the
+ * Light secondary glyph, against 3:1 for a glyph) and every label is above 5.8, with the
+ * theme's own colours, so a title with no artwork accent (first render, no hero, accents
+ * off, grey art) is covered. The press scale still answers the thumb. The minimal layout
+ * keeps its 0.7.
+ */
+export const TITLE_ACTION_PRESSED_OPACITY = 0.9;
+
 export function TitleActions({
   rank,
   save,
   recommend = null,
   more,
   tone = 'paper',
+  iconInk, accent = null,
+  accentAnimate = false,
+  neutralPending = false,
 }: TitleActionsProps) {
-  const { fontScale } = useWindowDimensions();
+  const theme = useTheme();
+  const styles = useStyles();
+  const { fontScale, width: screenWidth } = useWindowDimensions();
   /**
    * **The page's primary act gives under a thumb** (founder premium pass, 2026-09-08).
    *
@@ -298,11 +366,39 @@ export function TitleActions({
    */
   const rankPress = usePressScale();
   const onArtwork = tone === 'artwork';
+  const pressedStyle = HONEY ? styles.pressedReadable : styles.pressed;
+  const accentColour = useAccentColour(
+    theme.semantic.action,
+    onArtwork ? null : (accent?.fill ?? null),
+    accentAnimate,
+  );
+  const ranked = Boolean(rank?.ranked);
+  const broad = Boolean(rank?.broad);
+  const broadRow =
+    broad &&
+    !broadPillFits({
+      label: rank?.label ?? (ranked ? 'Ranked' : 'Rank'),
+      width: screenWidth,
+      fontScale,
+      icons: recommend ? 3 : 2,
+    });
 
   return (
-    <View testID="title-actions" style={styles.cluster}>
+    <View
+      testID="title-actions"
+      pointerEvents={neutralPending && broad ? 'none' : 'auto'}
+      style={[styles.cluster, broadRow && styles.clusterWrapped, neutralPending && broad && { opacity: 0 }]}
+    >
       {rank ? (
-        <Animated.View style={[styles.rankWrap, rankPress.pressStyle]}>
+        <Animated.View
+          testID={broad ? 'title-action-rank-wrap' : undefined}
+          style={[
+            styles.rankWrap,
+            broad && styles.rankWrapBroad,
+            broadRow && styles.rankWrapRow,
+            rankPress.pressStyle,
+          ]}
+        >
           <Pressable
             testID={rank.ranked ? 'title-action-ranked' : 'title-action-rank'}
             accessibilityRole="button"
@@ -314,25 +410,52 @@ export function TitleActions({
             onPressOut={rankPress.onPressOut}
             // The filled Rank is drawn short and takes the slop that returns it to 44pt; the
             // compact rewatch keeps its own; the outlined Ranked is drawn at 44 and needs none.
-            hitSlop={rank.compact ? { top: 4, bottom: 4 } : !rank.ranked ? RANK_SLOP : undefined}
-            style={({ pressed }) => [
-              styles.rank,
-              rank.ranked ? (onArtwork ? styles.rankedOnArtwork : styles.ranked) : styles.unranked,
-              // On the artwork the label is never truncated: the icons wrap instead.
-              (onArtwork || rank.unclamped) && styles.rankOnArtwork,
-              rank.compact && styles.rankCompact,
-              pressed && styles.pressed,
-            ]}
+            hitSlop={
+              broad
+                ? undefined
+                : rank.compact
+                  ? { top: 4, bottom: 4 }
+                  : !rank.ranked
+                    ? RANK_SLOP
+                    : undefined
+            }
+            style={({ pressed }) =>
+              broad
+                ? // Filled whether ranked or not: the page's one primary act (site v9). The
+                  // artwork accent, when on, fills it exactly as it fills Rank.
+                  [
+                    styles.rank,
+                    styles.rankBroad,
+                    { backgroundColor: accentColour ?? (neutralPending ? theme.text.primary : theme.semantic.action) },
+                    pressed && pressedStyle,
+                  ]
+                : [
+                    styles.rank,
+                    rank.ranked
+                      ? onArtwork
+                        ? styles.rankedOnArtwork
+                        : styles.ranked
+                      : styles.unranked,
+                    // On the artwork the label is never truncated: the icons wrap instead.
+                    (onArtwork || rank.unclamped) && styles.rankOnArtwork,
+                    rank.compact && styles.rankCompact,
+                    accentColour &&
+                      (ranked ? { borderColor: accentColour } : { backgroundColor: accentColour }),
+                    pressed && pressedStyle,
+                  ]
+            }
           >
             <Ionicons
               name={rank.icon ?? (rank.ranked ? 'checkmark-circle' : 'star-outline')}
               size={theme.layout.icon.sm}
               color={
-                rank.ranked
-                  ? onArtwork
-                    ? brand.parchment
-                    : theme.semantic.action
-                  : theme.semantic.actionText
+                broad
+                  ? theme.semantic.actionText
+                  : rank.ranked
+                    ? onArtwork
+                      ? brand.parchment
+                      : (accentColour ?? theme.semantic.action)
+                    : theme.semantic.actionText
               }
             />
             {/* One line, always, and never cut: past `RANK_LABEL_MAX_SCALE` the word fits
@@ -340,14 +463,22 @@ export function TitleActions({
               that has changed shape rather than a label that has grown, and a wrapped
               cluster is two rows where the founder asked for one. */}
             <Text
-              variant={rank.compact ? 'subhead' : 'headline'}
+              variant={rank.compact && !broad ? 'subhead' : 'headline'}
               numberOfLines={1}
               adjustsFontSizeToFit
               minimumFontScale={rankLabelMinimumScale(fontScale)}
               maxFontSizeMultiplier={RANK_LABEL_MAX_SCALE}
-              style={styles.rankLabel}
+              style={
+                broad
+                  ? styles.rankLabel
+                  : rank.ranked && onArtwork
+                    ? [styles.rankLabel, { color: brand.parchment }]
+                    : rank.ranked && accentColour
+                      ? [styles.rankLabel, { color: accentColour }]
+                      : styles.rankLabel
+              }
               testID="title-action-rank-label"
-              tone={rank.ranked && !onArtwork ? 'action' : 'inverse'}
+              tone={broad ? 'inverse' : rank.ranked && !onArtwork ? 'action' : 'inverse'}
             >
               {rank.label ?? (rank.ranked ? 'Ranked' : 'Rank')}
             </Text>
@@ -355,24 +486,27 @@ export function TitleActions({
         </Animated.View>
       ) : null}
 
-      <IconControl
+      <IconControl ink={iconInk}
         onArtwork={onArtwork}
+        broad={broad}
         testID="title-action-save"
         icon={save.selected ? 'bookmark' : 'bookmark-outline'}
         action={save}
       />
 
       {recommend ? (
-        <IconControl
+        <IconControl ink={iconInk}
           onArtwork={onArtwork}
+          broad={broad}
           testID="title-action-recommend"
           icon="paper-plane-outline"
           action={recommend}
         />
       ) : null}
 
-      <IconControl
+      <IconControl ink={iconInk}
         onArtwork={onArtwork}
+        broad={broad}
         testID="title-action-more"
         icon="ellipsis-horizontal"
         action={more}
@@ -389,19 +523,26 @@ export function TitleActions({
  * button: overlapping slop between neighbours is how a press lands on the wrong one.
  */
 function IconControl({
+  ink,
   testID,
   icon,
   action,
   pulse = true,
   onArtwork = false,
+  broad = false,
 }: {
+  ink?:string;
   onArtwork?: boolean;
+  /** Beside the broad pill: a full 44pt box, so neighbours need no overlapping slop. */
+  broad?: boolean;
   testID: string;
   icon: React.ComponentProps<typeof Ionicons>['name'];
   action: IconAction;
   /** Whether a press that turns the control on pulses. False for the ⋯, which opens a menu. */
   pulse?: boolean;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   const press = usePressScale({ enabled: !action.disabled });
   const pop = usePulse();
 
@@ -437,8 +578,12 @@ function IconControl({
         disabled={action.disabled}
         onPressIn={press.onPressIn}
         onPressOut={press.onPressOut}
-        hitSlop={{ left: 6, right: 6 }}
-        style={({ pressed }) => [styles.icon, pressed && styles.pressed]}
+        hitSlop={broad ? undefined : { left: 6, right: 6 }}
+        style={({ pressed }) => [
+          styles.icon,
+          broad && styles.iconBroad,
+          pressed && (HONEY ? styles.pressedReadable : styles.pressed),
+        ]}
       >
         <Animated.View style={pop.pulseStyle}>
           <Ionicons
@@ -449,9 +594,7 @@ function IconControl({
             color={
               onArtwork
                 ? brand.parchment
-                : action.selected
-                  ? theme.semantic.action
-                  : theme.text.secondary
+                : ink ?? (action.selected ? theme.semantic.action : theme.text.secondary)
             }
           />
         </Animated.View>
@@ -460,7 +603,7 @@ function IconControl({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   /**
    * One left-aligned group inside the identity column.
    *
@@ -543,6 +686,18 @@ const styles = StyleSheet.create({
   rankLabel: { flexShrink: 1 },
   /** The press-scale wrapper gives width back with the control inside it. */
   rankWrap: { flexShrink: 1, minWidth: 0 },
+  /** The broad pill: it takes what the icons leave, at 44pt, fully rounded (site v9). */
+  rankWrapBroad: { flexGrow: 1 },
+  /** At a large text size: the pill on its own row, the icons on the next. */
+  rankWrapRow: { flexBasis: '100%' },
+  clusterWrapped: { flexWrap: 'wrap', rowGap: theme.space[2] },
+  rankBroad: {
+    maxWidth: '100%',
+    minHeight: theme.layout.minTapTarget,
+    borderRadius: theme.radius.full,
+    paddingHorizontal: theme.space[4],
+    marginRight: 0,
+  },
   rankCompact: {
     minHeight: theme.layout.minTapTarget - 8,
     paddingHorizontal: theme.space[2] + 2,
@@ -555,5 +710,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  iconBroad: { width: theme.layout.minTapTarget },
   pressed: { opacity: 0.7 },
-});
+  pressedReadable: { opacity: TITLE_ACTION_PRESSED_OPACITY },
+}));

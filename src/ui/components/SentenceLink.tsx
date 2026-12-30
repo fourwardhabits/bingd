@@ -1,6 +1,6 @@
-import { Platform, StyleSheet } from 'react-native';
+import { Platform } from 'react-native';
 
-import { fontFamily, theme } from '../tokens';
+import { fontFamily, createThemedStyles } from '../tokens';
 import { Text, type TextProps } from './Text';
 
 export type SentenceLinkProps = {
@@ -31,6 +31,7 @@ export function SentenceLink({
   accessibilityLabel,
   testID,
 }: SentenceLinkProps) {
+  const styles = useStyles();
   return (
     <Text
       variant="subhead"
@@ -110,6 +111,6 @@ export function companionNames(names: string[]) {
   return `${names[0]} and ${othersLabel(names.length - 1)}`;
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   link: { fontFamily: fontFamily.sansSemibold, color: theme.text.primary },
-});
+}));

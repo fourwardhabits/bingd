@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 
 import { errorLineFor, recordRenderError } from '@/lib/render-errors';
 
-import { theme } from '../tokens';
+import { createThemedStyles } from '../tokens';
 import { Button } from './Button';
 import { Text } from './Text';
 
@@ -42,6 +42,7 @@ export type ScreenErrorProps = {
  * report that says "the title page crashed" and one that names the exception.
  */
 export function ScreenError({ error, retry }: ScreenErrorProps) {
+  const styles = useStyles();
   /**
    * Reported from an effect rather than from a `componentDidCatch`, because the catching
    * is the router's and this is only the view it renders. The effect runs once per
@@ -78,7 +79,7 @@ export function ScreenError({ error, retry }: ScreenErrorProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   fill: {
     flex: 1,
     alignItems: 'center',
@@ -88,4 +89,4 @@ const styles = StyleSheet.create({
     gap: theme.space[3],
   },
   centred: { textAlign: 'center' },
-});
+}));

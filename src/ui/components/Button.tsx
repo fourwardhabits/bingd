@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View, type PressableProps } from 'react-native';
 
-import { theme } from '../tokens';
+import { theme, createThemedStyles, useTheme } from '../tokens';
 import { Text } from './Text';
 
 /**
@@ -114,6 +114,11 @@ export type ButtonProps = Omit<PressableProps, 'children' | 'style'> & {
    * else, so every other button is unchanged.
    */
   icon?: React.ComponentProps<typeof Ionicons>['name'];
+  /**
+   * Fills the height its row gives it (BI3): two controls side by side stay one height when
+   * one label wraps at a large text size and the other does not.
+   */
+  stretch?: boolean;
 };
 
 /** The label's ink, by kind and tone: the colour `Text` resolves for the tone it is given. */
@@ -136,8 +141,11 @@ export function Button({
   fit = false,
   inset = 'standard',
   icon,
+  stretch = false,
   ...rest
 }: ButtonProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   const ink = labelTone(kind, tone);
   if (disabled && !disabledReason && __DEV__) {
     console.warn(`Button "${label}" is disabled without a disabledReason.`);
@@ -166,6 +174,7 @@ export function Button({
         styles[kind],
         fit && styles.fit,
         inset === 'snug' && styles.snug,
+        stretch && styles.stretch,
         pressed && !disabled && styles.pressed,
         disabled && styles.disabled,
       ]}
@@ -195,7 +204,7 @@ export function Button({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   base: {
     borderRadius: theme.radius.control,
     alignItems: 'center',
@@ -224,6 +233,7 @@ const styles = StyleSheet.create({
   // Applied after the size, so it overrides whichever one is in play.
   fit: { paddingHorizontal: theme.space[3] },
   snug: { paddingHorizontal: theme.space[2] },
+  stretch: { flexGrow: 1, alignSelf: 'stretch' },
   pressed: { opacity: 0.85 },
   disabled: { opacity: 0.4 },
   withIcon: {
@@ -234,4 +244,4 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
   },
   iconLabel: { flexShrink: 1 },
-});
+}));

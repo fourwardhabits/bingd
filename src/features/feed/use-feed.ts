@@ -66,6 +66,7 @@ export type FeedItem = {
   /** A season's episode count (`20260820000400`). Null everywhere else. */
   episodeCount: number | null;
   createdAt: string;
+  awardMoment?: string;
   position: number | null;
   /**
    * What the actor rates this title **now** — read live, like the note below
@@ -99,6 +100,8 @@ export type FeedItem = {
    * maps to no viewing. The card says `2nd watch` from it.
    */
   watchNumber: number | null;
+  /** A rewatch's own post (payload.again): it carries its own viewing's review, never the title's. */
+  isRewatch?: boolean;
   category: 'movies' | 'tv_seasons' | 'tv_shows' | null;
   /**
    * **A TV ranking update** (20261114000300): a standalone re-ranking of a show or a season
@@ -116,6 +119,12 @@ export type FeedItem = {
    * still being read, which is the whole point of the visibility control.
    */
   note: FeedNote | null;
+  /**
+   * Which review `note` is (B1225): `user_media.id` for the title's review,
+   * `watch_events.id` for one viewing's. It is the id every other surface reads the same
+   * review by, so a reveal is remembered across them. Absent when the server sent none.
+   */
+  noteId?: string;
   /**
    * Who the actor says they watched it with (PRD §14), as names.
    *
@@ -270,12 +279,20 @@ type FeedRow = {
     score?: number;
     /** A TV ranking update (20261114000300). */
     update?: boolean;
+    /** A separately posted rewatch; see log_rewatch / payload.again. */
+    again?: boolean;
     bucket?: Bucket;
     /**
      * ranking_batch rows (20261020000100): how many titles that sitting placed.
      * watchlist_added rows (20261125000100): how many titles that post holds.
      */
     count?: number;
+    /**
+     * B1225 W (20261225000100): a grouped post that manual removals inside its window left
+     * with no member; `count` is then 0. The row, its conversation and its deep link stay,
+     * and the page reader skips it (`isEmptiedGroup`).
+     */
+    empty?: boolean;
     sitting?: string;
     /**
      * An activity session (20261130000900): a grouped post whose rankings and saves share one
@@ -293,6 +310,7 @@ type FeedRow = {
     tier?: string;
     award_name?: string;
     tier_label?: string;
+    goal_version?: number;
     /** goal_completed rows only (20260829000200). `category` is shared with rankings. */
     year?: number;
     target?: number;
@@ -302,6 +320,8 @@ type FeedRow = {
 };
 
 type NoteRow = {
+  /** `user_media.id`, the review's own name (B1225). */
+  id?: string | null;
   user_id: string;
   media_item_id: string;
   note: string;
@@ -655,13 +675,36 @@ async function activityPage(
      * Costs at most one wasted row an hour per reader, which is what the aggregation
      * window bounds it to.
      */
+    /**
+     * **And a grouped post that manual removals emptied** (B1225 W): its row stays for its
+     * conversation and deep link, but there is nothing to draw. Dropped here with the follow
+     * stories, after the cursor, so the page boundary never moves.
+     */
+    const shown = rows.filter((row) => !isEmptiedGroup(row));
     const kept = hideOwnFollows
-      ? rows.filter((row) => !(row.type === 'follow_added' && row.actor_id === hideOwnFollows))
-      : rows;
+      ? shown.filter((row) => !(row.type === 'follow_added' && row.actor_id === hideOwnFollows))
+      : shown;
     items.push(...(await hydrate(kept)));
     if (items.length || !next) break;
   }
   return { items, cursor: next };
+}
+
+/**
+ * **A grouped post with nothing left to draw** (B1225 W, 20261225000100).
+ *
+ * A removal inside a session's open window takes the title out of its post, and the last
+ * one leaves the post with no member. The server keeps the row (its id, its reactions and
+ * comments, every link to it) and marks it `empty` with a count of 0; the Feed and the
+ * profile's Recent activity skip it. Both marks are required, so a later writer that puts a
+ * member back and only moves the count still has its post drawn.
+ */
+function isEmptiedGroup(row: FeedRow) {
+  return (
+    (row.type === 'watchlist_added' || row.type === 'ranking_batch') &&
+    row.payload?.empty === true &&
+    row.payload?.count === 0
+  );
 }
 
 /** The shared read. `actorIds` is a filter, never the authorisation. */
@@ -800,6 +843,7 @@ function award(row: FeedRow): FeedItem['award'] {
       tierKey: row.payload.tier,
       name: row.payload.award_name ?? null,
       tierLabel: row.payload.tier_label ?? null,
+      goalVersion: row.payload.goal_version ?? 2,
     },
     // The feed's own last resort. Its sentence is "Abisola earned the … award", where
     // "a new Award" would read as a title nobody has heard of.
@@ -919,11 +963,13 @@ async function hydrate(rows: FeedRow[]): Promise<FeedItem[]> {
       runtimeMinutes: media?.runtime_minutes ?? null,
       episodeCount: media?.episode_count ?? null,
       createdAt: row.created_at,
+      ...(row.type === 'award_earned' ? { awardMoment: row.causal_at ?? row.created_at } : {}),
       position: row.payload?.position ?? null,
       score: row.payload?.score ?? null,
       bucket: row.payload?.bucket ?? null,
       category: row.payload?.category ?? null,
       update: row.type === 'title_ranked' && row.payload?.update === true,
+      isRewatch: row.type === 'title_ranked' && row.payload?.again === true,
       note: null,
       companions: [],
       watchNumber: null,
@@ -972,6 +1018,10 @@ async function hydrate(rows: FeedRow[]): Promise<FeedItem[]> {
    * Filtering the input is the whole fix, and it also narrows the two queries.
    */
   const watched = items.filter((item) => isWatchActivity(item.type));
+  // Title-level public enrichments stay on the post they belong to. A backdated viewing
+  // may change the ordinal. The post's payload still identifies a rewatch, whose own
+  // companions are owner-only.
+  const titleLevel = watched.filter((item) => !item.isRewatch);
   const follows = items.filter((item) => item.type === 'follow_added');
   /**
    * **`title_ranked`, and a sitting that placed exactly one title.**
@@ -998,13 +1048,18 @@ async function hydrate(rows: FeedRow[]): Promise<FeedItem[]> {
       (item.type === 'title_ranked' ||
         (item.type === 'ranking_batch' && (item.rankedCount ?? 1) === 1)),
   );
-  const [, , , , watchScores] = await Promise.all([
-    attachNotes(watched),
-    attachCompanions(watched),
+  // The posts of one viewing: a rewatch's, and a first ranking's (which names no watch).
+  const perWatch = watched.filter((item) => item.isRewatch || item.type === 'title_ranked');
+  const [, , , , watchScores, watchReviews] = await Promise.all([
+    attachNotes(titleLevel),
+    attachCompanions(titleLevel),
     attachScores(ranked),
     attachFollowPeople(follows),
     readWatchScores(ranked),
+    readWatchReviews(perWatch),
   ]);
+  // After the title notes, because a title review is never replaced by a watch's.
+  applyWatchReviews(perWatch, watchReviews);
   // After the live scores, because a superseded viewing's frozen score replaces them.
   applyWatchScores(ranked, watchScores);
 
@@ -1037,7 +1092,7 @@ async function hydrate(rows: FeedRow[]): Promise<FeedItem[]> {
  * activity item; losing the whole feed because the note read failed would trade a
  * small absence for a total one.
  */
-async function attachNotes(items: FeedItem[]) {
+export async function attachNotes(items: FeedItem[]) {
   const authors = [...new Set(items.map((item) => item.actorId))];
   const titles = [...new Set(items.map((item) => item.mediaItemId).filter(Boolean))] as string[];
   if (!authors.length || !titles.length) return;
@@ -1049,17 +1104,67 @@ async function attachNotes(items: FeedItem[]) {
   });
   if (error || !data) return;
 
-  const byPair = new Map<string, FeedNote>();
+  const byPair = new Map<string, { note: FeedNote; id: string | undefined }>();
   for (const row of data as NoteRow[]) {
     byPair.set(`${row.user_id}:${row.media_item_id}`, {
-      text: row.note,
-      hasSpoilers: row.has_spoilers,
+      note: { text: row.note, hasSpoilers: row.has_spoilers },
+      id: row.id || undefined,
     });
   }
 
   for (const item of items) {
     if (!item.mediaItemId) continue;
-    item.note = byPair.get(`${item.actorId}:${item.mediaItemId}`) ?? null;
+    const found = byPair.get(`${item.actorId}:${item.mediaItemId}`);
+    item.note = found?.note ?? null;
+    // The review's own name travels with it, and never outlives it (B1225).
+    item.noteId = found?.id;
+  }
+}
+
+/** One row of `watch_reviews_for_posts` (20261218000100). */
+type WatchReviewRow = {
+  event_id: string;
+  /** That viewing's `watch_events.id`, the review's own name (B1225). */
+  watch_event_id?: string | null;
+  note: string;
+  has_spoilers: boolean;
+};
+
+/**
+ * **A post of one viewing carries that viewing's own review** (B403R, founder, 2026-12-18).
+ *
+ * A rewatch post shows only what its author shared about that viewing, read by event id,
+ * so B's post never shows A's text and a private C's post shows none. The first ranking's
+ * post, which names no watch, is the first watch's: it shows that viewing's shared review
+ * only when the title has no public review for `attachNotes` to put there. Public only: the
+ * server answers no private viewing, the author's own included.
+ *
+ * One batched read for the page, in the same `Promise.all` as the others, so it adds no
+ * wait. A failed read, or a server without the function, leaves the posts as before.
+ */
+async function readWatchReviews(items: FeedItem[]): Promise<WatchReviewRow[]> {
+  const ids = items.map((item) => item.id).slice(0, 50);
+  if (!ids.length) return [];
+  try {
+    const { data, error } = await supabase.rpc('watch_reviews_for_posts', { p_event_ids: ids });
+    if (error || !Array.isArray(data)) return [];
+    return data as WatchReviewRow[];
+  } catch {
+    // An enrichment: a thrown read must not take the page down with it.
+    return [];
+  }
+}
+
+export function applyWatchReviews(items: FeedItem[], rows: readonly WatchReviewRow[]) {
+  const byEvent = new Map(rows.map((row) => [row.event_id, row]));
+  for (const item of items) {
+    const row = byEvent.get(item.id);
+    if (!row) continue;
+    // A rewatch post never carries the title's review; any other keeps the one it has.
+    if (item.isRewatch || !item.note) {
+      item.note = { text: row.note, hasSpoilers: row.has_spoilers };
+      item.noteId = row.watch_event_id || undefined;
+    }
   }
 }
 

@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   useWindowDimensions,
@@ -10,8 +11,9 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import { theme } from '../tokens';
+import { theme, useTheme } from '../tokens';
 import { ReactionSlot } from './ReactionControl';
+import { RowSaveButton } from './PosterWall';
 import { Text } from './Text';
 
 export type ActivityReaction = {
@@ -63,6 +65,7 @@ export type EngagementRowProps = {
    * where a single equal column would centre a lone button across the whole card.
    */
   compact?: boolean;
+  iconOnly?: boolean;
   /** Margins or padding from the host, so the columns sit on its gutters. */
   style?: StyleProp<ViewStyle>;
   /**
@@ -140,7 +143,9 @@ export function EngagementRow({
   spreadInset = ENGAGEMENT_EDGE,
   testID = 'engagement',
   compact = false,
+  iconOnly = false,
 }: EngagementRowProps) {
+  const theme = useTheme();
   const canReact = reaction != null && reaction.canReact !== false;
   const mine = canReact ? (reaction.mineGlyph ?? null) : null;
   const { fontScale } = useWindowDimensions();
@@ -151,9 +156,10 @@ export function EngagementRow({
     canReact ? (mine ? (reaction.mineLabel ?? 'Reacted') : 'Like') : null,
     onPressComments ? 'Comment' : null,
     onPressSave ? (saved ? 'Saved' : 'Save') : null,
-    onPressShare ? 'Share' : null,
+    onPressShare ? (iconOnly ? 'Recommend' : 'Share') : null,
   ].filter((word): word is string => word != null);
   if (!words.length) return null;
+  const bare = iconOnly;
 
   /**
    * **The last resort: the row wraps** (Codex review, 2026-11-23). A word never shrinks or
@@ -165,12 +171,18 @@ export function EngagementRow({
    * up to about 133% text, at 360pt up to about 164%.
    */
   const wraps =
+    !bare &&
     rowWidth != null &&
     wordsWidth(words, theme.typography.footnote.fontSize * fontScale) > rowWidth;
-  const spread = compact || words.length >= 3 || wraps;
+  // P17: four icon-only actions (the Feed's Like · Comment · Save · Recommend) are four
+  // equal cells across the card, each its icon centred; there are no words to spread.
+  const spread = !bare && (compact || words.length >= 3 || wraps);
   /** An action's box: an equal column for a pair, its own width when spread. */
-  const boxFor = (count: number) =>
+  const boxOf = (count: number) =>
     !spread ? styles.action : actionCount(count) ? styles.spreadShrinks : styles.spreadFixed;
+  // Honey row: 48dp targets on Android.
+  const boxFor = (count: number) =>
+    iconOnly && Platform.OS === 'android' ? [boxOf(count), styles.target48] : boxOf(count);
   const onLayout = (event: LayoutChangeEvent) => {
     const { width } = event.nativeEvent.layout;
     const inner = width - (spread ? spreadInset * 2 : ENGAGEMENT_EDGE * 2);
@@ -210,7 +222,7 @@ export function EngagementRow({
               2026-11-06). Both states sit in the one fixed slot, so a tap moves nothing. */}
           <ReactionSlot glyph={mine} color={theme.text.secondary} />
           <Label active={Boolean(mine)} count={reaction.count}>
-            {mine ? (reaction.mineLabel ?? 'Reacted') : 'Like'}
+            {bare ? '' : mine ? (reaction.mineLabel ?? 'Reacted') : 'Like'}
           </Label>
         </Pressable>
       ) : null}
@@ -227,11 +239,16 @@ export function EngagementRow({
           }
           onPress={onPressComments}
           box={boxFor(commentCount)}
+          iconOnly={bare}
           testID={`${testID}-comment`}
         />
       ) : null}
 
-      {onPressSave ? (
+      {onPressSave && iconOnly ? (
+        <RowSaveButton saved={saved} title={subject} onPress={onPressSave} style={boxFor(0)} testID={`${testID}-save`}>
+          <Label active={saved}>{bare ? '' : saved ? 'Saved' : 'Save'}</Label>
+        </RowSaveButton>
+      ) : onPressSave ? (
         <Action
           icon={saved ? 'bookmark' : 'bookmark-outline'}
           active={saved}
@@ -242,6 +259,7 @@ export function EngagementRow({
           }
           onPress={onPressSave}
           box={boxFor(0)}
+          iconOnly={bare}
           testID={`${testID}-save`}
         />
       ) : null}
@@ -249,10 +267,13 @@ export function EngagementRow({
       {onPressShare ? (
         <Action
           icon="paper-plane-outline"
-          label="Share"
-          accessibilityLabel={`Share ${subject} with a friend`}
+          label={iconOnly ? 'Recommend' : 'Share'}
+          accessibilityLabel={
+            iconOnly ? `Recommend ${subject} to a friend` : `Share ${subject} with a friend`
+          }
           onPress={onPressShare}
           box={boxFor(0)}
+          iconOnly={bare}
           testID={`${testID}-share`}
         />
       ) : null}
@@ -269,6 +290,7 @@ function Action({
   active = false,
   selected,
   box,
+  iconOnly = false,
   testID,
 }: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
@@ -279,8 +301,10 @@ function Action({
   active?: boolean;
   selected?: boolean;
   box: StyleProp<ViewStyle>;
+  iconOnly?: boolean;
   testID?: string;
 }) {
+  const theme = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
@@ -296,7 +320,7 @@ function Action({
         color={active ? theme.semantic.action : theme.text.secondary}
       />
       <Label active={active} count={count}>
-        {label}
+        {iconOnly ? '' : label}
       </Label>
     </Pressable>
   );
@@ -318,10 +342,11 @@ function Label({
   children: string;
 }) {
   const shown = actionCount(count);
+  if (!children && !shown) return null;
   return (
     <Text variant="footnote" tone={active ? 'action' : 'secondary'} style={styles.label}>
       {children}
-      {shown ? ' ' : null}
+      {shown && children ? ' ' : null}
       {shown ? (
         <Text variant="footnote" tone="action" style={styles.count}>
           {`(${shown})`}
@@ -440,6 +465,7 @@ const styles = StyleSheet.create({
     minWidth: theme.layout.minTapTarget,
   },
   label: { flexShrink: 1 },
+  target48: { minHeight: 48, minWidth: 48 },
   count: { fontVariant: ['tabular-nums'] },
   pressed: { opacity: 0.7 },
 });

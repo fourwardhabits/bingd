@@ -3,11 +3,12 @@ import { StyleSheet, type ViewStyle } from 'react-native';
 
 import { renderWithProviders } from '@/test-utils/render';
 import { theme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 // Not colocated with the screen: everything under app/ is pulled into the bundle by
 // expo-router's require.context, which has no exclusion for test files. See
 // app-directory.test.ts.
-import NotificationsScreen from '../../../app/settings/notifications';
+import NotificationsScreen, { NOTIFICATIONS_HEADER } from '../../../app/settings/notifications';
 
 /**
  * **The inbox the founder saw on Android, and the three things wrong with it.**
@@ -34,6 +35,7 @@ const mockCommentTable: { id: string; parent_id: string | null; author_id: strin
 jest.mock('@/lib/supabase', () => ({
   supabase: {
     rpc: (name: string) => {
+      if (name === 'watchlist_social_post') return Promise.resolve({ data: '11111111-1111-4111-8111-111111111111', error: null });
       if (name === 'my_notifications') {
         return Promise.resolve({ data: mockNotifications, error: null });
       }
@@ -206,6 +208,49 @@ describe('reading is seeing', () => {
   });
 });
 
+/**
+ * **Avatar, event, time and unread dot on one line of sight** (§65.2 #07, Preserve.md J),
+ * and no total in the heading: the bell carries the signal, the inbox does not count.
+ */
+describe('the row geometry', () => {
+  it('keeps the heading to its name, with no count', () => {
+    expect(NOTIFICATIONS_HEADER.title).toBe('Notifications');
+    expect(JSON.stringify(NOTIFICATIONS_HEADER)).not.toMatch(
+      /"(?:title|headerTitle)":"[^"]*\d/,
+    );
+  });
+
+  it('aligns pictures and the unread dot with the first line', async () => {
+    const view = await open();
+    const dot = StyleSheet.flatten(
+      view.getByTestId('unread-dot', { includeHiddenElements: true }).props.style,
+    ) as ViewStyle;
+    const row = StyleSheet.flatten(
+      dot &&
+        view.getByTestId('unread-dot', { includeHiddenElements: true }).parent?.props?.style,
+    ) as ViewStyle;
+    if (HONEY) {
+      expect(row.alignItems).toBe('flex-start');
+      const { lineHeight, fontSize } = theme.typography.callout;
+      expect(Number(dot.marginTop) + Number(dot.height) / 2).toBe(lineHeight / 2);
+      const opts = { includeHiddenElements: true };
+      const marks = view.getAllByTestId('notification-mark', opts);
+      const copies = view.getAllByTestId('notification-copy', opts);
+      expect(marks.length).toBe(copies.length);
+      for (const mark of marks) {
+        expect(StyleSheet.flatten(mark.props.style).marginTop).toBe(Math.round((lineHeight - fontSize) / 2));
+      }
+      for (const copy of copies) {
+        expect(StyleSheet.flatten(copy.props.style).paddingTop ?? 0).toBe(0);
+      }
+    } else {
+      // The minimal layout centres the whole row, which centres the dot with it.
+      expect(row.alignItems).toBe('center');
+      expect(dot.marginTop).toBeUndefined();
+    }
+  });
+});
+
 describe('a follow notification', () => {
   it('dates itself in relative terms', async () => {
     const view = await open();
@@ -281,10 +326,11 @@ describe('proactive rows', () => {
       ...overrides,
     });
 
-  it('names the friends in a cluster, counts the rest, and says why it is for the reader', async () => {
+  it('names the friends in a cluster, counts the rest, and opens the conversation', async () => {
     mockNotifications.length = 0;
     mockNotifications.push(
       proactiveRow({
+        id: '22222222-2222-4222-8222-222222222222',
         kind: 'watchlist_social',
         type: 'watchlist_social',
         cluster_count: 6,
@@ -297,12 +343,12 @@ describe('proactive rows', () => {
     );
     const view = await renderWithProviders(<NotificationsScreen />);
     await waitFor(() => expect(view.getByText('Ravi, Eric and 4 others')).toBeTruthy());
-    expect(view.getByText('On your Watchlist')).toBeTruthy();
-    const label = /Ravi, Eric and 4 others watched Dune\. On your Watchlist/;
+    expect(view.getByText('Ask what they thought')).toBeTruthy();
+    const label = /Ravi, Eric and 4 others watched Dune\. Ask what they thought/;
     expect(view.getByLabelText(label)).toBeTruthy();
 
     fireEvent.press(view.getByLabelText(label));
-    expect(mockPush).toHaveBeenCalledWith('/title/dune');
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/activity/11111111-1111-4111-8111-111111111111'));
   });
 
   it('draws a film opening with its date, read now', async () => {
@@ -374,7 +420,7 @@ describe('proactive rows', () => {
       proactiveRow({ id: 'hidden', kind: 'watchlist_resurface', type: 'watchlist_resurface' }),
     );
     const view = await renderWithProviders(<NotificationsScreen />);
-    await waitFor(() => expect(view.getByText('Nothing yet')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(HONEY ? 'All caught up' : 'Nothing yet')).toBeTruthy());
   });
 });
 /**
@@ -714,6 +760,34 @@ describe('the shelves and the rules between rows', () => {
     expect(style?.backgroundColor).toBe(theme.border.hairline);
   });
 
+  it('draws rows as lines, so an unread row still stands out from a read one (BI3)', async () => {
+    mockNotifications.length = 0;
+    mockNotifications.push(
+      follow({ id: 'u1', created_at: new Date(Date.now() - 60 * 60 * 1000).toISOString() }),
+      follow({
+        id: 'r1',
+        created_at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+        read_at: new Date().toISOString(),
+      }),
+    );
+    const view = await renderWithProviders(<NotificationsScreen />);
+
+    await waitFor(() => expect(view.getAllByText(/started following you/)).toHaveLength(2));
+    const entryOf = (row: { parent: unknown }) =>
+      StyleSheet.flatten((row.parent as { props: { style: unknown } }).props.style as never) as Record<
+        string,
+        unknown
+      >;
+    const unread = entryOf(view.getByLabelText(/^Unread\./) as never);
+    const read = entryOf(
+      view.getAllByRole('button').find((b) => /^\S+ started following you/.test(String(b.props.accessibilityLabel)) && !/^Unread/.test(String(b.props.accessibilityLabel))) as never,
+    );
+    expect(unread.backgroundColor).toBe(theme.surface.raised);
+    expect(read.backgroundColor).toBeUndefined();
+    expect(read.borderRadius).toBeUndefined();
+    expect(view.getAllByTestId('notification-divider')).toHaveLength(1);
+  });
+
   it('shelves rows by age once there is more than one shelf to show', async () => {
     mockNotifications.length = 0;
     mockNotifications.push(
@@ -730,9 +804,9 @@ describe('the shelves and the rules between rows', () => {
     const view = await renderWithProviders(<NotificationsScreen />);
 
     await waitFor(() => expect(view.getAllByText(/started following you/)).toHaveLength(3));
-    expect(view.getByText('TODAY')).toBeTruthy();
-    expect(view.getByText('THIS WEEK')).toBeTruthy();
-    expect(view.getByText('EARLIER')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Today' : 'TODAY')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'This week' : 'THIS WEEK')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Earlier' : 'EARLIER')).toBeTruthy();
   });
 
   it('shows no heading over a single shelf with nothing above it', async () => {
@@ -741,7 +815,8 @@ describe('the shelves and the rules between rows', () => {
     const view = await open();
 
     expect(view.queryByText('TODAY')).toBeNull();
-    expect(view.queryByText('THIS WEEK')).toBeNull();
+    if (HONEY) expect(view.getByText('This week')).toBeTruthy();
+    else expect(view.queryByText('THIS WEEK')).toBeNull();
     expect(view.queryByText('EARLIER')).toBeNull();
   });
 
@@ -752,8 +827,8 @@ describe('the shelves and the rules between rows', () => {
     const view = await open();
 
     // The old behaviour, carried: "Earlier" marked where the requests ended.
-    expect(view.getByText('FOLLOW REQUESTS')).toBeTruthy();
-    expect(view.getByText('THIS WEEK')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Follow requests' : 'FOLLOW REQUESTS')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'This week' : 'THIS WEEK')).toBeTruthy();
   });
 });
 
@@ -864,7 +939,7 @@ describe('the top of the page', () => {
     );
     // `open()` waits on a single row, so this one renders directly.
     const view = await renderWithProviders(<NotificationsScreen />);
-    await waitFor(() => expect(view.getByText('TODAY')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(HONEY ? 'Today' : 'TODAY')).toBeTruthy());
 
     let total = 0;
     let node: { parent: unknown; props: Record<string, unknown> } | null = view.getByLabelText('Today');

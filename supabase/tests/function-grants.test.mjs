@@ -23,6 +23,7 @@ import { createTestDb } from './harness.mjs';
 
 /** Every function a client role may execute, and which roles may execute it. */
 const ALLOWED = {
+  'watchlist_social_post(uuid)': ['authenticated'],
   // Called from inside RLS policies, which are evaluated as the querying role, so
   // these grants are unavoidable. What matters is the *signature*: neither takes
   // an identity to check, so a caller can only ask about themselves or about a row
@@ -193,6 +194,8 @@ const ALLOWED = {
   'set_bucket(uuid,uuid,taste_bucket)': ['authenticated'],
   'unlog(uuid,uuid)': ['authenticated'],
   'set_watchlist(uuid,uuid,boolean)': ['authenticated'],
+  // The title page's release status (20261203000100). Read-only, one title.
+  'title_release_status(uuid)': ['authenticated'],
   'set_season_progress(uuid,uuid,season_progress)': ['authenticated'],
   'save_note(uuid,uuid,text,timestamp with time zone,note_visibility,boolean)': ['authenticated'],
   // Added 2026-08-24 (20260824000100). The one writer that can put a null into
@@ -232,7 +235,7 @@ const ALLOWED = {
   // and call assert_can_write; companions follow _can_tag, like set_watch_tags. The
   // details are owner-only reads (RLS through watch_events), never on any public surface.
   'log_rewatch_with_details(uuid,uuid,date,watch_date_basis,text,uuid[])': ['authenticated'],
-  'set_watch_details(uuid,uuid,text,uuid[])': ['authenticated'],
+  'set_watch_details(uuid,uuid,text,uuid[],text)': ['authenticated'],
   // The same migration. A feed card's own viewing's score, for title_ranked posts on a
   // title with two or more viewings: a definer read filtered by can_i_view(actor) — the
   // predicate feed_events_read applies to the activity the caller is already drawing — and
@@ -721,6 +724,15 @@ const ALLOWED = {
   'title_reviews_v2(uuid,text,integer)': ['authenticated'],
   'title_review_count(uuid)': ['authenticated'],
   'set_review_helpful(uuid,uuid,boolean)': ['authenticated'],
+  // A review for each watch (20261218000100). Three reads behind can_view_profile (and the
+  // feed's can_i_view), public reviews only, the author's included; two guarded writers,
+  // owner-only sharing and the watch-review twin of set_review_helpful. The internal
+  // score, post and number helpers they use are granted to nobody.
+  'title_reviews_v3(uuid,text,integer)': ['authenticated'],
+  'public_reviews_v2(uuid[],uuid[],integer)': ['authenticated'],
+  'watch_reviews_for_posts(uuid[])': ['authenticated'],
+  'set_watch_sharing(uuid,uuid,note_visibility,boolean,text)': ['authenticated'],
+  'set_watch_review_helpful(uuid,uuid,boolean)': ['authenticated'],
 
   // Added 2026-09-08 (20260912000100), social connection activation.
   //
@@ -796,6 +808,19 @@ const ALLOWED = {
   // client from the project it is already talking to, so no such function
   // exists to grant.
   'set_avatar(text)': ['authenticated'],
+  // 20261226000100. The owner's own cover, like set_avatar: auth.uid() is the only row it writes.
+  'set_profile_cover(uuid)': ['authenticated'],
+
+  // 20261229030000. Award visibility follows the profile and progress is owner-only.
+  // Pins can only be selected from the caller's own earned awards.
+  'award_book_v2(uuid)': ['authenticated'],
+  'save_award_pins_v2(text[])': ['authenticated'],
+  // Discovery aggregates activity from public profiles visible to this caller.
+  'discovery_v2()': ['authenticated'],
+  // Each update is scoped to auth.uid() and can only mark the caller's own
+  // introduction or inbox rows as read. None of the five is available to anon.
+  'claim_refresh21(uuid)': ['authenticated'],
+  'read_inbox_rows(uuid[])': ['authenticated'],
 
   // Added 2026-08-16 with yearly watch goals. The only writer for a table that has
   // a select policy and no write policies, for the usual reason: the clear path is

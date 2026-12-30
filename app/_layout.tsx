@@ -8,8 +8,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { useFonts } from 'expo-font';
 import { Stack, useNavigationContainerRef, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { StatusBar } from 'expo-status-bar';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { useEffect, useState } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -20,7 +19,9 @@ import {
   useAuth,
   useAuthRouting,
 } from '@/features/auth';
+import { SIGNED_IN_NESTED_ROUTES } from '@/features/auth/signed-in-routes';
 import { useResumePendingInvite } from '@/features/invite';
+import { prepareCategories } from '@/features/search/category-order';
 import { hydrateTitleLayout } from '@/features/title/title-layout';
 import { configurePushPresentation } from '@/features/notifications/push';
 import { usePush } from '@/features/notifications/use-push';
@@ -33,7 +34,13 @@ import { reportBrandFontFailure, startIconFont } from '@/lib/fonts';
 import { initMonitoring, navigationIntegration } from '@/lib/monitoring';
 import { createQueryClient, startQueryFocusTracking } from '@/lib/query';
 import { isSafeToReload, useUpdateChecks } from '@/lib/updates';
-import { ROOT_SCREEN_TITLES, rootStackScreenOptions } from '@/ui/navigation';
+import { AppearanceProvider, hydrateAppearance, useAppearanceState } from '@/ui/appearance';
+import { STUDY_FONT_ASSETS } from '@/ui/tokens/study-fonts';
+import { hydrateAccentCache } from '@/features/title-accent/cache';
+import { titleAccentEnabled } from '@/features/title-accent/enabled';
+import { HONEY } from '@/ui/tokens/wine';
+import { StackMasthead, usesMasthead } from '@/ui/components/StackMasthead';
+import { ROOT_SCREEN_TITLES, useRootStackScreenOptions } from '@/ui/navigation';
 
 // Before the first render, so a crash during startup is still reported. Both
 // calls are no-ops when their keys are absent, which is how the project runs
@@ -52,6 +59,10 @@ initAnalytics();
  */
 configurePushPresentation();
 
+// Avoid a fade through a dark masthead while the Paper splash still owns the icons.
+if (HONEY && Platform.OS === 'android' && Platform.Version >= 35) {
+  SplashScreen.setOptions({ duration: 0 });
+}
 SplashScreen.preventAutoHideAsync().catch(() => {
   // Already hidden, or the module is unavailable in this environment.
 });
@@ -65,6 +76,8 @@ function RootLayout() {
     Inter_400Regular,
     Inter_500Medium,
     Inter_600SemiBold,
+    // §68: the owner's study fonts, local assets, the new layout only.
+    ...(HONEY ? STUDY_FONT_ASSETS : {}),
   });
 
   const [queryClient] = useState(createQueryClient);
@@ -75,6 +88,16 @@ function RootLayout() {
   // 2026-11-07). The page also waits for it before loading anything from YouTube.
   useEffect(() => {
     void hydrateTitleLayout();
+    if (HONEY) void prepareCategories();
+    if (titleAccentEnabled()) void hydrateAccentCache();
+  }, []);
+
+  // The appearance, read before the first frame so the splash hands over to the chosen
+  // palette rather than flashing the legacy one (§65.3). Bounded: a slow read is the
+  // legacy look, never a held splash.
+  const { hydrated: appearanceHydrated } = useAppearanceState();
+  useEffect(() => {
+    void hydrateAppearance();
   }, []);
 
   // Gives Sentry the route names behind an error. Paths carry ids rather than
@@ -102,10 +125,10 @@ function RootLayout() {
   useEffect(() => watchQueries(queryClient), [queryClient]);
 
   useEffect(() => {
-    if (fontsLoaded || fontError) {
+    if ((fontsLoaded || fontError) && appearanceHydrated) {
       SplashScreen.hideAsync().catch(() => {});
     }
-  }, [fontsLoaded, fontError]);
+  }, [fontsLoaded, fontError, appearanceHydrated]);
 
   /**
    * A font that would not load used to be a silence — both of them. See `lib/fonts.ts`,
@@ -143,7 +166,7 @@ function RootLayout() {
     return () => subscription.remove();
   }, []);
 
-  if (!fontsLoaded && !fontError) {
+  if ((!fontsLoaded && !fontError) || !appearanceHydrated) {
     return null;
   }
 
@@ -151,8 +174,9 @@ function RootLayout() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <SafeAreaProvider>
-          <StatusBar style="dark" />
-          <Navigation />
+          <AppearanceProvider>
+            <Navigation />
+          </AppearanceProvider>
         </SafeAreaProvider>
       </AuthProvider>
     </QueryClientProvider>
@@ -259,6 +283,7 @@ function Navigation() {
    */
   const [group] = useSegments() as readonly (string | undefined)[];
   useUpdateChecks(isSafeToReload(auth.status, group));
+  const stackOptions = useRootStackScreenOptions();
 
   return (
     <>
@@ -275,7 +300,7 @@ function Navigation() {
           navigator derives its state from that store when it mounts. */}
       {resolved ? (
         <RouteErrorBoundary resetKey={auth.status}>
-          <Stack screenOptions={rootStackScreenOptions}>
+          <Stack screenOptions={HONEY ? ({route}) => usesMasthead(route.name) ? {...stackOptions, header: props => <StackMasthead {...props} />} : stackOptions : stackOptions}>
             {/* Always available, and the only group that is: it is where a signed-out
               person belongs, and it is also what `onboarding` status routes to. */}
             <Stack.Screen name="(auth)" options={{ title: ROOT_SCREEN_TITLES['(auth)'] }} />
@@ -325,6 +350,11 @@ function Navigation() {
               <Stack.Screen
                 name="activity/[id]"
                 options={{ headerShown: true, title: ROOT_SCREEN_TITLES['activity/[id]'] }}
+              />
+              {/* A profile's full activity: where the new layout's five rows lead (§65.2 #04). */}
+              <Stack.Screen
+                name="activity/by/[userId]"
+                options={{ headerShown: true, title: ROOT_SCREEN_TITLES['activity/by/[userId]'] }}
               />
               {/* The ranking session: the unranked backlog and Refine (unified design,
                 2026-09-21). No native header: the screen draws its own Close, title and
@@ -378,12 +408,24 @@ function Navigation() {
                   because the navigator does that for a presented screen without this
                   file having to say so. */}
               <Stack.Screen
+                name="awards/book"
+                options={{ headerShown: true, title: 'bingd.' }}
+              />
+              <Stack.Screen
                 name="awards/celebrate"
                 options={{
                   presentation: 'modal',
                   headerShown: true,
                   title: ROOT_SCREEN_TITLES['awards/celebrate'],
                 }}
+              />
+              <Stack.Screen
+                name="search/[category]"
+                options={{ headerShown: true, title: ROOT_SCREEN_TITLES['search/[category]'] }}
+              />
+              <Stack.Screen
+                name="group-picks"
+                options={{ headerShown: true, title: ROOT_SCREEN_TITLES['group-picks'] }}
               />
               <Stack.Screen
                 name="settings"
@@ -393,6 +435,13 @@ function Navigation() {
                   title: ROOT_SCREEN_TITLES.settings,
                 }}
               />
+              {/* Settings' own screens and a title's history: routes of their own that
+                  open with `useCurrentProfile()`, so they belong inside this guard too
+                  (L1o, `signed-in-routes.ts`). Declared without options: they keep the
+                  stack's defaults and their own titles, as they had undeclared. */}
+              {SIGNED_IN_NESTED_ROUTES.map((name) => (
+                <Stack.Screen key={name} name={name} />
+              ))}
             </Stack.Protected>
           </Stack>
         </RouteErrorBoundary>

@@ -1,3 +1,4 @@
+import { FeaturedEditor, savePins } from '@/features/awards/v2/Album';
 import { useQueryClient } from '@tanstack/react-query';
 import { Stack, useNavigation, useRouter } from 'expo-router';
 import { usePreventRemove } from 'expo-router/react-navigation';
@@ -6,6 +7,10 @@ import { Alert, StyleSheet, View } from 'react-native';
 
 import { useCurrentProfile } from '@/features/auth';
 import { AvatarPicker } from '@/features/profile/AvatarPicker';
+import { removeAvatar, saveLocalAvatar } from '@/features/profile/avatar';
+import type { CoverDraft } from '@/features/profile/CoverSheet';
+import { coverUnsupported, useSetProfileCover } from '@/features/profile/use-profile-cover';
+import { CoverSetting } from '@/features/profile/CoverSetting';
 import {
   normalizeSocialLink,
   SOCIAL_FIELD_LABELS,
@@ -14,8 +19,16 @@ import {
 } from '@/features/profile/social-links';
 import { useAccountWrites } from '@/features/settings/use-account';
 import { queryKeys } from '@/lib/query';
-import { Field, KeyboardScreen, SaveButton, Screen, SectionHeader, Text } from '@/ui/components';
+import {
+  Field,
+  KeyboardScreen,
+  SaveButton,
+  Screen,
+  SectionHeader,
+  Text,
+} from '@/ui/components';
 import { theme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 /** The bio's ceiling, matching `profiles.bio_shape`. */
 const BIO_MAX = 120;
@@ -82,7 +95,14 @@ export default function EditProfileScreen() {
   const router = useRouter();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
-  const { saveProfile, busy } = useAccountWrites();
+  const { saveProfile, busy: writing } = useAccountWrites();
+  const [pins, setPins] = useState<string[] | undefined>();
+  const [cover, setCover] = useState<CoverDraft | undefined>(undefined);
+  const [avatar, setAvatar] = useState<string | null | undefined>(undefined);
+  const coverWrite = useSetProfileCover(profile.id);
+  const committing = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const busy = writing || saving;
 
   const [name, setName] = useState(profile.display_name || '');
   const [handle, setHandle] = useState(profile.username);
@@ -155,12 +175,13 @@ export default function EditProfileScreen() {
    * A box that normalises to what is already stored — `@suraj` over `suraj` — is
    * correctly *not* a change, and Save stays disabled. Nothing has changed.
    */
-  const changed =
+  const fieldsChanged =
     nameChanged ||
     handleChanged ||
     bioChanged ||
     changedLinks.length > 0 ||
     badLinks.length > 0;
+  const changed = pins !== undefined || fieldsChanged || cover !== undefined || avatar !== undefined;
   const valid =
     trimmedName.length > 0 && trimmedHandle.length >= 3 && trimmedBio.length <= BIO_MAX;
 
@@ -178,6 +199,7 @@ export default function EditProfileScreen() {
       navigation.dispatch(data.action);
       return;
     }
+    if (committing.current) return;
     Alert.alert('Discard your changes?', 'Your profile edits have not been saved.', [
       { text: 'Keep editing', style: 'cancel' },
       {
@@ -189,6 +211,9 @@ export default function EditProfileScreen() {
   });
 
   const save = async () => {
+    // The native header can outlive the button's tap guard during refetch or Back.
+    // A successful draft is final for this screen. Refusals still allow correction.
+    if (saved.current) return;
     setError(null);
 
     // Reveal, then refuse. The alternative is a Save that does nothing and says nothing,
@@ -208,25 +233,74 @@ export default function EditProfileScreen() {
     );
 
     const commit = async () => {
-      const result = await saveProfile({
-        // Only what changed. Undefined leaves a field alone, which is what keeps a bio
-        // edit from being charged the handle's thirty-day cooldown.
-        displayName: nameChanged ? trimmedName : undefined,
-        username: handleChanged ? trimmedHandle : undefined,
-        // `''` rather than undefined when it has been emptied: null already means "do
-        // not touch", so clearing needs a value of its own.
-        bio: bioChanged ? trimmedBio : undefined,
-        ...linkFields,
-      });
+      if (saved.current || committing.current) return;
+      committing.current = true;
+      setSaving(true);
+      let partial = false;
+      try {
+        if (fieldsChanged) {
+          const result = await saveProfile({
+            // Only what changed. Undefined leaves a field alone, which is what keeps a bio
+            // edit from being charged the handle's thirty-day cooldown.
+            displayName: nameChanged ? trimmedName : undefined,
+            username: handleChanged ? trimmedHandle : undefined,
+            // `''` rather than undefined when it has been emptied: null already means "do
+            // not touch", so clearing needs a value of its own.
+            bio: bioChanged ? trimmedBio : undefined,
+            ...linkFields,
+          });
 
-      if (!result.ok) {
-        setError(result.message);
-        return;
+          if (!result.ok) {
+            setError(result.message);
+            return;
+          }
+
+          partial = true;
+        }
+        if (cover !== undefined) {
+          try {
+            await coverWrite.mutateAsync(cover?.id ?? null);
+            setCover(undefined);
+            partial = true;
+          } catch (err) {
+            const message = coverUnsupported(err)
+              ? 'Covers are not available yet.'
+              : 'Could not save your cover. Please try again.';
+            setError((partial ? 'Profile details saved. ' : '') + message);
+            return;
+          }
+        }
+        if (avatar !== undefined) {
+          const result =
+            avatar === null
+              ? await removeAvatar(profile.avatar_path)
+              : await saveLocalAvatar(profile.id, profile.avatar_path, avatar);
+          if (result.outcome !== 'ok') {
+            setError(
+              (partial ? 'Other edits saved. ' : '') +
+                'Could not save your picture. Please try again.',
+            );
+            return;
+          }
+          setAvatar(undefined);
+        }
+        if (pins !== undefined) {
+          await savePins(pins);
+          await queryClient.invalidateQueries({ queryKey: ['awards', profile.id, profile.id] });
+        }
+        saved.current = true;
+      } catch {
+        setError(
+          (partial ? 'Some edits saved. ' : '') + 'Check your connection and try again.',
+        );
+      } finally {
+        if (partial || avatar !== undefined || saved.current) {
+          await queryClient.invalidateQueries({ queryKey: queryKeys.myProfile(profile.id) });
+        }
+        committing.current = false;
+        setSaving(false);
       }
-
-      saved.current = true;
-      await queryClient.invalidateQueries({ queryKey: queryKeys.myProfile(profile.id) });
-      router.back();
+      if (saved.current) router.back();
     };
 
     // Asked once, and only for the part that cannot be undone. A name and a bio are
@@ -297,10 +371,10 @@ export default function EditProfileScreen() {
           </View>
         ) : null}
 
-        <AvatarPicker />
 
+        <AvatarPicker draft={avatar} onDraft={setAvatar} saving={busy} />
         <View style={styles.section}>
-          <SectionHeader title="About you" />
+          <SectionHeader editorial title="About you" />
           <View style={styles.body}>
             <Field
               label="Display name"
@@ -309,7 +383,7 @@ export default function EditProfileScreen() {
               maxLength={50}
               autoCapitalize="words"
               autoCorrect={false}
-              hint="What people see beside your picture."
+
             />
 
             <Field
@@ -344,8 +418,13 @@ export default function EditProfileScreen() {
           </View>
         </View>
 
+        {HONEY ? (
+          <CoverSetting userId={profile.id} draft={cover} onChange={setCover} disabled={busy} />
+        ) : null}
+
+        {HONEY ? <FeaturedEditor userId={profile.id} draft={pins} onChange={setPins} disabled={busy} /> : null}
         <View style={styles.section}>
-          <SectionHeader title="Social links" />
+          <SectionHeader editorial title="Social links" />
           {/* Said once, above the five, and **set with its heading rather than with the
               fields** (founder spec §7, 2026-11-13): the note reads as the heading's
               subtitle, and the five boxes below get a field interval of their own
@@ -356,7 +435,6 @@ export default function EditProfileScreen() {
             Optional. Add a handle or link.
           </Text>
           <View style={[styles.body, styles.linkFields]} testID="social-link-fields">
-
             {SOCIAL_NETWORKS.map((network) => {
               const result = normalized[network];
               return (

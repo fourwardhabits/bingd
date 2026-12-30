@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import type { RankingCategory } from '@/features/collection/use-collection';
 import { shouldMask, useWatched } from '@/features/collection/use-watched';
@@ -8,7 +8,7 @@ import { RankedSummaryRow } from '@/features/ranking/RankedSummary';
 import { posterUri } from '@/lib/images';
 import { supabase } from '@/lib/supabase';
 import { Poster, Sheet, SheetDone, SkeletonRow, SpoilerNote, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
 
 /**
  * Every title one Unranked sitting ranked (`20261020000100`).
@@ -68,7 +68,12 @@ export async function rankingBatchTitles(eventId: string): Promise<RankingBatchT
 }
 
 /** One published review, as `public_notes` returns it. */
-export type BatchReview = { text: string; hasSpoilers: boolean };
+export type BatchReview = {
+  text: string;
+  hasSpoilers: boolean;
+  /** `public_notes.id`, the review's own id: what a reveal of it is kept under (B1225 WX2). */
+  id?: string;
+};
 
 /**
  * **The author's reviews of a group's titles** (20261130000800).
@@ -98,6 +103,7 @@ export async function batchReviews(
     out.set(String(row.media_item_id), {
       text: row.note,
       hasSpoilers: row.has_spoilers === true,
+      ...(typeof row.id === 'string' && row.id ? { id: row.id } : {}),
     });
   }
   return out;
@@ -109,6 +115,7 @@ export function RankingBatchSheet({
   actorId,
   viewerId,
   onClose,
+  onPressTitle,
 }: {
   eventId: string | null;
   /** Which list the standings are in, for the `#7 in Movies` label. */
@@ -121,6 +128,7 @@ export function RankingBatchSheet({
   /** The reader, for the spoiler mask. */
   viewerId?: string;
   onClose: () => void;
+  onPressTitle?: (id: string) => void;
 }) {
   const { data, isPending } = useQuery({
     queryKey: ['ranking-batch', eventId],
@@ -140,7 +148,9 @@ export function RankingBatchSheet({
     .map((title) => title.mediaItemId);
   const mixed = titles.some((title) => title.action === 'saved');
   const reviews = useQuery({
-    queryKey: ['ranking-batch-reviews', eventId, actorId, titleIds.join(',')],
+    // The reader too (B1225 WX2): `public_notes` answers per reader, and its ids are what that
+    // reader's reveals are kept under.
+    queryKey: ['ranking-batch-reviews', viewerId ?? null, eventId, actorId, titleIds.join(',')],
     enabled: Boolean(eventId && actorId && titleIds.length),
     queryFn: () => batchReviews(actorId as string, titleIds),
     // As fresh as the titles: a review written since the sheet last opened shows at once.
@@ -171,16 +181,32 @@ export function RankingBatchSheet({
               const review = reviews.data?.get(title.mediaItemId) ?? null;
               return (
                 <View key={title.mediaItemId}>
-                  {title.action === 'saved' ? (
-                    <SavedRow title={title} />
-                  ) : (
-                    <RankedSummaryRow title={title} medium={title.category ?? medium} />
-                  )}
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={!onPressTitle}
+                    onPress={() => {
+                      onClose();
+                      onPressTitle?.(title.mediaItemId);
+                    }}
+                  >
+                    {title.action === 'saved' ? (
+                      <SavedRow title={title} />
+                    ) : (
+                      <RankedSummaryRow title={title} medium={title.category ?? medium} />
+                    )}
+                  </Pressable>
                   {review && actorId ? (
                     <View style={styles.review} testID="ranking-batch-review">
                       <SpoilerNote
                         text={review.text}
                         hasSpoilers={review.hasSpoilers}
+                        // The review's own id and this reader (B1225 WX2): a reveal here is the
+                        // reveal of that review on every surface, for this reader and nobody else.
+                        identity={{
+                          viewerId: viewerId ?? null,
+                          kind: 'review',
+                          id: review.id ?? null,
+                        }}
                         masked={shouldMask({
                           hasSpoilers: review.hasSpoilers,
                           mediaItemId: title.mediaItemId,
@@ -212,6 +238,7 @@ export function RankingBatchSheet({
  * implies the title was ranked.
  */
 function SavedRow({ title }: { title: RankingBatchTitle }) {
+  const theme = useTheme();
   return (
     <View
       style={styles.savedRow}
@@ -220,7 +247,11 @@ function SavedRow({ title }: { title: RankingBatchTitle }) {
       accessibilityLabel={`${title.title}, added to watchlist`}
       testID="ranking-batch-saved-row"
     >
-      <Poster uri={posterUri(title.posterPath ?? null, 'card')} title={title.title} size="row" />
+      <Poster
+        uri={posterUri(title.posterPath ?? null, 'card')}
+        title={title.title}
+        size="row"
+      />
       <View style={styles.savedText}>
         <Text variant="callout" numberOfLines={2}>
           {title.title}
