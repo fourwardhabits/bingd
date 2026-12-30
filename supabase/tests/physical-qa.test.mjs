@@ -842,9 +842,10 @@ describe('a causal group reads in the order it happened', () => {
     assert.equal(event.media_item_id, null, 'an award row names no title, as before');
     assert.deepEqual(
       Object.keys(event.payload).sort(),
-      ['award', 'award_name', 'tier', 'tier_label'],
-      'and its payload is the four keys it has always been',
+      ['award', 'award_name', 'goal_version', 'tier', 'tier_label'],
+      'only the award, tier and goal version are public, never the triggering title',
     );
+    assert.equal(event.payload.goal_version, 3, 'new awards identify the current goal rules');
   });
 
   it('drops the cause when the title leaves the collection, so a later log cannot reuse it', async () => {
