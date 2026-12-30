@@ -43,6 +43,7 @@ export type WatchedTitle = {
   /** The parent series, for a season, so a row is not a column of "Season 2". */
   seriesTitle: string | null;
   /** `media_items.season_number`, for the same reason. */
+  parentId?: string | null;
   seasonNumber: number | null;
   /** For the drill-down thumbnail. Null everywhere the catalogue has no artwork. */
   posterPath: string | null;

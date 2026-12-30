@@ -15,6 +15,7 @@ import {
   SkeletonRow,
 } from '@/ui/components';
 import { theme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 type Filter = 'all' | 'movies' | 'tv_seasons';
 
@@ -109,6 +110,8 @@ export function TopRanked({
       score: scoreFor(entry.bucket, entry.position, movieSizes),
       bucket: entry.bucket,
       season: null,
+      // §68 C: Collection's compact on-art score, the same chip in the same corner.
+      scoreCorner: HONEY,
     });
     /**
      * **One tile per series** (WS-TVC): the series' poster and name, its effective score,
@@ -125,6 +128,7 @@ export function TopRanked({
       season: null,
       scoreSource: p.source,
       rankedSeasonCount: p.rankedSeasonCount,
+      scoreCorner: HONEY,
     });
 
     if (filter === 'movies') return movieRows.slice(0, WALL).map(movieTile);
@@ -213,6 +217,7 @@ export function TopRanked({
       <SectionHeader
         title="Top ranked"
         size={headingSize}
+        editorial
         actionLabel={seeAll ? 'See all' : undefined}
         onPressAction={seeAll ? () => onSeeAll?.(seeAll) : undefined}
       />
@@ -282,7 +287,7 @@ const styles = StyleSheet.create({
    * is the heading-to-content step (`section.headingToContent`, heading-system.md §4), so
    * the content follows it with no gap of its own.
    */
-  section: { paddingTop: theme.space[5] },
+  section: { paddingTop: HONEY ? theme.space[4] : theme.space[5] },
   // The filter is a control under the heading: its content starts a control's step below.
   tabs: { paddingBottom: theme.layout.section.controlsToContent },
 });

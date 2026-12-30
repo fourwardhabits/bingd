@@ -1,4 +1,6 @@
-import { theme } from './tokens';
+import { useMemo } from 'react';
+
+import { INITIAL_THEME, useTheme, type Theme } from './tokens';
 
 /**
  * The word on the back control.
@@ -37,13 +39,27 @@ export const BACK_LABEL = 'Back';
  * five screens that got it right, and a navigation convention that differs by screen is
  * worse than either choice made consistently.
  */
-export const rootStackScreenOptions = {
-  headerShown: false,
-  headerBackTitle: BACK_LABEL,
-  contentStyle: { backgroundColor: theme.surface.base },
-  headerStyle: { backgroundColor: theme.surface.base },
-  headerTintColor: theme.text.primary,
-} as const;
+export const rootStackScreenOptionsFor = (palette: Theme) =>
+  ({
+    headerShown: false,
+    headerBackTitle: BACK_LABEL,
+    contentStyle: { backgroundColor: palette.surface.base },
+    headerStyle: { backgroundColor: palette.surface.base },
+    headerTintColor: palette.text.primary,
+  }) as const;
+
+/** The options at launch, for code that reads them outside a component. */
+export const rootStackScreenOptions = rootStackScreenOptionsFor(INITIAL_THEME);
+
+/**
+ * The stack's options in the current appearance (§65.3): headers, the content behind a
+ * transition and the Back tint repaint with everything else. One object per palette, so
+ * the navigator is not handed new options on unrelated renders.
+ */
+export function useRootStackScreenOptions() {
+  const palette = useTheme();
+  return useMemo(() => rootStackScreenOptionsFor(palette), [palette]);
+}
 
 /**
  * Anything that looks like a router-internal identifier rather than a name for a
@@ -100,6 +116,8 @@ export const ROOT_SCREEN_TITLES = {
    * from a comment's author — where "‹ Comments" is the right thing to promise.
    */
   'activity/[id]': 'Comments',
+  /** A profile's full activity, from Recent activity's See all (§65.2 #04). */
+  'activity/by/[userId]': 'Activity',
   /**
    * The award payoff (`app/awards/celebrate.tsx`), reached from a ranking that crossed
    * a tier and from the congratulations in the inbox.
@@ -112,4 +130,8 @@ export const ROOT_SCREEN_TITLES = {
   settings: 'Settings',
   /** The ranking session (backlog + Refine). Headerless; this is only ever a back label. */
   'rank-session': 'Rank',
+  /** A Search category's shelf (§65.2 #03). The screen titles itself with the shelf's name. */
+  'search/[category]': 'Search',
+  /** Group Picks as its own page (§65.2 #06); the founder's wording for the feature. */
+  'group-picks': 'Find for a Group',
 } as const;

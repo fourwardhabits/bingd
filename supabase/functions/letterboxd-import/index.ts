@@ -28,9 +28,19 @@
  * the same path `push-sender` uses. No device ever calls this and no device ever holds the
  * key that would let it: the client's whole surface is `import_create`, `import_stage`,
  * `import_ready` and `import_status`, all of which run as the caller under RLS.
+ *
+ * Since IQA round 2 (2026-12-19) "the service role" is decided by `_shared/auth.ts`, as in
+ * `tmdb-adapter` and `push-sender`: the injected key, or a service-role JWT PostgREST itself
+ * authenticates. Never a `role` claim on its own say-so.
  */
 
+// The specifier this function has always deployed with, kept exactly so a lint rule
+// cannot change which supabase-js the deploy resolves. `deno.json` here exists for the
+// checks and the tests (IQA round 2), not to move this import.
+// deno-lint-ignore no-import-prefix
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2';
+
+import { bearerToken, projectRefOf, serviceRoleResolverFromEnv, serviceRoleShapeProblem } from '../_shared/auth.ts';
 
 /**
  * The confidence rule lives in `match.mjs` — plain JavaScript with no imports, so that
@@ -591,47 +601,39 @@ async function resolveBatch(db: SupabaseClient, key: string, bearer: string | nu
   };
 }
 
+/**
+ * The service-role decision (`_shared/auth.ts`). One per isolate, so the cron tick's token is
+ * not re-confirmed every minute. Built from the platform's variables when the isolate starts.
+ */
+const isServiceRole = serviceRoleResolverFromEnv();
+
 Deno.serve(async (request: Request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: CORS });
 
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
   const url = Deno.env.get('SUPABASE_URL') ?? '';
-  const authorization = request.headers.get('Authorization') ?? '';
 
   // ---------------------------------------------------------------------------
-  // The database is the only caller. `verify_jwt` has already proven the token genuine;
-  // this checks it is the service role rather than a signed-in person.
+  // The database is the only caller, so anything that is not the service role is refused.
   //
-  // `push-sender`'s shape: compare the stripped token to the key, and fall back to the
-  // `role` claim, because Supabase now issues `sb_secret_…` keys alongside the legacy JWTs
-  // and which one the platform injects is not this function's business.
+  // It used to be enough for the token's payload to *say* `service_role` (IQA round 2
+  // replaced that): with `verify_jwt` off, a hand-made token would have claimed rows, spent
+  // provider requests and written `letterboxd_matches`, which every account shares. Now the
+  // token must be the injected key (constant-time) or a service-role JWT PostgREST
+  // authenticates, which still covers the platform injecting an `sb_secret_…` key while the
+  // vault holds the legacy JWT.
   //
-  // **The empty-key case is refused explicitly.** An earlier version tested
+  // **An empty key matches nothing.** An earlier version tested
   // `authorization.includes(serviceKey)`, which is true of every string when `serviceKey`
-  // is `''` — so a project with the env var missing skipped the role check entirely. It
-  // happened to fail later, when `createClient(url, '')` could not authenticate, which is
-  // failing closed by accident rather than by design.
+  // is `''`. The shared check never compares against an empty key, and a missing key is
+  // still answered BG500 below, after the caller has been checked.
   // ---------------------------------------------------------------------------
-  const token = authorization.replace(/^Bearer\s+/i, '').trim();
+  const token = bearerToken(request.headers.get('Authorization'));
 
-  const claimsServiceRole = (() => {
-    if (serviceKey !== '' && token === serviceKey) return true;
-    const parts = token.split('.');
-    if (parts.length !== 3) return false;
-    try {
-      // base64**url** — `atob` wants `+` and `/` and demands padding, so a raw JWT payload
-      // throws without these two lines and the fallback is silently dead. `push-sender`
-      // does the same conversion, and the fallback exists for the same reason it does
-      // there: Supabase issues `sb_secret_…` keys alongside the legacy JWTs, so an equality
-      // test against the env var is not always the whole answer.
-      const padded = parts[1]!.replace(/-/g, '+').replace(/_/g, '/');
-      return JSON.parse(atob(padded.padEnd(Math.ceil(padded.length / 4) * 4, '=')))?.role === 'service_role';
-    } catch {
-      return false;
+  if (!(await isServiceRole(token))) {
+    if (token && serviceRoleShapeProblem(token, { projectRef: projectRefOf(url) }) === null) {
+      console.warn('letterboxd-import: a token claiming service_role was not confirmed by the platform');
     }
-  })();
-
-  if (!claimsServiceRole) {
     return json({ error: { code: 'BG403', message: 'service role required' } }, 403);
   }
 

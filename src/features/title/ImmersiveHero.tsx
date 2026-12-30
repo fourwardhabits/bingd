@@ -4,7 +4,9 @@ import { Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 
 import type { HeroArtwork } from '@/lib/hero';
 import { Poster } from '@/ui/components';
-import { inkAlpha, theme } from '@/ui/tokens';
+import { missingArtGround } from '@/ui/components/TitleHero';
+import { inkAlpha, theme, createThemedStyles, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 export type ImmersiveHeroProps = {
   artwork: HeroArtwork;
@@ -25,6 +27,21 @@ export type ImmersiveHeroProps = {
    * here, so the bar is opaque before the module's controls pass under it.
    */
   onModuleTop?: (y: number) => void;
+  /**
+   * The artwork is on screen (§65.4.2): the title accent may sample it now, from the file
+   * this image already loaded. Absent when the accent is off.
+   */
+  onArtworkLoad?: () => void;
+  /**
+   * The accent's wash (§65.4.5), drawn at the band's lower edge under the title card,
+   * which is opaque, so no reading text is ever on it. Absent when there is no accent.
+   */
+  wash?: ReactNode;
+  /**
+   * On Light no accent wash is drawn over the art's foot. The art still fades into the page
+   * (P17: the owner's Light title dissolves into Cream as Dark's does into Garnet).
+   */
+  hardEdge?: boolean;
   /** The module's contents: title, genres, metadata, director, actions and scores. */
   children: ReactNode;
 };
@@ -69,14 +86,22 @@ export function ImmersiveHero({
   viewportHeight,
   onHeight,
   onModuleTop,
+  onArtworkLoad,
+  wash,
+  hardEdge = false,
   children,
 }: ImmersiveHeroProps) {
+  const styles = useStyles();
+  const live = useTheme();
   const { width, height: windowHeight } = useWindowDimensions();
   const viewport = Math.round(viewportHeight && viewportHeight > 0 ? viewportHeight : windowHeight);
   const barBand = topInset + NAV_BAR_HEIGHT;
   const band = bandHeight({ treatment: artwork.treatment, width, viewport, barBand });
-  const overlap = moduleOverlap(band);
+  // Start the identity in the opaque foot of the fade. Leave upright posters clear.
+  const open = HONEY;
+  const overlap = open ? (artwork.treatment === 'backdrop' ? Math.min(42, Math.round(band * 0.13)) : 0) : moduleOverlap(band);
   const onArtwork = Boolean(artwork.uri);
+  const fade = open ? studyFadeHeight(artwork.treatment, band) : 0;
 
   return (
     <View
@@ -84,13 +109,17 @@ export function ImmersiveHero({
       style={styles.hero}
       onLayout={(event) => onHeight?.(event.nativeEvent.layout.height)}
     >
-      <View testID="immersive-art" style={[styles.band, { height: band }]}>
+      <View
+        testID="immersive-art"
+        style={[styles.band, !artwork.uri && styles.fallback, { height: band }]}
+      >
         {artwork.treatment === 'backdrop' ? (
           <Image
             source={{ uri: artwork.uri }}
             contentFit="cover"
             contentPosition="center"
             transition={theme.duration.navigation}
+            onLoad={onArtworkLoad}
             style={StyleSheet.absoluteFill}
             accessibilityIgnoresInvertColors
           />
@@ -105,6 +134,7 @@ export function ImmersiveHero({
                   source={{ uri: artwork.uri }}
                   contentFit="cover"
                   blurRadius={POSTER_BLUR}
+                  onLoad={onArtworkLoad}
                   style={StyleSheet.absoluteFill}
                   accessibilityIgnoresInvertColors
                 />
@@ -116,6 +146,32 @@ export function ImmersiveHero({
             </View>
           </>
         )}
+        {wash && onArtwork && !hardEdge ? (
+          <View
+            pointerEvents="none"
+            // The same narrow edge in both layouts: in the new one it shows through the
+            // fade below rather than above a card.
+            style={[styles.washSlot, { height: moduleOverlap(band) + WASH_ABOVE_MODULE }]}
+          >
+            {wash}
+          </View>
+        ) : null}
+        {/* The new layout's one fade: the art's foot dissolves into the live page colour
+            (never black, never a fixed Paper), over the wash, so the page begins where the
+            picture ends and no reading text is ever on the art. */}
+        {fade > 0 ? (
+          <View
+            pointerEvents="none"
+            testID="immersive-fade"
+            style={[
+              styles.pageFade,
+              {
+                height: fade,
+                experimental_backgroundImage: studyFadeGradient(live.fade),
+              },
+            ]}
+          />
+        ) : null}
         {/* The scrim the top controls need on any artwork — the one `TitleHero` draws. */}
         {onArtwork ? (
           <View
@@ -126,11 +182,11 @@ export function ImmersiveHero({
       </View>
 
       <View
-        style={[styles.moduleRow, { marginTop: -overlap }]}
+        style={[open ? styles.openRow : styles.moduleRow, { marginTop: -overlap }]}
         onLayout={(event) => onModuleTop?.(Math.round(event.nativeEvent.layout.y))}
         testID="immersive-module-row"
       >
-        <View testID="immersive-module" style={styles.module}>
+        <View testID="immersive-module" style={open ? styles.openModule : styles.module}>
           {children}
         </View>
       </View>
@@ -159,11 +215,77 @@ export function bandHeight({
   viewport: number;
   barBand: number;
 }): number {
+  if (HONEY) {
+    // The study's open art (site v9 Title): 289 high at 390, from the top of the screen;
+    // never less than the bar plus a clear strip of picture. A poster-only title keeps its
+    // upright poster under the bar, with a short foot for the fade rather than an overlap.
+    if (treatment !== 'backdrop') return barBand + POSTER_HEIGHT + STUDY_POSTER_FOOT;
+    return Math.max(Math.round(width * STUDY_ART_SHARE), barBand + MIN_VISIBLE);
+  }
   if (treatment !== 'backdrop') return barBand + POSTER_HEIGHT + POSTER_FOOT;
   const frame = width / BACKDROP_RATIO;
   const floor = Math.max(Math.round(frame * BAND_STRETCH), barBand + MIN_VISIBLE);
   const ceiling = Math.max(Math.round(frame * BAND_MAX_STRETCH), floor);
   return Math.min(Math.max(Math.round(viewport * BAND_SHARE), floor), ceiling);
+}
+
+/**
+ * The band's visible crop, as the title accent samples it (§65.4.1): `cover`, centred, in a
+ * frame of the band's width over its height.
+ */
+export function immersiveBandAspect({
+  treatment,
+  width,
+  viewport,
+  topInset,
+}: {
+  treatment: HeroArtwork['treatment'];
+  width: number;
+  viewport: number;
+  topInset: number;
+}): number {
+  return width / bandHeight({ treatment, width, viewport, barBand: topInset + NAV_BAR_HEIGHT });
+}
+
+/** How much of the wash shows above the title card: a narrow edge, over the art only. */
+const WASH_ABOVE_MODULE = 24;
+
+/**
+ * **The open title head** (§68, checkpoint 3 review; new layout only), from site v9's Title
+ * at 390: the art edge to edge from the top of the screen, 289 high; its lower part fading
+ * into the page; the body under it on a 19pt line.
+ */
+export const STUDY_ART_SHARE = 289 / 390;
+export const STUDY_BODY_INSET = 19;
+/** The share of a backdrop that fades into the page: its lower 36%. */
+export const STUDY_FADE_SHARE = 0.36;
+/** Under a poster-only title's poster: the foot the fade crosses, clear of the poster. */
+export const STUDY_POSTER_FOOT = 32;
+
+/**
+ * The fade's curve, in the live page colour: eased, as `TitleHero`'s, so it reads as the
+ * art dissolving rather than as a ramp with a visible start, and full page colour arriving
+ * at the edge the body starts on.
+ */
+export const studyFadeGradient = (fade: (alpha: number) => string) =>
+  [
+    'linear-gradient(to bottom,',
+    `${fade(0)} 0%,`,
+    `${fade(0.035)} 10%,`,
+    `${fade(0.12)} 20%,`,
+    `${fade(0.25)} 30%,`,
+    `${fade(0.40)} 40%,`,
+    `${fade(0.56)} 50%,`,
+    `${fade(0.71)} 60%,`,
+    `${fade(0.84)} 70%,`,
+    `${fade(0.93)} 80%,`,
+    `${fade(0.98)} 90%,`,
+    `${fade(1)} 100%)`,
+  ].join(' ');
+
+/** How tall the art's fade into the page is. */
+export function studyFadeHeight(treatment: HeroArtwork['treatment'], band: number): number {
+  return treatment === 'backdrop' ? Math.round(band * STUDY_FADE_SHARE) : STUDY_POSTER_FOOT;
 }
 
 /** How far the module rises over the band: a share of the band's displayed height. */
@@ -206,13 +328,23 @@ const TOP_SCRIM = [
   `${inkAlpha(0)} 100%)`,
 ].join(' ');
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   hero: { flexDirection: 'column' },
   band: { overflow: 'hidden', backgroundColor: theme.surface.sunken },
+  // No artwork at all: the deep title fade in Dark, as `TitleHero` (§65 review C).
+  fallback: { backgroundColor: missingArtGround(theme) },
   topScrim: { position: 'absolute', top: 0, left: 0, right: 0 },
+  washSlot: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  pageFade: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   posterDim: { backgroundColor: inkAlpha(0.25) },
   posterSlot: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
   moduleRow: { paddingHorizontal: SHEET_INSET },
+  /**
+   * The new layout's open body (site v9 Title): no card, no border, no radius; the page
+   * itself on a 19pt line, starting where the art's fade ends.
+   */
+  openRow: { paddingHorizontal: STUDY_BODY_INSET },
+  openModule: { paddingTop: theme.space[1], gap: theme.space[4] },
   /**
    * **The title card** (final title refinement, 2026-11-06). Paper, rounded, inset 12pt, and
    * closed by one hairline — the app's quietest edge, no shadow — so it reads as the card
@@ -230,4 +362,4 @@ const styles = StyleSheet.create({
     paddingBottom: theme.space[4],
     gap: theme.space[3],
   },
-});
+}));

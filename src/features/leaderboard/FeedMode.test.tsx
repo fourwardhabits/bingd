@@ -1,14 +1,26 @@
+import { editorial } from '@/ui/tokens/color';
 import { act, cleanup, fireEvent, waitFor, within } from '@testing-library/react-native';
 import { BackHandler, StyleSheet, type TextStyle, type ViewStyle } from 'react-native';
 
 import { renderWithProviders } from '@/test-utils/render';
-import { theme } from '@/ui/tokens';
+import { theme, wineSurfaceTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
+let mockReturning = false;
+import { resetWhatsNewForTests } from '@/features/whats-new/seen';
+
 import { FEED_CARD } from '@/features/feed/FeedPostSurface';
 
 // Not colocated with the screen: everything under app/ is pulled into the bundle by
 // expo-router's require.context, which has no exclusion for test files. See
 // app-directory.test.ts.
 import FeedScreen from '../../../app/(tabs)/feed';
+import { GLASS_FADE, TRENDING_BAND_FOOT } from '@/features/trending/TrendingGlass';
+import { TILT_ROOM, TILT_ROOM_BELOW, TILT_STAGGER } from '@/ui/components/PosterWall';
+
+/** A Feed heading as drawn: sentence case in the new layout (§68 A2), uppercase in the minimal one. */
+const asDrawn = (title: string) => (HONEY ? title : title.toUpperCase());
+
+const WHATS_NEW_KEY = 'user-1.whatsNew.seen';
 
 /**
  * The Feed ↔ Leaderboard toggle, the board's category dropdown and timeframe switch, and
@@ -60,6 +72,11 @@ jest.mock('@/lib/supabase', () => ({
 
 const mockPush = jest.fn();
 const mockSetParams = jest.fn();
+/**
+ * The router's own `setParams`, which a cold start from a link reaches before the root
+ * navigator is ready (it throws there: PeopleLinkRouter.test.tsx). The Feed no longer uses it.
+ */
+const mockRouterSetParams = jest.fn();
 
 /**
  * The route's parameters, mutable so a test can deliver an arrival on People (§A15).
@@ -90,6 +107,8 @@ const mockNavigation = {
     return () => {};
   },
   isFocused: () => mockNavigation.focused,
+  // The Feed clears a consumed link through its own navigation object (C16).
+  setParams: (...a: unknown[]) => mockSetParams(...a),
 };
 
 const pressFeedTab = () => {
@@ -99,7 +118,7 @@ const pressFeedTab = () => {
 };
 
 jest.mock('expo-router', () => ({
-  useRouter: () => ({ push: mockPush, setParams: (...a: unknown[]) => mockSetParams(...a) }),
+  useRouter: () => ({ push: mockPush, setParams: (...a: unknown[]) => mockRouterSetParams(...a) }),
   // The Feed reads `show=people` so onboarding and an empty feed can open it on People
   // (§A15). Mutable, so a test can deliver that arrival.
   useLocalSearchParams: () => mockParams,
@@ -107,7 +126,11 @@ jest.mock('expo-router', () => ({
   // focused screen does.
   useFocusEffect: (callback: () => void) => callback(),
   useNavigation: () => mockNavigation,
+  useIsFocused: () => mockNavigation.focused,
 }));
+
+// §25 on the Feed itself (below). Every other test here starts with this release seen.
+jest.unmock('@/features/whats-new/WhatsNewSheet');
 
 /**
  * The trending shelf's titles. Empty unless a test stocks it, which is also what the real
@@ -140,7 +163,11 @@ jest.mock('@/lib/prefs', () => ({
   readPref: (name: string) =>
     mockPrefFailing.has(name)
       ? Promise.reject(new Error('store unavailable'))
-      : Promise.resolve(mockPrefStore[name] ?? null),
+      : // §25: every account here has seen this release's notes unless a test says
+        // otherwise (by storing null), so the Feed is not under them.
+        name.endsWith('.whatsNew.seen') && mockPrefStore[name] === undefined
+        ? Promise.resolve(jest.requireActual('@/features/whats-new/release').WHATS_NEW_RELEASE)
+        : Promise.resolve(mockPrefStore[name] ?? null),
   writePref: (name: string, value: unknown) => {
     mockPrefWrites.push({ name, value });
     mockPrefStore[name] = value;
@@ -195,6 +222,7 @@ beforeEach(() => {
   mockNavigation.focused = true;
   mockParams = {};
   mockSetParams.mockClear();
+  mockRouterSetParams.mockClear();
   jest
     .spyOn(BackHandler, 'addEventListener')
     .mockImplementation(((_event: string, handler: () => boolean) => {
@@ -208,12 +236,14 @@ beforeEach(() => {
   for (const key of Object.keys(mockBoard)) delete mockBoard[key];
   for (const key of Object.keys(mockStanding)) delete mockStanding[key];
   for (const key of Object.keys(mockPrefStore)) delete mockPrefStore[key];
+  resetWhatsNewForTests();
   mockPrefWrites.length = 0;
   mockPrefFailing.clear();
 
   mockTrendingItems = [];
   mockRpc.mockReset();
   mockRpc.mockImplementation((name: string, args: Record<string, unknown>) => {
+    if(name==='claim_refresh21') return Promise.resolve({data:mockReturning,error:null});
     if (name === 'leaderboard') {
       return Promise.resolve({ data: mockBoard[boardKey(args)] ?? [], error: null });
     }
@@ -1379,7 +1409,7 @@ describe('the content header gutter', () => {
     await toBoard(view);
 
     expect(leftInsetOf(view.getByTestId('leaderboard-category'))).toBe(theme.layout.gutter);
-    expect(leftInsetOf(view.getByText('LEADERBOARD'))).toBe(theme.layout.gutter);
+    expect(leftInsetOf(view.getByText(asDrawn('Leaderboard')))).toBe(theme.layout.gutter);
   });
 
   /**
@@ -1443,7 +1473,7 @@ describe('the People mode', () => {
     expect(view.getByLabelText('Discover people')).toBeTruthy();
     // DISCOVER PEOPLE replaced PEOPLE YOU MAY KNOW (founder, UI consistency sprint,
     // 2026-11-10): the same uppercase Maroon label as the other Feed modes' headings.
-    expect(view.getByText('DISCOVER PEOPLE')).toBeTruthy();
+    expect(view.getByText(asDrawn('Discover people'))).toBeTruthy();
     expect(view.queryByText('PEOPLE YOU MAY KNOW')).toBeNull();
     expect(view.queryByLabelText('People you may know')).toBeNull();
   });
@@ -1516,6 +1546,7 @@ describe('arriving to find people', () => {
 
     await waitFor(() => expect(view.getByLabelText('Discover people')).toBeTruthy());
     expect(mockSetParams).toHaveBeenCalledWith({ show: undefined, from: undefined });
+    expect(mockRouterSetParams).not.toHaveBeenCalled();
     expect(mockTrack).toHaveBeenCalledWith({
       name: 'people_suggestions_viewed',
       props: { source: 'onboarding', mode: 'mutuals' },
@@ -1615,16 +1646,22 @@ describe('the Feed headings', () => {
     };
   };
 
+  // New layout (§68 A2): DM Serif Display 22/28 in primary ink. Minimal: the 13pt Maroon label.
   const SHARED = {
-    fontSize: theme.typography.sectionHeading.fontSize,
-    lineHeight: theme.typography.sectionHeading.lineHeight,
-    fontFamily: theme.typography.sectionHeading.fontFamily,
-    letterSpacing: theme.typography.sectionHeading.letterSpacing,
-    color: theme.semantic.action,
+    fontSize: (HONEY ? theme.typography.title2 : theme.typography.sectionHeading).fontSize,
+    lineHeight: (HONEY ? theme.typography.title2 : theme.typography.sectionHeading).lineHeight,
+    fontFamily: (HONEY ? theme.typography.title2 : theme.typography.sectionHeading).fontFamily,
+    letterSpacing: (HONEY ? theme.typography.title2 : theme.typography.sectionHeading)
+      .letterSpacing,
+    color: HONEY ? editorial.ink : theme.semantic.action,
     maxFontSizeMultiplier: 1.3,
     numberOfLines: undefined,
     adjustsFontSizeToFit: undefined,
   };
+  // On the Wine shelf (§68, site v9) the heading takes the shelf's cream, in either mode.
+  const ON_SHELF = HONEY
+    ? { ...SHARED, color: wineSurfaceTheme('shelf', theme.scheme).scheme==='light'?editorial.ink:wineSurfaceTheme('shelf', theme.scheme).text.primary }
+    : SHARED;
 
   it('draws TRENDING NOW, then one rule and RECENT ACTIVITY, in the one heading style', async () => {
     mockTrendingItems = [
@@ -1640,15 +1677,56 @@ describe('the Feed headings', () => {
     ];
     const view = await open();
 
-    await waitFor(() => expect(view.getAllByText('TRENDING NOW').length).toBeGreaterThan(0));
-    expect(treatment(view.getAllByText('TRENDING NOW')[0]!)).toEqual(SHARED);
+    await waitFor(() => expect(view.getAllByText(asDrawn('Trending now')).length).toBeGreaterThan(0));
+    expect(treatment(view.getAllByText(asDrawn('Trending now'))[0]!)).toEqual(ON_SHELF);
     // The Feed's separator under the shelf, then the heading in the same type.
-    const heading = view.getByText('RECENT ACTIVITY');
+    const heading = view.getByText(asDrawn('Recent activity'));
     expect(treatment(heading)).toEqual(SHARED);
     expect(view.getByLabelText('Recent activity').props.accessibilityRole).toBe('header');
     expect(view.queryByText('FOLLOWER ACTIVITY')).toBeNull();
     const start = view.getByTestId('feed-activity-start');
-    expect(StyleSheet.flatten(start.props.style).paddingTop).toBe(theme.space[4]);
+    if (HONEY) {
+      // §68 A3/A4: the heading row and the tilted rail share one band on the ribbed glass,
+      // which ends in one fade; that fade is the whole gap to Recent activity. No curtain,
+      // no extra 24 + 24, no rule.
+      const band = view.getByTestId('feed-trending-band');
+      expect(within(band).getByTestId('feed-content-header')).toBeTruthy();
+      expect(within(band).getByTestId('poster-shelf-tilted')).toBeTruthy();
+      const glass = within(band).getByTestId('trending-glass', { includeHiddenElements: true });
+      expect(glass.props.pointerEvents).toBe('none');
+      expect(glass.props.accessibilityElementsHidden).toBe(true);
+      const fade = StyleSheet.flatten(
+        within(band).getByTestId('trending-glass-fade', { includeHiddenElements: true }).props
+          .style,
+      ) as ViewStyle & { experimental_backgroundImage?: string };
+      // The curtain is kept: the one fade, at its full height, into the page colour.
+      expect(fade.height).toBeCloseTo(GLASS_FADE*1.1);
+      expect(fade.experimental_backgroundImage).toContain(`${theme.surface.base})`);
+      // Extend the fade upward and keep its end fixed.
+      const foot = Number(StyleSheet.flatten(band.props.style).paddingBottom);
+      expect(foot).toBe(TRENDING_BAND_FOOT);
+      expect(StyleSheet.flatten(view.getByTestId("feed-content-header").props.style).paddingBottom).toBe(6);
+      expect(foot - GLASS_FADE).toBe(2.5);
+      expect(fade.experimental_backgroundImage).toContain(' 80%');
+      const startTop = Number(StyleSheet.flatten(start.props.style).paddingTop);
+      const lowestEdge = TILT_STAGGER + 2.2;
+      expect(TILT_ROOM_BELOW - lowestEdge).toBeGreaterThan(0);
+      for (const capTop of [8.6, 6.4]) {
+        const visible = TILT_ROOM_BELOW - lowestEdge + foot + startTop + capTop;
+        expect(visible).toBeGreaterThanOrEqual(16.5);
+        expect(visible).toBeLessThanOrEqual(54);
+        expect(startTop+foot).toBeCloseTo(35.5);
+        expect(visible-Number(fade.height)).toBeGreaterThan(4);
+      }
+      expect(start.props.children.filter(Boolean)).toHaveLength(1);
+      expect(view.queryByTestId('feed-curtain')).toBeNull();
+    } else {
+      expect(view.queryByTestId('feed-curtain')).toBeNull();
+      expect(view.queryByTestId('feed-curtain-fade')).toBeNull();
+      expect(StyleSheet.flatten(start.props.style).paddingTop).toBe(theme.space[4]);
+      // The rule, then the heading.
+      expect(start.props.children.filter(Boolean)).toHaveLength(2);
+    }
   });
 
   /**
@@ -1662,12 +1740,14 @@ describe('the Feed headings', () => {
    */
   it('puts the first post as far under RECENT ACTIVITY as the shelf is under TRENDING NOW', async () => {
     const view = await open();
-    await waitFor(() => expect(view.getByText('RECENT ACTIVITY')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(asDrawn('Recent activity'))).toBeTruthy());
     const start = StyleSheet.flatten(view.getByTestId('feed-activity-start').props.style);
 
-    const trending =
-      (theme.layout.minTapTarget - theme.typography.sectionHeading.lineHeight) / 2 +
-      theme.space[1];
+    // New layout: the serif heading's 28pt line in the 44pt row, then the tilted rail's room.
+    const trending = HONEY
+      ? (theme.layout.minTapTarget - theme.typography.title2.lineHeight) / 2 + TILT_ROOM
+      : (theme.layout.minTapTarget - theme.typography.sectionHeading.lineHeight) / 2 +
+        theme.space[1];
     const recent = Number(start.paddingBottom) + FEED_CARD.leading;
     expect(recent).toBe(theme.space[4]);
     expect(Math.abs(recent - trending)).toBeLessThanOrEqual(1);
@@ -1676,30 +1756,33 @@ describe('the Feed headings', () => {
   it('draws no rule above RECENT ACTIVITY when there is no shelf to divide it from', async () => {
     mockTrendingItems = [];
     const view = await open();
-    await waitFor(() => expect(view.getByText('RECENT ACTIVITY')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(asDrawn('Recent activity'))).toBeTruthy());
     const start = view.getByTestId('feed-activity-start');
     // The heading alone: one child, the header row.
     expect(within(start).getByLabelText('Recent activity').props.accessibilityRole).toBe('header');
     expect(start.props.children.filter(Boolean)).toHaveLength(1);
-    expect(view.queryByText('TRENDING NOW')).toBeNull();
+    expect(view.queryByText(asDrawn('Trending now'))).toBeNull();
+    // No shelf, no curtain, in either layout.
+    expect(view.queryByTestId('feed-curtain')).toBeNull();
+    expect(view.queryByTestId('feed-curtain-fade')).toBeNull();
   });
 
   it('names the board LEADERBOARD in the same style, once, beside the mode toggle', async () => {
     const view = await open();
     await toBoard(view);
-    expect(view.getAllByText('LEADERBOARD')).toHaveLength(1);
-    const heading = view.getByText('LEADERBOARD');
+    expect(view.getAllByText(asDrawn('Leaderboard'))).toHaveLength(1);
+    const heading = view.getByText(asDrawn('Leaderboard'));
     expect(treatment(heading)).toEqual(SHARED);
     const row = view.getByTestId('feed-content-header');
-    expect(within(row).getByText('LEADERBOARD')).toBeTruthy();
+    expect(within(row).getByText(asDrawn('Leaderboard'))).toBeTruthy();
     expect(within(row).getByLabelText('Feed mode')).toBeTruthy();
   });
 
   it('names People DISCOVER PEOPLE in the same style, not shrunk to fit', async () => {
     const view = await open();
     await toPeople(view);
-    expect(treatment(view.getByText('DISCOVER PEOPLE'))).toEqual(SHARED);
-    expect(sizeOf(view.getByText('DISCOVER PEOPLE'))).toBe(13);
+    expect(treatment(view.getByText(asDrawn('Discover people')))).toEqual(SHARED);
+    expect(sizeOf(view.getByText(asDrawn('Discover people')))).toBe(HONEY ? 22 : 13);
   });
 });
 
@@ -1763,7 +1846,7 @@ describe('the board controls', () => {
     const row = view.getByTestId('feed-content-header');
     expect(within(row).queryByTestId('leaderboard-category')).toBeNull();
     expect(within(row).queryByTestId('leaderboard-timeframe')).toBeNull();
-    expect(within(view.getByTestId('leaderboard-controls')).queryByText('LEADERBOARD')).toBeNull();
+    expect(within(view.getByTestId('leaderboard-controls')).queryByText(asDrawn('Leaderboard'))).toBeNull();
   });
 
   it('closed, the dropdown always names the category showing', async () => {
@@ -1823,3 +1906,50 @@ describe('the board controls', () => {
     expect(view.queryByTestId(/count/)).toBeNull();
   });
 });
+
+describe('existing-account refresh on Feed',()=>{
+ beforeEach(()=>{mockReturning=true});
+ afterEach(()=>{mockReturning=false});
+ it('only starts on an affirmative claim, and returns to Feed after the final page',async()=>{
+  if(!HONEY)return;
+  const view=await renderWithProviders(<FeedScreen/>);
+  await view.findByText('What’s new · 1 of 4');
+  expect(view.queryByText('Skip')).toBeNull();
+  for (const label of ['Next','Next','Next','Done']) {
+    await fireEvent.press(view.getByText(label));
+  }
+  expect(view.queryByText(/What’s new ·/)).toBeNull();
+  expect(mockRpc).toHaveBeenCalledWith('claim_refresh21',{p_viewer:'user-1'});
+  expect(view.getByLabelText('Feed')).toBeTruthy();
+ });
+ it('does not claim when navigated by link',async()=>{
+  mockParams={show:'people'};
+  const view=await open();
+  expect(view.queryByText(/What’s new ·/)).toBeNull();
+  expect(mockRpc.mock.calls.some(([k])=>k==='claim_refresh21')).toBe(false);
+ });
+ it('yields to a new deep link',async()=>{
+    if(!HONEY)return;
+    const view=await renderWithProviders(<FeedScreen/>);
+    await view.findByText('What’s new · 1 of 4');
+    // show=people arrives on this route (the router's setParams on a mounted tab).
+    mockParams = { show: 'people', from: 'onboarding' };
+    await view.rerender(<FeedScreen />);
+    await waitFor(() => expect(view.getByLabelText('Discover people')).toBeTruthy());
+    expect(view.queryByText(/What’s new ·/)).toBeNull();
+    expect(mockSetParams).toHaveBeenCalledWith({ show: undefined, from: undefined });
+
+    // Consumed, then a later focus: still not over the page.
+    mockParams = {};
+    await view.rerender(<FeedScreen />);
+    mockNavigation.focused = false;
+    await view.rerender(<FeedScreen />);
+    mockNavigation.focused = true;
+    await view.rerender(<FeedScreen />);
+    await act(async () => {});
+    expect(view.queryByText(/What’s new ·/)).toBeNull();
+    expect(view.getByLabelText('Discover people')).toBeTruthy();
+    expect(mockRpc.mock.calls.filter(([k])=>k==='claim_refresh21')).toHaveLength(1);
+  });
+});
+

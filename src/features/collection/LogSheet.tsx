@@ -1,7 +1,10 @@
+import {useNewUnlocks} from '../awards/use-new-unlocks';
+import {trackCelebrations} from '../awards/celebration-queue';
+import { useCountUp } from '@/features/ranking/count-up';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Alert, AppState, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { invalidateAfterCollectionChange, invalidateRankingsBesides } from './invalidate';
 import { asRankingCategory, CATEGORY_NAME } from './use-collection';
@@ -15,7 +18,8 @@ import {
   readNewNoteVisibility,
   rememberShareChoice,
 } from './note-visibility-pref';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 import {
   BucketChoices,
   EDIT_ICON_NAME,
@@ -29,7 +33,10 @@ import {
   type BucketId,
 } from '@/ui/components';
 
-import { NoteClaims, NoteInput } from './NoteComposer';
+import { LogPageHead } from './LogPageHead';
+import { WatchWriting } from './WatchWriting';
+import { RankReceipt } from './RankReceipt';
+import { NoteClaims, NoteInput, NoteShareRow } from './NoteComposer';
 import { CompanionPicker } from './CompanionPicker';
 import { formatWatchDate, today } from './dates';
 import {
@@ -69,6 +76,11 @@ export type LoggableTitle = {
   title: string;
   year: number | null;
   posterUri: string | null;
+  /**
+   * The landscape still for the new layout's artwork head (BI3), where the caller has it.
+   * Absent, the poster is cropped into the same frame; neither, the title fallback colour.
+   */
+  backdropUri?: string | null;
   /**
    * Decides the category line. A whole show is loggable and rankable in its own pool since
    * 20261114000200; its seasons are separate titles with separate rankings.
@@ -253,7 +265,13 @@ export type RankContext = { freshLog: boolean };
  * `rank_answer`'s reply, and re-querying for a number the previous screen was
  * holding would put a spinner in the middle of a finished act.
  */
+function PlacementHeader({result}:{result:PostRank}){
+  const category=asRankingCategory(result.category);
+  const score=useCountUp(result.score,0,1000);
+  return <RankReceipt score={result.score} shown={score} placement={result.position > 0 ? (result.movementLabel || '#'+result.position)+' in '+CATEGORY_NAME[category] : ''}/>;
+}
 export type PostRank = {
+  movementLabel?:string;
   score: number;
   position: number;
   /** The server's own word — `movies`, `tv_seasons` or `tv_shows`. */
@@ -377,8 +395,13 @@ function Body({
   onUpdateShow,
   seedNote = null,
 }: LogSheetProps & { title: LoggableTitle }) {
+  const styles = useStyles();
   const queryClient = useQueryClient();
   const profile = useCurrentProfile();
+  const detectBeforeRank = useNewUnlocks(profile.id);
+  function captureLogAwards(){
+    trackCelebrations(detectBeforeRank().then(rows=>rows.map(row=>({kind:'award' as const,...row}))));
+  }
   const logState = useLogState(profile.id, title.id);
   /**
    * What a new note opens on for this reader: their last explicit *Share as a review*
@@ -565,6 +588,7 @@ function Body({
    * bucket's own double tap — and a ref says that without a render per write.
    */
   const choosing = useRef(false);
+  const [committingRating,setCommittingRating]=useState(false);
   /**
    * Set when a detail write here — a note, a date or a companion — is what created the
    * `user_media` row, so `choose` can still count the title's first watch when
@@ -587,7 +611,7 @@ function Body({
   const heldForFailure = useRef(false);
   const [problem, setProblem] = useState<string | null>(null);
 
-  const people = useTaggablePeople(profile.id);
+  const people = useTaggablePeople(profile.id, expanded === 'who');
   const companions = useCompanions(profile.id, title.id);
   const saveCompanions = useSetCompanions(profile.id);
   // Same overlay rule as the note: null means untouched, so the stored list shows
@@ -602,6 +626,12 @@ function Body({
   // would keep using the coalescing writer against a row that already exists. Only
   // ever written from inside an async callback, never during render.
   const createdRow = useRef(false);
+  // A first-watch draft is local until log_title confirms the watch. Subsequent
+  // retries use the same acknowledgement and never create another watch.
+  const draftWriting=useRef<{note:string;visibility:NoteVisibility;spoilers:boolean}|null>(null);
+  const savingWriting=useRef<Promise<void>|null>(null);
+  const [writingBusy,setWritingBusy]=useState(false);
+  const resumeRank=useRef<(()=>Promise<void>)|null>(null);
   /**
    * One lane for every write that touches `watched_on`.
    *
@@ -851,11 +881,13 @@ function Body({
     // a note, pause long enough for the autosave, tap I liked it, and nothing happened.
     if (choosing.current) return;
     choosing.current = true;
+    if(HONEY)setCommittingRating(true);
     try {
       // **Whatever the reader filled in above the buckets lands before the bucket.**
       // Typed text still waiting out its debounce is handed over now, then both lanes
       // are waited out, so a note, date or companion that creates the row has done so
       // before `log_title` asks whether it exists. Resolved lanes cost a microtask.
+      if(resumeRank.current) return await resumeRank.current();
       const failuresBefore = detailFailures.current;
       flushNote();
       await Promise.all([dateQueue.current, companionQueue.current]);
@@ -876,6 +908,7 @@ function Body({
       await commitBucket(chosen);
     } finally {
       choosing.current = false;
+      if(HONEY)setCommittingRating(false);
     }
   };
 
@@ -1106,6 +1139,16 @@ function Body({
      * all it leaves out is the other two ranked pools — which is what `supersededBy` runs.
      * Every other end of the session (Close, back, a failure, an unmount) runs this in full.
      */
+    const continueRank=async()=>{
+      if(draftWriting.current){
+        const writing=draftWriting.current;
+        const failures=detailFailures.current;
+        dirtyNote.current=false;
+        await saveDetailsRef.current(writing);
+        if(failures!==detailFailures.current || dirtyNote.current) return;
+        draftWriting.current=null;
+      }
+      resumeRank.current=null;
     if (onRank) {
       holdUntilRankingOpens(refresh, {
         mediaItemId: title.id,
@@ -1113,9 +1156,13 @@ function Body({
           invalidateRankingsBesides(queryClient, profile.id, category),
       });
     } else refresh();
+    if(onRank) captureLogAwards();
     onRank?.(chosen, 'start', {
       freshLog: result.outcome === 'ok' && (Boolean(result.created) || createdByDetails),
     });
+    };
+    resumeRank.current=continueRank;
+    await continueRank();
   };
 
   /**
@@ -1150,7 +1197,7 @@ function Body({
     // instant before that local read landed (Codex review of the combined candidate).
     // A held seed is not the reader's writing yet (`seedNote`): a date written meanwhile
     // goes on its own, and the draft and its claims wait for *Share as a review*.
-    const held = holdingSeed.current;
+    const held = holdingSeed.current || (draftWriting.current!==null && next.note===undefined);
     const noteChanged = !held && notesReady && trimmed !== (knownNote.current ?? state.note);
     const dateChanged = nextDate != null && nextDate !== state.watchedOn;
     // The two claims travel with the note and are meaningless without one, so a
@@ -1317,7 +1364,7 @@ function Body({
         // A failed note write is still unsaved writing: re-arm the dirty flag so the
         // next flush — the next keystroke, blur or close — retries rather than
         // treating the failure as the end of the story.
-        if (!ok && noteChanged) dirtyNote.current = true;
+        if (!ok && (noteChanged || claimsChanged)) dirtyNote.current = true;
       }
     });
 
@@ -1577,7 +1624,7 @@ function Body({
 
   const companionValue = chosen.length
     ? chosen.length === 1
-      ? (people.data?.find((person) => person.id === chosen[0])?.name ?? '1 person')
+      ? (taggable.find((person) => person.id === chosen[0])?.name ?? '1 person')
       : `${chosen.length} people`
     : 'Add';
 
@@ -1594,9 +1641,13 @@ function Body({
 
   const category =
     title.kind === 'movie' ? 'Movies' : title.kind === 'series' ? 'TV show' : 'TV season';
+  // The new layout's compact metadata line names the one title, not its pool (BI3).
+  const kindLabel = title.kind === 'movie' ? 'Movie' : category;
+  const kindNoun = title.kind === 'movie' ? 'movie' : title.kind === 'series' ? 'show' : 'season';
   // The compact identity, which is what a sheet heading is: one line, series and
   // season joined the way every other row in the app joins them (`lib/titles.ts`).
-  const heading = compactName(title) ?? title.title;
+  const heading = HONEY && title.kind==='season' && title.seriesTitle && title.seasonNumber!=null ?
+    title.seriesTitle+' · Season '+title.seasonNumber : compactName(title) ?? title.title;
   const written = note.trim();
   const wordCount = written ? `${written.split(/\s+/).length} words` : null;
   /**
@@ -1642,11 +1693,42 @@ function Body({
   // catch these too, but a flush that waits for an unmount is a flush that runs
   // while the modal is animating away — doing it on the tap is free and earlier.
   const close = () => {
+    if(HONEY && choosing.current) return;
+    if(HONEY && draftWriting.current?.note.trim()){
+      Alert.alert('Discard your writing?',resumeRank.current?'Your watch was saved. Your writing has not been confirmed.':'Your writing has not been saved.',[
+        {text:'Keep editing',style:'cancel'},{text:'Discard',style:'destructive',onPress:()=>{dirtyNote.current=false;draftWriting.current=null;onClose()}}]);
+      return;
+    }
+    if(HONEY && !seeded && !postRank && (savingWriting.current || dirtyNote.current)){
+      if(deciding.current)return;
+      deciding.current=true;
+      void (async()=>{
+        try{
+          const pending=savingWriting.current;
+          if(pending)await pending;
+          if(!decisionAlive.current)return;
+          if(dirtyNote.current){
+            Alert.alert('Writing not confirmed','Keep editing to retry, or leave without retrying.',[
+              {text:'Keep editing',style:'cancel'},
+              {text:'Leave',style:'destructive',onPress:()=>{dirtyNote.current=false;onClose();}},
+            ]);
+            return;
+          }
+          if(await detailsSettled() && decisionAlive.current) onClose();
+        }finally{deciding.current=false;}
+      })();
+      return;
+    }
+    if (HONEY && postRank) {
+      void finishDetails();
+      return;
+    }
     flushNote();
     onClose();
   };
   const finish = () => {
     flushNote();
+    if(postRank) captureLogAwards();
     (onDone ?? onClose)();
   };
 
@@ -1660,6 +1742,7 @@ function Body({
     const failuresBefore = detailFailures.current;
     flushNote();
     await Promise.all([dateQueue.current, companionQueue.current]);
+    if (HONEY && (detailFailures.current !== failuresBefore || dirtyNote.current)) return false;
     if (detailFailures.current !== failuresBefore && !heldForFailure.current) {
       heldForFailure.current = true;
       return false;
@@ -1668,6 +1751,21 @@ function Body({
   };
 
   /** One decision at a time, synchronously: a double tap is one Update or one Keep. */
+  async function finishDetails() {
+    if (!HONEY) return finish();
+    if (deciding.current) return;
+    deciding.current = true;
+    let finished = false;
+    try {
+      if (await detailsSettled() && decisionAlive.current) {
+        finished = true;
+        finish();
+      }
+    } finally {
+      if (!finished) deciding.current = false;
+    }
+  }
+
   const deciding = useRef(false);
   /** A Keep Show reply that lands after the sheet closed must not finish a later one. */
   const decisionAlive = useRef(true);
@@ -1740,6 +1838,69 @@ function Body({
    * is information. There is no reserved height any more precisely because nothing
    * transient competes for it.
    */
+  /** The note's spoiler claim, from the claims under the note or the share row (P17). */
+  const onNoteSpoilers = (next: boolean) => {
+    setSpoilersEdit(next);
+    // Held with the draft, and written with it by Share (`seedNote`).
+    if (holdingSeed.current) return;
+    void saveDetails({ spoilers: next });
+  };
+  /** The reader's explicit Share tap: the claims chip, or the new layout's share row. */
+  const onNoteVisibility = (next: NoteVisibility) => {
+    if (holdingSeed.current) {
+      // The held draft opens private, so the one tap it can take is Share,
+      // and that tap is its commit. An emptied draft is not shared: it would
+      // be `save_note` clearing the title's note behind a button that says
+      // it publishes one.
+      if (next !== 'public') return;
+      if (!note.trim()) {
+        setProblem('Write something to share as a review.');
+        return;
+      }
+      holdingSeed.current = false;
+      setHolding(false);
+    }
+    setVisibilityEdit(next);
+    // The reader's explicit act, and the only thing that moves the remembered
+    // choice. It decides how the next *new* note opens; this note's own
+    // visibility is the value just chosen, and stored notes open on theirs.
+    void rememberShareChoice(profile.id, next);
+    void saveDetails({ visibility: next });
+  };
+
+  const peopleRow = (<>
+          <SheetRow
+            divided={HONEY}
+            icon="people-outline"
+            // P17: "Watched with" on the page; the spoken name keeps the whole phrase.
+            label={HONEY ? 'Watched with' : 'Who I watched with'}
+            accessibilityLabel="Who I watched with"
+            value={loaded ? companionValue : undefined}
+            expanded={expanded === 'who'}
+            onPress={
+              loaded
+                ? () => {
+                    setDateAutoOpen(false);
+                    setExpanded(expanded === 'who' ? null : 'who');
+                  }
+                : undefined
+            }
+            disabledReason={GATE_REASON[fieldState]}
+          />
+          {loaded && expanded === 'who' ? (
+            <View style={styles.expanded}>
+              <CompanionPicker
+                people={taggable}
+                selected={chosen}
+                onToggle={toggleCompanion}
+                max={MAX_COMPANIONS}
+                loading={people.isPending}
+              />
+            </View>
+          ) : null}
+
+  </>);
+
   const status = problem ? (
     <View testID="log-status-slot">
       <Text variant="footnote" tone="action" style={styles.status}>
@@ -1749,36 +1910,52 @@ function Body({
   ) : null;
 
   return (
-    <Sheet visible onClose={close} label={`Log ${heading}`}>
+    // P17 (owner review): a full page in the new layout, the same frame as Log another
+    // watch; the head's back chevron and Android Back close it, nothing else does.
+    <Sheet visible onClose={close} label={`Log ${heading}`} fullPage={HONEY} immersiveArtwork={HONEY}>
       <ScrollView
-        testID="log-sheet-scroll"
-        contentContainerStyle={[styles.content, !postRank && styles.contentBucketFoot]}
+        testID="log-sheet-scroll" style={HONEY ? {flex:1} : undefined}
+        contentContainerStyle={[styles.content, !postRank && styles.contentBucketFoot, HONEY && {flexGrow:1,paddingBottom:postRank?8:10}]}
         keyboardShouldPersistTaps="handled"
         bounces={false}
       >
-        <View style={styles.header}>
-          <Poster uri={title.posterUri} title={title.title} size="xs" />
-          <View style={styles.headerText}>
-            <Text variant="headline" numberOfLines={2}>
-              {heading}
-            </Text>
-            <Text variant="footnote" tone="tertiary">
-              {[title.year, category].filter(Boolean).join(' · ')}
-            </Text>
+        {HONEY ? (<>
+          <LogPageHead
+            backdropUri={title.backdropUri}
+            posterUri={title.posterUri}
+            posterTitle={title.title}
+            heading={heading}
+            meta={[title.year, kindLabel].filter(Boolean).join(' · ')}
+            label={postRank ? 'Ranked' : `Rank ${kindNoun}`}
+            onClose={close}
+          />
+          {postRank && <PlacementHeader result={postRank}/>}
+          </>
+        ) : (
+          <View style={styles.header}>
+            <Poster uri={title.posterUri} title={title.title} size="xs" />
+            <View style={styles.headerText}>
+              <Text variant="headline" numberOfLines={2}>
+                {heading}
+              </Text>
+              <Text variant="footnote" tone="tertiary">
+                {[title.year, category].filter(Boolean).join(' · ')}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+              onPress={close}
+              hitSlop={theme.space[3]}
+            >
+              <Text variant="callout" tone="secondary">
+                Close
+              </Text>
+            </Pressable>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Close"
-            onPress={close}
-            hitSlop={theme.space[3]}
-          >
-            <Text variant="callout" tone="secondary">
-              Close
-            </Text>
-          </Pressable>
-        </View>
+        )}
 
-        {postRank ? (
+        {postRank && !HONEY ? (
           /**
            * **The question, answered.**
            *
@@ -1842,33 +2019,7 @@ function Body({
               it is an invitation with nothing behind it, and it had been read as a
               promise for long enough. */}
 
-          <SheetRow
-            icon="people-outline"
-            label="Who I watched with"
-            value={loaded ? companionValue : undefined}
-            expanded={expanded === 'who'}
-            onPress={
-              loaded
-                ? () => {
-                    setDateAutoOpen(false);
-                    setExpanded(expanded === 'who' ? null : 'who');
-                  }
-                : undefined
-            }
-            disabledReason={GATE_REASON[fieldState]}
-          />
-          {loaded && expanded === 'who' ? (
-            <View style={styles.expanded}>
-              <CompanionPicker
-                people={taggable}
-                selected={chosen}
-                onToggle={toggleCompanion}
-                max={MAX_COMPANIONS}
-                loading={people.isPending}
-              />
-            </View>
-          ) : null}
-
+          {!HONEY && peopleRow}
           {/* Gated like the other two rows, and for a reason of its own: `log_watched`
               assigns the watch date rather than coalescing it, so a date picked
               against the default would overwrite a real one already recorded. */}
@@ -1886,8 +2037,9 @@ function Body({
            * which is also the first moment it says anything the date alone did not.
            */}
           {multipleWatches ? (
-            inWatchHistory ? null : (
+            inWatchHistory || (HONEY && postRank) ? null : (
               <SheetRow
+                divided={HONEY}
                 icon="repeat-outline"
                 label={watchLabel ?? 'Watch history'}
                 onPress={() => {
@@ -1901,6 +2053,7 @@ function Body({
             )
           ) : (
             <SheetRow
+                divided={HONEY}
               icon="calendar-outline"
               label="Watch date"
               // "Earlier", the same word as the choice that produces it (T0b): seen, at a
@@ -1958,19 +2111,38 @@ function Body({
             </View>
           ) : null}
 
-          {/**
-           * **Who, then when, then the note** (founder, UI cohesion pass, 2026-11-06): the
-           * optional details in the order the founder fixed, above the buckets. Each row
-           * moved with its own disclosure, so what opens under a row is still the thing it
-           * names; nothing about how they save changed.
-           */}
+          {HONEY && peopleRow}
+
           {/* Inert until the read lands, rather than absent: the rows are the
               sheet's shape, and having them appear a beat after the buckets would
               make the sheet resize under the thumb that just tapped one. What is
               withheld is the ability to act on a baseline that is not there yet. */}
-          {/* **One row.** See `noteValue` above for what happened to the Review /
-              Private note pair. */}
+          {HONEY && !seeded ? <>
+            {notesReady ? <WatchWriting key="loaded" disabledReason={committingRating||writingBusy?"Saving":undefined} note={note} visibility={visibility} spoilers={spoilers}
+              start={expanded==='notes'} context={multipleWatches?'This watch':'First watch'}
+              hint={draftWriting.current?.note.trim()?'Draft · Saved when you choose a rating.':undefined}
+              onSave={draft=>{
+                setNoteEdit(draft.note);setVisibilityEdit(draft.visibility);setSpoilersEdit(draft.spoilers);
+                setExpanded(null);
+                void rememberShareChoice(profile.id,draft.visibility);
+                if (draftWriting.current || (!existedBefore && !postRank && !state.ranked && !openWriting && !!onRank)) draftWriting.current=draft;
+                else {
+                  dirtyNote.current=false;
+                  setWritingBusy(true);
+                  const pending=saveDetails(draft);
+                  savingWriting.current=pending;
+                  void pending.finally(()=>{
+                    if(savingWriting.current===pending){
+                      savingWriting.current=null;
+                      setWritingBusy(false);
+                    }
+                  });
+                }
+              }}/> : <WatchWriting note="" visibility="private" spoilers={false} disabledReason={GATE_REASON[fieldState]??'Loading'} onSave={()=>{}}/>}
+
+          </> : <>
           <SheetRow
+                divided={HONEY}
             // The shared Edit glyph: the note is the reader's own words (FU1113-B).
             icon={EDIT_ICON_NAME}
             label="Note"
@@ -1999,46 +2171,39 @@ function Body({
                 }}
                 onBlur={flushNote}
               />
-              <NoteClaims
-                visibility={visibility}
-                spoilers={spoilers}
-                onSpoilers={(next) => {
-                  setSpoilersEdit(next);
-                  // Held with the draft, and written with it by Share (`seedNote`).
-                  if (holdingSeed.current) return;
-                  void saveDetails({ spoilers: next });
-                }}
-                onVisibility={(next) => {
-                  if (holdingSeed.current) {
-                    // The held draft opens private, so the one tap it can take is Share,
-                    // and that tap is its commit. An emptied draft is not shared: it would
-                    // be `save_note` clearing the title's note behind a button that says
-                    // it publishes one.
-                    if (next !== 'public') return;
-                    if (!note.trim()) {
-                      setProblem('Write something to share as a review.');
-                      return;
-                    }
-                    holdingSeed.current = false;
-                    setHolding(false);
-                  }
-                  setVisibilityEdit(next);
-                  // The reader's explicit act, and the only thing that moves the remembered
-                  // choice. It decides how the next *new* note opens; this note's own
-                  // visibility is the value just chosen, and stored notes open on theirs.
-                  void rememberShareChoice(profile.id, next);
-                  void saveDetails({ visibility: next });
-                }}
-              />
+              {HONEY ? null : (
+                <NoteClaims
+                  visibility={visibility}
+                  spoilers={spoilers}
+                  onSpoilers={onNoteSpoilers}
+                  onVisibility={onNoteVisibility}
+                />
+              )}
               {holding ? (
                 // Said once, under the chip that commits it: the composer's usual promise
                 // is that typing saves, and for this draft it does not.
                 <Text variant="caption" tone="tertiary" testID="log-note-seed-hint">
-                  From this watch’s note. Nothing is saved until you share it.
+                  From this watch’s note. Tap Review to publish.
                 </Text>
               ) : null}
             </View>
           ) : null}
+          {HONEY ? (
+            <NoteShareRow
+              logOnly={!holding && visibility==='private' && expanded!=='notes' && !note.trim()}
+              canLogOnly={!note.trim()}
+              onLogOnly={()=>{if(visibility==='public')onNoteVisibility('private');setExpanded(null);}}
+              preparingReview={holding}
+              visibility={visibility}
+              spoilers={spoilers}
+              onSpoilers={onNoteSpoilers}
+              onVisibility={next=>{setExpanded('notes');onNoteVisibility(next);}}
+              disabledReason={
+                notesReady ? undefined : loaded ? 'Loading' : GATE_REASON[fieldState]
+              }
+            />
+          ) : null}
+          </>}
         </View>
 
         {/**
@@ -2097,9 +2262,9 @@ function Body({
               ) : null}
             </View>
           </View>
-        ) : postRank ? (
+        ) : postRank ? HONEY ? status : (
           <View style={styles.done}>
-            <Button label="Done" onPress={finish} />
+            <Button label="Done" onPress={finishDetails} />
           </View>
         ) : (
           <>
@@ -2120,6 +2285,20 @@ function Body({
              * sheet shows, so the two surfaces cannot drift apart in layout.
              */}
             <View style={styles.buckets}>
+              {HONEY ? (
+                // The question, said as the owner's layout says it (BI3). The group keeps its
+                // own spoken name below, so a screen reader hears it once, on the choices.
+                <Text
+                  variant="title2"
+                  heading="section"
+                  style={styles.ask}
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  testID="log-how-was-it"
+                >
+                  How was it?
+                </Text>
+              ) : null}
               <BucketChoices
                 selected={bucket}
                 onSelect={(option) => void choose(option)}
@@ -2130,9 +2309,13 @@ function Body({
           </>
         )}
       </ScrollView>
+      {HONEY && postRank && !showDecision && <View style={styles.done}><Button label="Done" onPress={finishDetails}/></View>}
     </Sheet>
   );
 }
+
+/** Re-exported: the log pages' head moved to `LogPageHead`, its importers did not. */
+export { fadeInto } from './LogPageHead';
 
 /**
  * Separate so the sheet's own layout stays readable, and because the note is the one
@@ -2148,7 +2331,7 @@ const KEEP_SLOP = {
   bottom: (theme.layout.minTapTarget - theme.layout.control.compactAction.visibleHeight) / 2,
 } as const;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   content: { paddingBottom: theme.space[4], gap: theme.space[4] },
   /**
    * **The sheet ends just under the bucket labels** (UI cohesion pass, 2026-11-06). The
@@ -2170,12 +2353,16 @@ const styles = StyleSheet.create({
    * gutters closes the optional details above, and the three answers sit 12pt under it,
    * so the decision reads as its own group rather than a fourth row of the form.
    */
-  buckets: {
-    marginHorizontal: theme.layout.gutter,
-    paddingTop: theme.space[3],
-    borderTopWidth: StyleSheet.hairlineWidth * 2,
-    borderTopColor: theme.border.hairline,
-  },
+  buckets: HONEY
+    ? // BI3: the rows above already end on their own rules, so the question opens the foot.
+      { marginHorizontal: theme.layout.gutter, paddingTop: theme.space[2], gap: theme.space[3] }
+    : {
+        marginHorizontal: theme.layout.gutter,
+        paddingTop: theme.space[3],
+        borderTopWidth: StyleSheet.hairlineWidth * 2,
+        borderTopColor: theme.border.hairline,
+      },
+  ask: { color: theme.text.primary },
   /**
    * The post-rank receipt: badge left, two lines beside it.
    *
@@ -2200,11 +2387,13 @@ const styles = StyleSheet.create({
     gap: theme.space[1],
   },
   unavailableText: {},
-  rows: {
-    borderTopWidth: StyleSheet.hairlineWidth * 2,
-    borderTopColor: theme.border.hairline,
-    paddingTop: theme.space[2],
-  },
+  rows: HONEY
+    ? {}
+    : {
+        borderTopWidth: StyleSheet.hairlineWidth * 2,
+        borderTopColor: theme.border.hairline,
+        paddingTop: theme.space[2],
+      },
   expanded: { paddingBottom: theme.space[2] },
   noteBox: { paddingHorizontal: theme.layout.gutter, gap: theme.space[2] },
-});
+}));

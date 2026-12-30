@@ -214,7 +214,7 @@ export default function AccountScreen() {
             with the whole inventory above it — and the name of the account it will
             happen to, which is the one thing worth stating before an irreversible act. */}
         <View style={styles.section}>
-          <SectionHeader title="Signed in as" />
+          <SectionHeader editorial title="Signed in as" />
           <View style={styles.body}>
             <Text variant="body">
               {profile.display_name || profile.username}
@@ -224,7 +224,7 @@ export default function AccountScreen() {
         </View>
 
         <View style={styles.section}>
-          <SectionHeader title="Delete your account" />
+          <SectionHeader editorial title="Delete your account" />
           <View style={styles.body}>
             <Text variant="body">
               This is permanent. There is no deactivation and nothing is held in reserve — once

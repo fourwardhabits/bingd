@@ -1,9 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 
 import { Button, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles, useTheme } from '@/ui/tokens';
 
 import type { ArchivePreview } from './read-archive';
 import type { ImdbPreview } from './read-imdb';
@@ -56,6 +56,7 @@ export function PreviewSummary({
   /** The onboarding step's *Not now*. */
   exit?: ReactNode;
 }) {
+  const styles = useStyles();
   return (
     <View style={styles.block} testID="import-preview">
       <View style={styles.words}>
@@ -104,6 +105,7 @@ export const QUIET_SLOP = {
 } as const;
 
 function ImdbFound({ preview }: { preview: ImdbPreview }) {
+  const styles = useStyles();
   const { counts } = preview.normalised;
   const unread = counts.malformed + counts.invalidIds;
   return (
@@ -126,6 +128,7 @@ function ImdbFound({ preview }: { preview: ImdbPreview }) {
 }
 
 function ArchiveFound({ preview }: { preview: ArchivePreview }) {
+  const styles = useStyles();
   const { counts } = preview.normalised;
   return (
     <>
@@ -148,6 +151,7 @@ function ArchiveFound({ preview }: { preview: ArchivePreview }) {
 }
 
 function Stat({ label, value }: { label: string; value: number }) {
+  const styles = useStyles();
   return (
     <View style={styles.stat} accessible accessibilityLabel={`${label}, ${value}`}>
       <Text variant="body" style={styles.statLabel}>
@@ -166,6 +170,8 @@ function Stat({ label, value }: { label: string; value: number }) {
  * reader does not read glyphs.
  */
 export function Note({ children, warning = false }: { children: string; warning?: boolean }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <View
       style={styles.note}
@@ -188,7 +194,7 @@ export function Note({ children, warning = false }: { children: string; warning?
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   block: { gap: theme.space[4] },
   words: { gap: theme.layout.section.headingToControls },
   card: {
@@ -203,4 +209,4 @@ const styles = StyleSheet.create({
   noteText: { flex: 1 },
   actions: { gap: theme.space[2], marginTop: theme.space[2] },
   quiet: { alignItems: 'center' },
-});
+}));

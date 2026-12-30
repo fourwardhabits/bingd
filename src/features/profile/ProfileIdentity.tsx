@@ -1,11 +1,20 @@
 import type { ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Avatar, StatRow, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
+import { drawnSize, longestWordFits } from '@/ui/reflow';
+import { HONEY } from '@/ui/tokens/wine';
 
 import { SocialLinkRow } from './SocialLinkRow';
-import type { ProfileSocialLinks } from './social-links';
+import { configuredSocialLinks, type ProfileSocialLinks } from './social-links';
+
+// Keep the portrait centered across the same point on the cover seam. Narrow
+// layouts and larger type reserve a little extra room for the name and handle.
+export function profilePortrait(width: number, scale: number) {
+  const size = width < 360 || scale > 1.3 ? 88 : 100;
+  return { size, marginTop: (72 - size) / 2 };
+}
 
 export type ProfileIdentityProps = {
   /**
@@ -125,6 +134,20 @@ export type ProfileIdentityProps = {
    * is most of what a profile is for.
    */
   socialLinks?: Partial<ProfileSocialLinks> | null;
+  /**
+   * New layout (§65.2 #04): how far the card rides up over the profile cover, so photo,
+   * name, links, stats and actions read as one identity block on the backdrop.
+   */
+  coverOverlap?: number;
+  /**
+   * **On the page, under the cover** (§68 C, new layout). No card: the avatar alone rises
+   * `avatarMeet` onto the cover's lower edge with `aside` (the owner's *Edit profile*) at
+   * its right; then the serif name with up to two link icons beside it when they fit, the
+   * handle, Taste Match and bio; one rule; the four stats; one rule; the actions.
+   */
+  flat?: boolean;
+  avatarMeet?: number;
+  aside?: ReactNode;
 };
 
 /**
@@ -204,10 +227,132 @@ export function ProfileIdentity({
   onPressMovies,
   onPressSeasons,
   card = false,
+  coverOverlap,
+  flat = false,
+  avatarMeet = 0,
+  aside,
 }: ProfileIdentityProps) {
+  const styles = useStyles();
+  const theme = useTheme();
+  const { width: windowWidth, fontScale: windowScale } = useWindowDimensions();
+  if (flat) {
+    const portrait = profilePortrait(windowWidth, windowScale);
+    return (
+      <View style={styles.flat} testID="profile-identity">
+        <View
+          style={[styles.flatTop, { marginTop: -avatarMeet }]}
+          testID="profile-identity-row"
+        >
+          <View style={[styles.copy, { paddingTop: avatarMeet + theme.space[3] }]}>
+            {/* Wraps rather than shrinks: a long or enlarged name takes more lines. */}
+            <Text variant="title1" tone="action" style={{fontFamily:'PlayfairDisplay_700Bold',lineHeight:38}} testID="profile-name" >
+              {name}
+            </Text>
+            <Text variant="callout" tone="secondary" numberOfLines={1}>
+              @{username}
+            </Text>
+            {match}
+            {/* Somebody else's relationship (Follow, Requested, Following) stays in the
+                identity row, under the name and beside the photo (BI3). */}
+            {aside ? <View style={styles.asideUnder}>{aside}</View> : null}
+          </View>
+          <View style={[styles.avatar, { marginTop: portrait.marginTop }]}>
+            <View style={styles.avatarRing} testID="profile-avatar-ring">
+              <Avatar size={portrait.size} uri={avatarUri} name={name} />
+            </View>
+            {badge}
+          </View>
+        </View>
+        {bio ? (
+          <Text variant="body" style={styles.flatBio} testID="profile-bio">
+            {bio}
+          </Text>
+        ) : null}
+        <SocialLinkRow links={socialLinks} style={styles.flatSocial} />
+        {statsFallback || stats ? <View style={styles.rule} testID="profile-rule" /> : null}
+        {statsFallback ? (
+          statsFallback
+        ) : stats ? (
+          <StatRow
+            bare
+            centered
+            stats={[
+              {
+                label: 'Movies',
+                value: stats.movies,
+                onPress: onPressMovies,
+                hint: 'Opens the list',
+              },
+              {
+                label: 'TV Shows',
+                value: stats.seasons,
+                onPress: onPressSeasons,
+                hint: 'Opens the list',
+              },
+              {
+                label: 'Following',
+                value: stats.following,
+                onPress: onPressFollowing,
+                hint: 'Opens the list',
+              },
+              {
+                label: 'Followers',
+                value: stats.followers,
+                onPress: onPressFollowers,
+                hint: 'Opens the list',
+              },
+            ]}
+          />
+        ) : null}
+        {controls ? (
+          <>
+            {statsFallback || stats ? <View style={styles.rule} testID="profile-rule" /> : null}
+            <View style={styles.flatControls}>{controls}</View>
+          </>
+        ) : null}
+      </View>
+    );
+  }
+  // Honey: one or two links ride beside the name at ordinary text on a 390pt+ phone with a
+  // modest name and handle; longer, narrower, larger or busier keeps the row below the bio.
+  const width = windowWidth;
+  const fontScale = windowScale;
+  const linkCount = configuredSocialLinks(socialLinks).length;
+  /**
+   * **Name under the photo only when a word of it cannot fit beside it** (L3l, new layout).
+   * The column is what the photo leaves of the row (and of the card, when it is one); at
+   * 320pt and 1.6x "Alexandria" broke mid-word there. Regular widths keep the row.
+   */
+  const nameColumn =
+    width -
+    2 * theme.layout.gutter -
+    (card ? 2 * theme.layout.gutter : 0) -
+    theme.layout.avatar.lg -
+    theme.space[4];
+  const stacked =
+    HONEY && !longestWordFits(name, nameColumn, drawnSize(theme.typography.title2, fontScale));
+  const linksBeside =
+    HONEY &&
+    !stacked &&
+    linkCount > 0 &&
+    linkCount <= 2 &&
+    width >= 390 &&
+    fontScale < 1.15 &&
+    name.length <= BESIDE_NAME_MAX &&
+    username.length <= BESIDE_HANDLE_MAX;
   return (
-    <View style={[styles.block, card && styles.card]} testID={card ? 'profile-card' : undefined}>
-      <View style={styles.identity}>
+    <View
+      style={[
+        styles.block,
+        card && styles.card,
+        card && coverOverlap ? { marginTop: -coverOverlap } : null,
+      ]}
+      testID={card ? 'profile-card' : undefined}
+    >
+      <View
+        style={[styles.identity, stacked && styles.identityStacked]}
+        testID="profile-identity-row"
+      >
         {/* The photo and whatever belongs to the photo. A column rather than the avatar
             alone, so the badge under it is centred on the picture and not on the row. */}
         <View style={styles.avatar}>
@@ -216,7 +361,9 @@ export function ProfileIdentity({
         </View>
 
         <View style={styles.copy}>
-          <Text variant="title2" numberOfLines={1}>
+          {/* New layout: a long name, or a name at large text, takes a second line
+              rather than an ellipsis (§65 QA); the links then sit under the bio. */}
+          <Text variant="title2" numberOfLines={HONEY ? 2 : 1} testID="profile-name">
             {name}
           </Text>
           <Text variant="footnote" tone="secondary" numberOfLines={1}>
@@ -227,6 +374,9 @@ export function ProfileIdentity({
               line open for something that may never arrive. */}
           {match}
         </View>
+        {linksBeside ? (
+          <SocialLinkRow links={socialLinks} style={styles.socialBeside} inlineTargets />
+        ) : null}
       </View>
 
       {/* Full width, under the header. Absent entirely rather than an empty line: a
@@ -253,7 +403,7 @@ export function ProfileIdentity({
        * so a profile with neither has no gap to show, and one with links but no bio gets
        * them exactly where the bio would have been.
        */}
-      <SocialLinkRow links={socialLinks} style={styles.social} />
+      {linksBeside ? null : <SocialLinkRow links={socialLinks} style={styles.social} />}
 
       {statsFallback ? (
         statsFallback
@@ -298,7 +448,45 @@ export function ProfileIdentity({
   );
 }
 
-const styles = StyleSheet.create({
+/** Honey: the longest name and handle (characters) that leave room for links beside them. */
+const BESIDE_NAME_MAX = 9;
+const BESIDE_HANDLE_MAX = 13;
+
+const useStyles = createThemedStyles((theme) => ({
+  flat: { paddingHorizontal: theme.layout.gutter, gap: theme.space[1] },
+  // The photo's top edge rides onto the cover at the right; the name starts level with it at
+  // the left, just under the cover (BI3).
+  flatTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: theme.space[3],
+  },
+  // The page colour around the photo separates it from the art; the hairline is its edge.
+  avatarRing: {
+    padding: 3,
+    borderRadius: theme.radius.full,
+    backgroundColor: theme.surface.base,
+  },
+  asideUnder: { alignSelf: 'flex-start', paddingTop: theme.space[2] },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.space[3],
+    paddingTop: theme.space[3],
+  },
+  flatBio: { paddingTop: theme.space[2], color: theme.text.primary },
+  flatSocial: {
+    marginLeft: -(theme.layout.control.chipHeight - theme.layout.icon.sm) / 2,
+    paddingTop: theme.space[1],
+  },
+  rule: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: theme.border.hairline,
+    marginTop: theme.space[3],
+    marginBottom: theme.space[1],
+  },
+  flatControls: { paddingTop: theme.space[1] },
   block: { gap: theme.space[1] },
   // The card's own inset is the gutter its rows already carry, so text sits 16pt inside
   // its edge; 16pt below the actions closes it.
@@ -322,8 +510,11 @@ const styles = StyleSheet.create({
   // Centred on the photo, not on the row, so a two-line badge under a 64pt avatar
   // stays under the 64pt avatar.
   avatar: { alignItems: 'center', gap: theme.space[1] },
+  // The name gets the full width under the photo (L3l); the copy fills it.
+  identityStacked: { flexDirection: 'column', alignItems: 'flex-start', gap: theme.space[3] },
   // Takes whatever the photo leaves, and wraps inside it rather than pushing the photo.
   copy: { flex: 1, gap: 2 },
+  socialBeside: { flexShrink: 0 },
   // The gutter, less the space between a cell's edge and its glyph, so the first icon's
   // drawn edge lines up with the first letter of the bio rather than sitting inset.
   social: {
@@ -339,4 +530,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.layout.gutter,
     paddingTop: theme.space[3],
   },
-});
+}));

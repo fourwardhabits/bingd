@@ -1,7 +1,8 @@
 import { Image } from 'expo-image';
-import { Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
+import type { ReactNode } from 'react';
+import { Platform, View, useWindowDimensions } from 'react-native';
 
-import { inkAlpha, paperAlpha, theme } from '../tokens';
+import { inkAlpha, theme, createThemedStyles, useTheme, type Theme } from '../tokens';
 
 export type TitleHeroProps = {
   uri?: string | null;
@@ -57,6 +58,12 @@ export type TitleHeroProps = {
    */
   reserveFrame?: boolean;
   /**
+   * **The title page's own ground with no artwork** (S65 "Title fallback", §65 review C):
+   * the deep title fade `#37151B` in Dark, the sunken ground otherwise (`false` by default,
+   * so the list and person pages keep the sunken ground they had). The title page passes it.
+   */
+  titleFallback?: boolean;
+  /**
    * End the hero on a clean line against the page instead of the bottom fade (`false`
    * by default, so title and list pages keep the fade), and let the artwork appear as
    * soon as it is decoded instead of cross-fading in.
@@ -67,6 +74,16 @@ export type TitleHeroProps = {
    * artwork. The top scrim under the chrome is unchanged.
    */
   hardEdge?: boolean;
+  /**
+   * The artwork is on screen (§65.4.2): the title accent may sample it now, from the file
+   * this image already loaded. Absent when the accent is off.
+   */
+  onArtworkLoad?: () => void;
+  /**
+   * The accent's wash (§65.4.5), a narrow edge at the frame's foot where it meets the page.
+   * Every word on this layout is below the frame, so none is ever on it.
+   */
+  wash?: ReactNode;
 };
 
 /**
@@ -98,8 +115,12 @@ export function TitleHero({
   blurred = false,
   topInset = 0,
   reserveFrame = false,
+  titleFallback = false,
   hardEdge = false,
+  onArtworkLoad,
+  wash,
 }: TitleHeroProps) {
+  const styles = useStyles();
   const { width } = useWindowDimensions();
   /**
    * The backdrop's own 16:9, and nothing added to it.
@@ -122,13 +143,24 @@ export function TitleHero({
   // warm band is not a failure state and does not pretend to be an image: no grey box,
   // and never a poster stretched to fill.
   if (!uri && !reserveFrame) {
-    return <View style={[styles.collapsed, { height: collapsedHeight }]} />;
+    return (
+      <View
+        style={[
+          styles.collapsed,
+          titleFallback && styles.fallback,
+          { height: collapsedHeight },
+        ]}
+      />
+    );
   }
 
   return (
     // The same frame element with and without artwork, so the image mounts into a view
     // that is already its final size rather than replacing it (`reserveFrame`).
-    <View style={[styles.frame, { height }]} testID={reserveFrame ? 'hero-frame' : undefined}>
+    <View
+      style={[styles.frame, !uri && titleFallback && styles.fallback, { height }]}
+      testID={reserveFrame ? 'hero-frame' : undefined}
+    >
       {uri ? (
         <Image
           source={{ uri }}
@@ -145,6 +177,7 @@ export function TitleHero({
            */
           contentPosition="top center"
           transition={hardEdge ? 0 : theme.duration.navigation}
+          onLoad={onArtworkLoad}
           // `blurRadius` is expo-image's own, so this costs no new native module and
           // no fingerprint change. Held down at 0.9 opacity as well: a blurred poster
           // at full strength is still the most saturated thing on a Paper page, and the
@@ -155,6 +188,11 @@ export function TitleHero({
         />
       ) : null}
       {hardEdge ? null : <Scrim height={height} />}
+      {uri && wash ? (
+        <View pointerEvents="none" style={styles.washSlot}>
+          {wash}
+        </View>
+      ) : null}
       {uri && topInset > 0 ? <TopScrim height={topInset + NAV_BAR_HEIGHT} /> : null}
     </View>
   );
@@ -181,6 +219,7 @@ const NAV_BAR_HEIGHT = Platform.select({ android: 56, default: 44 }) as number;
  * the bar it is doing nothing at all.
  */
 function TopScrim({ height }: { height: number }) {
+  const styles = useStyles();
   return (
     <View
       pointerEvents="none"
@@ -251,12 +290,16 @@ const BACKDROP_RATIO = 16 / 9;
  * for, expressed as something the compositor can interpolate rather than as sixty views.
  */
 function Scrim({ height }: { height: number }) {
+  const styles = useStyles();
+  // The live palette's fade (§65 review C): Paper on Paper and Light, Wine on Dark (§68), and
+  // recoloured in place when the appearance changes. It was Paper on every palette.
+  const { fade } = useTheme();
   void height;
 
   return (
     <View
       pointerEvents="none"
-      style={[styles.scrim, { experimental_backgroundImage: SCRIM_GRADIENT }]}
+      style={[styles.scrim, { experimental_backgroundImage: scrimGradient(fade) }]}
     />
   );
 }
@@ -269,19 +312,29 @@ function Scrim({ height }: { height: number }) {
  * artwork legible in absolute terms: two thirds of the hero is untouched, and the
  * poster's top edge still lands above the first stop that does anything.
  */
-const SCRIM_GRADIENT = [
-  'linear-gradient(to bottom,',
-  `${paperAlpha(0)} 0%,`,
-  `${paperAlpha(0)} 66%,`,
-  `${paperAlpha(0.08)} 74%,`,
-  `${paperAlpha(0.42)} 84%,`,
-  `${paperAlpha(0.86)} 94%,`,
-  `${paperAlpha(1)} 100%)`,
-].join(' ');
+export const scrimGradient = (fade: Theme['fade']) =>
+  [
+    'linear-gradient(to bottom,',
+    `${fade(0)} 0%,`,
+    `${fade(0)} 66%,`,
+    `${fade(0.08)} 74%,`,
+    `${fade(0.42)} 84%,`,
+    `${fade(0.86)} 94%,`,
+    `${fade(1)} 100%)`,
+  ].join(' ');
 
-const styles = StyleSheet.create({
+/**
+ * **The ground a title draws with no artwork** (S65 "Title fallback"): the deep title fade
+ * `#37151B` in Dark, and the sunken ground everywhere else, exactly as before. Shared with the
+ * Cinematic treatment's band, so both title layouts agree.
+ */
+export const missingArtGround = (palette: Theme) =>
+  palette.scheme === 'dark' ? palette.role.titleFallback : palette.surface.sunken;
+
+const useStyles = createThemedStyles((theme) => ({
   frame: { backgroundColor: theme.surface.sunken },
   fill: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
+  washSlot: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 24 },
   dimmed: { opacity: 0.9 },
   // The whole frame now, not a band anchored to the bottom: the gradient's own stops
   // decide where the fade starts, so the view it is drawn on has to span the height
@@ -290,4 +343,5 @@ const styles = StyleSheet.create({
   // Anchored to the top and only as tall as the chrome it exists to make legible.
   topScrim: { position: 'absolute', top: 0, left: 0, right: 0 },
   collapsed: { backgroundColor: theme.surface.sunken },
-});
+  fallback: { backgroundColor: missingArtGround(theme) },
+}));

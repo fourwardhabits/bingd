@@ -329,6 +329,29 @@ describe('the placement landing', () => {
     expect(started).toEqual([1]);
   });
 
+  (process.env.EXPO_PUBLIC_BINGD_HONEY === '1' ? it : it.skip)(
+    'lands the score first and lets the title follow, on the same one run (BI3)',
+    async () => {
+      answering(comparison, placement);
+      const sheet = await openSheet();
+      await sheet.ready('Film A');
+      timingSpy.mockClear();
+
+      await fireEvent.press(sheet.card('Film A'));
+      await waitFor(() => expect(sheet.getByLabelText(REVEAL)).toBeTruthy());
+
+      const entrance = timingSpy.mock.calls.filter(([, config]) => config.toValue === 1);
+      expect(entrance).toHaveLength(1);
+      expect(entrance[0]![1].duration).toBe(360);
+      expect(started).toEqual([1]);
+      // The panel blooms from a deeper scale than before; the title rises after it.
+      const panel = sheet.getByTestId('reveal-panel');
+      const transforms = JSON.stringify(panel.props.style);
+      expect(transforms).toContain('scale');
+      expect(sheet.getByText('Film A', { exact: true })).toBeTruthy();
+    },
+  );
+
   it('does not move at all when the reader asked for stillness', async () => {
     /**
      * **The P1 this replaced.** `useReducedMotion` resolves asynchronously and reads

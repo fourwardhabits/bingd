@@ -1,4 +1,5 @@
 import { act, fireEvent, waitFor } from '@testing-library/react-native';
+import { showFacet } from '@/test-utils/filter-facets';
 
 import { prefStore } from '@/test-utils/prefs-store';
 import { renderWithProviders } from '@/test-utils/render';
@@ -29,8 +30,20 @@ let mockRpcErrors: Record<string, unknown> = {};
  * out of both list reads, as the recipient policy does.
  */
 const mockDismissed = new Set<string>();
-/** How long an RPC takes to answer, in ms: a slow server, for the open-menu race. */
-const mockRpcDelayMs: Record<string, number> = {};
+/**
+ * RPCs held unanswered until the test releases them: a slow server, for the open-menu race.
+ * A gate rather than a timer, so the order of events is the test's and not the machine's
+ * load (a 400 ms timer answered before the menu opened on a loaded runner, C11 QA).
+ */
+const mockRpcHeld: Record<string, { gate: Promise<void>; release: () => void }> = {};
+const holdRpc = (name: string) => {
+  let release = () => {};
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+  mockRpcHeld[name] = { gate, release };
+  return release;
+};
 /**
  * How many times each table has actually been read.
  *
@@ -61,10 +74,8 @@ jest.mock('@/lib/supabase', () => ({
           ? served.filter((row: { id: string }) => !mockDismissed.has(row.id))
           : served;
       const answer = { data: error ? null : data, error };
-      const delay = mockRpcDelayMs[name] ?? 0;
-      return delay > 0
-        ? new Promise((done) => setTimeout(() => done(answer), delay))
-        : Promise.resolve(answer);
+      const held = mockRpcHeld[name];
+      return held ? held.gate.then(() => answer) : Promise.resolve(answer);
     },
     from: (table: string) => {
       mockReads[table] = (mockReads[table] ?? 0) + 1;
@@ -75,6 +86,11 @@ jest.mock('@/lib/supabase', () => ({
         // has already ranked. Swallowing `in` would make that read answer for the
         // whole table, which is a different question.
         in: () => chain,
+        // `useWatchlist` pages by keyset (`lib/read-all.ts`): `.gt(...).order(...).limit(...)`.
+        // Without these two the real watchlist read threw here, and a bookmark that waits for
+        // a settled watchlist (L1l) never had one; LogScreen.test records the same correction.
+        gt: () => chain,
+        limit: () => chain,
         order: () => chain,
         then: (resolve: (value: unknown) => unknown) => {
           if (mockFailing.has(table)) {
@@ -234,7 +250,10 @@ beforeEach(() => {
   // A backend without 20261121000400 unless a test says otherwise: these tests are about the
   // legacy `recommendations_to_me` path, which the client falls back to on PGRST202.
   mockRpcErrors = { recommendations_to_me_page: { code: 'PGRST202', message: 'not found' } };
-  for (const key of Object.keys(mockRpcDelayMs)) delete mockRpcDelayMs[key];
+  for (const key of Object.keys(mockRpcHeld)) {
+    mockRpcHeld[key]!.release();
+    delete mockRpcHeld[key];
+  }
   mockWatchlist = [];
   mockRanked = [];
   mockFailing.clear();
@@ -254,18 +273,28 @@ describe('the wall and the list', () => {
    */
   it('leaves the menu open when the list lands under it', async () => {
     mockRpcResults.recommendations_to_me = [recommendation()];
-    mockRpcDelayMs.recommendations_to_me = 400;
+    const release = holdRpc('recommendations_to_me');
     const view = await renderWithProviders(<RecommendationsScreen />);
     await fireEvent.press(await view.findByLabelText(/^Sent to You/));
+    // Before: the list's read has gone out and has not been answered.
+    await waitFor(() =>
+      expect(mockRpc.mock.calls.some(([name]) => name === 'recommendations_to_me')).toBe(true),
+    );
     expect(view.queryByText('Inception (2010)')).toBeNull();
 
     await fireEvent.press(view.getByLabelText(/^Showing /));
     await view.findByRole('menuitem', { name: /^Top Rated/ });
-
-    // The list arrives while the menu is open.
-    await waitFor(() => expect(view.getByText('Inception (2010)')).toBeTruthy(), {
-      timeout: 3000,
+    // During: the menu is open over a list that still has not landed.
+    expect(view.queryByText('Inception (2010)')).toBeNull();
+    expect(view.getByLabelText(/^Showing /).props.accessibilityState).toMatchObject({
+      expanded: true,
     });
+
+    // After: the list arrives while the menu is open, and the menu stays.
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(view.getByText('Inception (2010)')).toBeTruthy());
     expect(view.getByRole('menuitem', { name: /^Top Rated/ })).toBeTruthy();
     expect(view.getByLabelText(/^Showing /).props.accessibilityState).toMatchObject({
       expanded: true,
@@ -538,6 +567,7 @@ describe('the shared filter state', () => {
 
     // Choose Comedy on For you.
     await fireEvent.press(view.getByRole('button', { name: 'Filters' }));
+    await showFacet(view, 'Genre');
     await waitFor(() => expect(view.getByText('Comedy')).toBeTruthy());
     await fireEvent.press(view.getByText('Comedy'));
     await fireEvent.press(view.getByText('Apply'));
@@ -560,6 +590,8 @@ describe('the shared filter state', () => {
     const view = await renderWithProviders(<RecommendationsScreen />);
 
     await fireEvent.press(view.getByRole('button', { name: 'Filters' }));
+
+    await showFacet(view, 'Genre');
     await waitFor(() => expect(view.getByText('Comedy')).toBeTruthy());
     await fireEvent.press(view.getByText('Comedy'));
     await fireEvent.press(view.getByText('Apply'));
@@ -579,6 +611,8 @@ describe('the shared filter state', () => {
     const view = await renderWithProviders(<RecommendationsScreen />);
 
     await fireEvent.press(view.getByRole('button', { name: 'Filters' }));
+
+    await showFacet(view, 'Genre');
     await waitFor(() => expect(view.getByText('Horror')).toBeTruthy());
     await fireEvent.press(view.getByText('Horror'));
     await fireEvent.press(view.getByText('Apply'));
@@ -754,6 +788,8 @@ describe('re-tapping the For You tab', () => {
     const view = await renderWithProviders(<RecommendationsScreen />);
 
     await fireEvent.press(view.getByRole('button', { name: 'Filters' }));
+
+    await showFacet(view, 'Genre');
     await waitFor(() => expect(view.getByText('Comedy')).toBeTruthy());
     await fireEvent.press(view.getByText('Comedy'));
     await fireEvent.press(view.getByText('Apply'));
@@ -1171,6 +1207,8 @@ describe('the Sent to You count follows Movies / TV', () => {
     );
 
     await fireEvent.press(view.getByRole('button', { name: 'Filters' }));
+
+    await showFacet(view, 'Genre');
     await waitFor(() => expect(view.getByText('Comedy')).toBeTruthy());
     await fireEvent.press(view.getByText('Comedy'));
     await fireEvent.press(view.getByText('Apply'));

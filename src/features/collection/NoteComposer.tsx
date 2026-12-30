@@ -1,7 +1,8 @@
-import { StyleSheet, TextInput, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { Pressable, Switch, StyleSheet, TextInput, View } from 'react-native';
 
 import { Text, ToggleChip } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles, useTheme } from '@/ui/tokens';
 
 import type { NoteVisibility } from './writes';
 
@@ -38,6 +39,8 @@ export function NoteInput({
   /** Focus as it mounts: a door that named writing ("Write a review") lands in the field. */
   autoFocus?: boolean;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <TextInput
       accessibilityLabel={label}
@@ -86,6 +89,7 @@ export function NoteClaims({
    */
   caption?: string;
 }) {
+  const styles = useStyles();
   return (
     <>
       <View style={styles.noteClaims}>
@@ -107,14 +111,113 @@ export function NoteClaims({
         />
       </View>
       <Text variant="caption" tone="tertiary" testID="note-claims-caption">
-        {caption ??
-          (visibility === 'private'
-            ? 'Only you can read this.'
-            : spoilers
-              ? 'Shown with your rating, hidden until people who have not seen it tap to reveal.'
-              : 'Shown with your rating on your profile and in your friends’ feeds.')}
+        {caption ?? noteClaimsCaption(visibility, spoilers)}
       </Text>
     </>
+  );
+}
+
+/** What the caption under the claims says, when the caller does not say it. */
+export function noteClaimsCaption(visibility: NoteVisibility, spoilers: boolean) {
+  return visibility === 'private'
+    ? 'Only you can read this.'
+    : spoilers
+      ? 'Shown with your rating, hidden from every other reader until they tap Show.'
+      : 'Shown with your rating on your profile and in your friends’ feeds.';
+}
+
+/**
+ * **Share as review, as its own row** (P17, owner review, new layout).
+ *
+ * The log page's rows read *Watched with · Watch date · Note · Share as review*, aligned:
+ * the same icon column, label and value as `SheetRow divided`. Sharing is a separate,
+ * explicit tap on this row (a checkbox, the same name and state as the chip it replaces),
+ * never a side effect of writing; its value says *Private* or *Public* on screen before a
+ * word is typed. The spoiler claim and the caption sit under it, always visible, so the
+ * reader sees what sharing will show. `disabledReason` keeps it present but inert while
+ * what is stored is still being read.
+ */
+export function NoteShareRow({
+  visibility,
+  spoilers,
+  onVisibility,
+  onSpoilers,
+  caption,
+  logOnly, onLogOnly, canLogOnly,
+  preparingReview = false,
+  disabledReason,
+}: {
+  visibility: NoteVisibility;
+  spoilers: boolean;
+  onVisibility: (next: NoteVisibility) => void;
+  onSpoilers: (next: boolean) => void;
+  caption?: string;
+  logOnly?: boolean; onLogOnly?: () => void; canLogOnly?:boolean;
+  preparingReview?: boolean;
+  disabledReason?: string;
+}) {
+  const styles = useStyles();
+  const theme = useTheme();
+  const on = visibility === 'public';
+  const disabled = Boolean(disabledReason);
+  return (
+    <View testID="note-share-row" style={{ gap: 8, paddingVertical: 8 }}>
+      <View accessibilityRole="radiogroup" style={{ flexDirection:'row',gap:6,flexWrap:'wrap' }}>
+        {(['log','public', 'private'] as const).map((value) => {
+          if (value==='log' && (!onLogOnly || preparingReview)) return null;
+          const active = value==='log' ? !!logOnly : !logOnly && visibility===value;
+          const blocked=disabled || (value==='log' && !canLogOnly);
+          return (
+            <Pressable
+              key={value}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: active, disabled: blocked }}
+              accessibilityHint={value==='public' ? 'Share as a public review' : value==='log' ? 'Log without writing. Clear the text first.' : 'Keep this note private'}
+              disabled={blocked}
+              onPress={() => value==='log'?onLogOnly?.():onVisibility(value)}
+              style={{
+                flexGrow:1,flexBasis:88, opacity:blocked?0.55:1,
+                minHeight: 44,
+                borderRadius: 10,
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 6,
+                backgroundColor: active ? theme.semantic.action : theme.surface.base,
+                borderWidth: 1,
+                borderColor: theme.semantic.action,
+              }}
+            >
+              <Text
+                variant="callout"
+                tone={active ? 'inverse' : 'action'}
+                style={{ textAlign: 'center' }}
+              >
+                {value==='log'?'Binged':value === 'public' ? 'Review' : 'Private note'}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {on || preparingReview ? (
+        <View style={styles.shareRow}>
+          <Text variant="callout" style={[styles.shareLabel,{textAlign:"right"}]}>
+            Contains spoilers
+          </Text>
+          <Switch
+            accessibilityLabel="This note contains spoilers"
+            disabled={disabled}
+            value={spoilers}
+            trackColor={{ true: theme.semantic.action }}
+            onValueChange={onSpoilers}
+          />
+        </View>
+      ) : null}
+      {caption || disabledReason ? (
+        <Text variant="caption" tone="secondary" testID="note-claims-caption">
+          {caption ?? disabledReason}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 
@@ -139,7 +242,26 @@ export function NoteClaims({
 const FIRST_CHIP_SLOP = { top: theme.space[2], bottom: theme.space[1] };
 const SECOND_CHIP_SLOP = { top: theme.space[1], bottom: theme.space[2] };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
+  // `SheetRow divided`, measure for measure, so the four log rows line up.
+  shareRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.space[3],
+    minHeight: 48,
+    marginHorizontal: theme.layout.gutter,
+  },
+  shareLabel: { flex: 1 },
+  shareValue: { flex: 1, textAlign: 'right' },
+  shareClaims: {
+    marginHorizontal: theme.layout.gutter,
+    paddingTop: theme.space[1],
+    paddingBottom: theme.space[3],
+    gap: theme.space[2],
+    borderBottomWidth: StyleSheet.hairlineWidth * 2,
+    borderBottomColor: theme.border.hairline,
+  },
+  pressed: { opacity: 0.6 },
   noteClaims: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -158,4 +280,4 @@ const styles = StyleSheet.create({
     color: theme.text.primary,
     ...theme.typography.body,
   },
-});
+}));

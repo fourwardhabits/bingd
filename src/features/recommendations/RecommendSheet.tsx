@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react';
-import { StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import { Pressable,ScrollView,StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 
 import { newOperationId } from '@/features/collection/writes';
 import { PeoplePicker } from '@/features/people/PeoplePicker';
 import { mediaKindFor, track, type Surface } from '@/lib/analytics';
 import { compactName, type MediaKind } from '@/lib/titles';
 import { Button, EmptyState, Sheet, Text } from '@/ui/components';
-import { inputText, theme } from '@/ui/tokens';
+import { inputText, theme, createThemedStyles, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 import {
   NOTE_MAX,
@@ -105,6 +106,8 @@ export function RecommendSheet({
   onSent,
   surface,
 }: RecommendSheetProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   const recipients = useRecommendRecipients(viewerId);
   const send = useRecommendTitle(viewerId);
 
@@ -161,6 +164,10 @@ export function RecommendSheet({
   const sendIntents = useRef(new Map<string, string>());
 
   const people = recipients.data ?? [];
+  // Honey: the chosen names, in the order chosen, so a search that hides them hides no choice.
+  const chosenNames = HONEY
+    ? [...selected].flatMap((id) => people.find((person) => person.id === id)?.name ?? [])
+    : [];
   const name = compactName({ kind, title, seriesTitle, seasonNumber }) ?? title;
 
   const toggle = (personId: string) => {
@@ -313,9 +320,11 @@ export function RecommendSheet({
   };
 
   return (
-    <Sheet visible onClose={onClose} label={`Recommend ${name}`}>
+    <Sheet visible fullPage={HONEY} onClose={onClose} label={`Recommend ${name}`}>
+      {HONEY?<Pressable style={{minHeight:44,paddingHorizontal:16,justifyContent:'center'}} accessibilityRole="button" accessibilityLabel="Back" onPress={onClose}><Text variant="title2">‹</Text></Pressable>:null}
+      <ScrollView style={{flexShrink:1}} contentContainerStyle={{flexGrow:1}} keyboardShouldPersistTaps="handled">
       <View style={styles.header}>
-        <Text variant="headline" numberOfLines={2}>
+        <Text variant={HONEY?"title2":"headline"} numberOfLines={2}>
           Recommend {name}
         </Text>
       </View>
@@ -362,7 +371,7 @@ export function RecommendSheet({
         // extracted so Group Picks could reuse it. Neither optional addition — the
         // pinned self row, the cap — is passed here, so this sheet's behaviour is the
         // behaviour it always had.
-        <PeoplePicker
+        <PeoplePicker portraitRail={HONEY} inline={HONEY}
           people={people}
           selected={selected}
           onToggle={toggle}
@@ -370,6 +379,22 @@ export function RecommendSheet({
           searchPlaceholder="Search your friends"
         />
       )}
+
+      {chosenNames.length > 0 ? (
+        <Text
+          variant="footnote"
+          tone="secondary"
+          numberOfLines={1}
+          ellipsizeMode="middle"
+          style={styles.status}
+          accessibilityLabel={`To ${listNames(chosenNames)}`}
+          testID="recommend-to"
+        >
+          {chosenNames.length <= 2
+            ? `To ${listNames(chosenNames)}`
+            : `To ${chosenNames.slice(0, 2).join(', ')} and ${chosenNames.length - 2} more`}
+        </Text>
+      ) : null}
 
       {error ? (
         <Text variant="footnote" tone="action" style={styles.status}>
@@ -421,6 +446,7 @@ export function RecommendSheet({
         </View>
       ) : null}
 
+      </ScrollView>
       {/* The sheet's two acts, pinned under the list — the list scrolls, these do not.
 
           **Two equal halves, or two full-width rows.** Never one button with the row's
@@ -482,7 +508,7 @@ export function RecommendSheet({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   header: { paddingHorizontal: theme.layout.gutter, paddingBottom: theme.space[3] },
   status: { paddingHorizontal: theme.layout.gutter, paddingVertical: theme.space[2] },
   note: { paddingHorizontal: theme.layout.gutter, paddingTop: theme.space[3], gap: theme.space[1] },
@@ -521,4 +547,4 @@ const styles = StyleSheet.create({
   // Equal halves, which is `ProfileActions`' rule for the same pair of shapes: two
   // different kinds of thing at equal weight, so the fill is not also the wide one.
   half: { flex: 1 },
-});
+}));

@@ -3,6 +3,8 @@ import { Alert } from 'react-native';
 
 import { renderWithProviders } from '@/test-utils/render';
 import { brand, theme } from '@/ui/tokens';
+import { PALETTES } from '@/ui/tokens/palettes';
+import { wine } from '@/ui/tokens/wine';
 
 import {
   ALL_CATEGORIES,
@@ -19,6 +21,9 @@ import {
 // Not colocated with the screen: everything under app/ is pulled into the bundle by
 // expo-router's require.context, which has no exclusion for test files.
 import NotificationPreferencesScreen from '../../../app/settings/notification-preferences';
+
+/** Honey (B1225): ON is score ink (#2A1610) on honey (#F5CD90); Paper keeps Parchment on Maroon. */
+const HONEY_SWITCHES = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
 
 const mockRpc = jest.fn();
 let mockRpcResults: Record<string, unknown> = {};
@@ -242,7 +247,8 @@ describe('what a master switch reads', () => {
 });
 
 describe('the screen', () => {
-  it('renders every group and every switch', async () => {
+  it('shows separate controls for different follow preferences', async () => {
+    answerWith({ follow_accepted: false });
     const view = await renderLoaded();
 
     // By label rather than by text: SectionHeader renders its title uppercased, and
@@ -251,7 +257,7 @@ describe('the screen', () => {
     expect(view.getByLabelText('Social')).toBeTruthy();
     expect(view.getByLabelText('Recommendations & invites')).toBeTruthy();
     expect(view.getByLabelText('Achievements')).toBeTruthy();
-    expect(view.getByLabelText('Watching')).toBeTruthy();
+    expect(view.getByLabelText('Discovery')).toBeTruthy();
 
     for (const section of SECTIONS) {
       // No section master is drawn (2026-10-28), and every category is.
@@ -295,20 +301,32 @@ describe('the screen', () => {
     );
   });
 
-  /**
-   * The master switches are gone from the screen (2026-10-28), and with them every
-   * multi-category write: each switch writes its own category and nothing else, so no
-   * tap can change a preference the reader is not looking at.
-   */
-  it('never writes more than the one category a switch shows', async () => {
+  it.each([true, false])('groups matching follow preferences (%s) and writes exactly those two', async (enabled) => {
+    answerWith({ follows: enabled, follow_accepted: enabled });
+    const view = await renderLoaded();
+    expect(view.getAllByRole('switch')).toHaveLength(8);
+    expect(view.queryByLabelText('Follow accepted')).toBeNull();
+    expect(view.getByLabelText('Follows').props.value).toBe(enabled);
+    expect(view.getByText('New followers and accepted follow requests.')).toBeTruthy();
+    await fireEvent(view.getByLabelText('Follows'), 'valueChange', !enabled);
+    await waitFor(() => expect(mockRpc).toHaveBeenCalledWith('set_notification_preferences', {
+      p_categories: ['follows', 'follow_accepted'], p_enabled: !enabled,
+    }));
+    await waitFor(() => expect(view.getByLabelText('Follows').props.disabled).toBe(false));
+    expect(mockRpc.mock.calls.filter(([name]) => name.startsWith('set_notification'))).toHaveLength(1);
+  });
+
+  it('writes only individual categories when the two follow settings differ', async () => {
+    answerWith({ follow_accepted: false });
     const view = await renderLoaded();
 
     for (const setting of VISIBLE_SWITCHES) {
-      fireEvent(view.getByLabelText(setting.label), 'valueChange', false);
+      const next = !view.getByLabelText(setting.label).props.value;
+      await fireEvent(view.getByLabelText(setting.label), 'valueChange', next);
       await waitFor(() =>
         expect(mockRpc).toHaveBeenCalledWith('set_notification_preference', {
           p_category: setting.key,
-          p_enabled: false,
+          p_enabled: next,
         }),
       );
       // One write at a time: the next tap only counts once the screen has settled.
@@ -434,7 +452,7 @@ describe('the screen', () => {
  * Parchment thumb on the Maroon track; OFF a neutral grey thumb on the grey track.
  */
 describe('the switch colours', () => {
-  it('draws ON as Parchment on Maroon and OFF as grey on grey, never the platform teal', async () => {
+  it('draws ON in the action colours and OFF as grey on grey, never the platform teal', async () => {
     const view = await renderLoaded();
 
     const on = view.getByLabelText('Comments');
@@ -448,8 +466,18 @@ describe('the switch colours', () => {
       expect(control.props.onTintColor).toBe(theme.semantic.action);
       expect(control.props.tintColor).toBe(theme.border.strong);
     }
-    // Both from the palette: Parchment is the brand's, the grey is tertiary text.
-    expect(theme.semantic.actionText).toBe(brand.parchment);
-    expect(theme.semantic.action).toBe(brand.maroon);
+    // Both from the palette in force: Parchment on Maroon on Paper; on Honey the approved
+    // light cream-and-maroon palette is the default (§65), so a cream thumb on the maroon
+    // track, and the dark Wine palette's ink-on-honey only once Dark is chosen. The grey is
+    // tertiary text in all of them.
+    if (HONEY_SWITCHES) {
+      expect(theme.scheme).toBe('light');
+      expect(theme.semantic.actionText).toBe(PALETTES.light.semantic.actionText);
+      expect(theme.semantic.action).toBe(PALETTES.light.semantic.action);
+      expect(theme.semantic.action).not.toBe(wine.semantic.action);
+    } else {
+      expect(theme.semantic.actionText).toBe(brand.parchment);
+      expect(theme.semantic.action).toBe(brand.maroon);
+    }
   });
 });

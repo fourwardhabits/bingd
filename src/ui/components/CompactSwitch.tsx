@@ -1,6 +1,7 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
-import { fontFamily, theme } from '../tokens';
+import { fontFamily, theme, createThemedStyles } from '../tokens';
+import { HONEY } from '../tokens/wine';
 import { Text } from './Text';
 
 export type CompactSwitchOption<T extends string> = {
@@ -54,6 +55,7 @@ export function CompactSwitch<T extends string>({
   value,
   onChange,
 }: CompactSwitchProps<T>) {
+  const styles = useStyles();
   return (
     <View accessibilityRole="radiogroup" accessibilityLabel={accessibilityLabel} style={styles.group}>
       <View pointerEvents="none" style={styles.outline} />
@@ -73,19 +75,19 @@ export function CompactSwitch<T extends string>({
             style={styles.option}
           >
             {({ pressed }) => (
-              <View style={[styles.fill, selected && styles.selected, pressed && !selected && styles.pressed]}>
+              <View style={[styles.fill, selected && styles.selected, HONEY && (option.id === options[0]?.id ? {borderTopLeftRadius:9,borderBottomLeftRadius:9} : option.id === options[options.length-1]?.id ? {borderTopRightRadius:9,borderBottomRightRadius:9}:null), pressed && !selected && styles.pressed]}>
                 <Text
                   variant="footnote"
                   tone={selected ? 'action' : 'secondary'}
                   numberOfLines={1}
-                  style={styles.label}
+                  style={HONEY && selected ? [styles.label, styles.selectedInk] : styles.label}
                 >
                   {option.label}
                 </Text>
                 {option.indicator ? (
                   <View
                     testID={`compact-switch-indicator-${option.id}`}
-                    style={styles.indicator}
+                    style={HONEY && selected ? [styles.indicator, styles.selectedDot] : styles.indicator}
                     pointerEvents="none"
                     accessibilityElementsHidden
                     importantForAccessibility="no-hide-descendants"
@@ -103,18 +105,19 @@ export function CompactSwitch<T extends string>({
 /** The outline's stroke, and the 2pt it keeps between itself and each half's fill. */
 const STROKE = StyleSheet.hairlineWidth * 2;
 const INNER = 2;
-/** The fill's floor, and the press around it: 8 + 28 + 8 = 44. */
+/** The fill's floor, and the press around it: 8 + 28 + 8 = 44 (Honey on Android: 10 + 28 + 10 = 48). */
 const FILL = 28;
-const PAD = (theme.layout.minTapTarget - FILL) / 2;
+const TARGET = HONEY && Platform.OS === 'android' ? 48 : theme.layout.minTapTarget;
+const PAD = (TARGET - FILL) / 2;
 /** The unread dot, 6pt: it and its 2pt inset are the fill's 8pt side padding. */
 const INDICATOR = 6;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   group: {
     flexDirection: 'row',
     alignSelf: 'flex-start',
-    paddingHorizontal: STROKE + INNER,
-    gap: INNER,
+    paddingHorizontal: HONEY ? STROKE : STROKE + INNER,
+    gap: HONEY ? 0 : INNER,
   },
   // Inset so it sits 2pt outside the fills, top and bottom, as the old box did; it
   // stretches with them at a large text size.
@@ -124,7 +127,7 @@ const styles = StyleSheet.create({
     bottom: PAD - INNER - STROKE,
     left: 0,
     right: 0,
-    borderRadius: theme.radius.control,
+    borderRadius: HONEY?10:theme.radius.control,
     borderWidth: STROKE,
     borderColor: theme.border.hairline,
   },
@@ -133,15 +136,16 @@ const styles = StyleSheet.create({
   // 44pt wide as well as tall: "TV" alone measures about 19pt, and its half was a 35pt
   // target until the floor applied both ways (final polish review, 2026-11-04).
   option: {
-    minHeight: theme.layout.minTapTarget,
-    minWidth: theme.layout.minTapTarget,
-    paddingVertical: PAD,
+    minHeight: TARGET,
+    minWidth: TARGET,
+    paddingVertical: HONEY ? PAD-INNER : PAD,
     justifyContent: 'center',
   },
   fill: {
-    minHeight: FILL,
+    minHeight: HONEY ? FILL+2*INNER : FILL,
     paddingHorizontal: theme.space[2],
-    borderRadius: theme.radius.control - INNER,
+    overflow: 'hidden',
+    borderRadius: HONEY?0:theme.radius.control - INNER,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -154,7 +158,10 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
     textAlignVertical: 'center',
   },
-  selected: { backgroundColor: theme.surface.sunken },
+  // Honey: solid Honey fill, dark ink, and a dark dot so an indicator stays visible on it.
+  selected: { backgroundColor: HONEY ? theme.semantic.action : theme.surface.sunken },
+  selectedInk: { color: theme.semantic.actionText },
+  selectedDot: { backgroundColor: theme.semantic.actionText },
   pressed: { opacity: 0.6 },
   // In the fill's 8pt side padding and above the word's cap height (about 9pt down a 28pt
   // fill), so it overlaps neither the word nor the outline: 2pt in from the fill's corner.
@@ -167,4 +174,4 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.full,
     backgroundColor: theme.semantic.action,
   },
-});
+}));

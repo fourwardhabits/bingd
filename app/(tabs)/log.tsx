@@ -1,10 +1,10 @@
-import { Ionicons } from '@expo/vector-icons';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { useQueryClient } from '@tanstack/react-query';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
+import { warmTitle } from '@/features/title/warm-title';
 import { useCurrentProfile } from '@/features/auth';
 import { useCelebrationHandoff } from '@/features/awards/celebration-queue';
 import { LogSheet, type LoggableTitle, type PostRank } from '@/features/collection/LogSheet';
@@ -24,16 +24,21 @@ import {
   seriesSecondaryLine,
   type SeriesChildState,
 } from '@/features/search/series-state';
+import { HONEY } from '@/ui/tokens/wine';
+import { SearchDiscovery } from '@/features/search/SearchDiscovery';
+import { GenreShelfRow } from '@/features/search/GenreShelfRow';
+import { categoryById, genreCategory } from '@/features/search/categories';
+import { genreForQuery } from '@/features/search/genre-aliases';
 import { useRecentSearches } from '@/features/search/use-recent-searches';
 import { useScrollGatedEnd } from '@/features/search/use-scroll-gated-end';
 import { useScrollReset } from '@/features/search/use-scroll-reset';
-import { useTitleSearch, yearOf, type SearchResult } from '@/features/search/use-title-search';
+import { matchCue, useTitleSearch, yearOf, type SearchResult } from '@/features/search/use-title-search';
 import { useUserSearch, type UserResult } from '@/features/search/use-user-search';
 import { followLabel, noRelationship, useRelationships } from '@/features/profile/use-social';
 import { track } from '@/lib/analytics';
 import { posterUri, profileUri } from '@/lib/images';
 import { useTabReset } from '@/ui/use-tab-reset';
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
 import {
   AppHeader,
   CastRow,
@@ -93,6 +98,7 @@ export default function LogScreen() {
   const profile = useCurrentProfile();
   const [input, setInput] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
+  const [fieldFocused, setFieldFocused] = useState(false);
   const [logging, setLogging] = useState<LoggableTitle | null>(null);
   const [ranking, setRanking] = useState<RankingSubject | null>(null);
   /**
@@ -146,6 +152,7 @@ export default function LogScreen() {
    * request rather than a param that never changed. The query is left as it was.
    */
   const { show: showRaw } = useLocalSearchParams<{ show?: string | string[] }>();
+  const navigation = useNavigation();
   // A repeated param (`?show=users&show=users`) arrives as an array that is new on every
   // render; compared as-is it would set state on every render (independent review 1). One
   // string, compared by value.
@@ -157,8 +164,12 @@ export default function LogScreen() {
   }
   useEffect(() => {
     if (showParam !== 'users') return;
-    router.setParams({ show: undefined });
-  }, [showParam, router]);
+    // This screen's own setParams, not the router's: a launch at the link mounts the tab
+    // before the root navigator is ready, and `router.setParams` throws there (C16;
+    // LinkParamsRouter.test.tsx). The screen's navigation object clears this route's own
+    // parameter, including on a tab entered by `router.replace`.
+    navigation.setParams({ show: undefined } as never);
+  }, [showParam, navigation]);
 
   const queryClient = useQueryClient();
   /** Drains the post-ranking celebration queue when the log flow ends. */
@@ -244,7 +255,8 @@ export default function LogScreen() {
     loadMorePages,
     retryMorePages,
   } = useTitleSearch(input, {
-    // No title rows are drawn under Users or Cast, so no provider request is spent on them.
+    // No title rows are drawn under Users or Cast, so neither the catalogue nor the provider
+    // is asked there.
     wide: filter !== 'users' && filter !== 'cast',
   });
 
@@ -263,10 +275,14 @@ export default function LogScreen() {
   // Always the server's ceiling. The cap that matters is a display one, applied below,
   // and asking for ten and then for thirty when See all is pressed would make the
   // expansion a second round trip that can fail.
-  const users = useUserSearch(input, profile.id, 30);
+  // Only where members are drawn: All and Users. Movies, TV and Cast never show one.
+  const users = useUserSearch(input, profile.id, 30, filter === 'all' || filter === 'users');
   const userResults = useMemo(() => users.data ?? [], [users.data]);
+  // Only where members are drawn: a cached member list under Movies, TV or Cast is not
+  // looked up (B403Q).
+  const membersShown = filter === 'all' || filter === 'users';
   const relationships = useRelationships(
-    useMemo(() => userResults.map((user) => user.id), [userResults]),
+    useMemo(() => (membersShown ? userResults.map((user) => user.id) : []), [membersShown, userResults]),
     profile.id,
   );
 
@@ -340,6 +356,27 @@ export default function LogScreen() {
    */
   const commitSelection = (title: string) => remember(title);
 
+  /**
+   * **A query that names a genre, offered its shelf** (§65.2 #03, new layout only).
+   *
+   * `genreForQuery` resolves the spellings a reader types ("sci fi", "sci-fi", "scifi",
+   * "science fiction") to one genre; the shelf is the one Browse genres opens, looked up
+   * through `categoryById` so only a real shelf is offered. Under All, Movies and TV, where
+   * titles are the answer; not under Cast or Users, which are people. Shown with or without
+   * title matches: a genre is rarely the title of anything.
+   */
+  const typedGenre =
+    HONEY && !idle && (filter === 'all' || filter === 'movies' || filter === 'tv')
+      ? genreForQuery(input)
+      : null;
+  const typedShelf = typedGenre ? categoryById(genreCategory(typedGenre).id) : null;
+  const openTypedShelf = () => {
+    if (!typedShelf) return;
+    // Remembered by the shelf's name, so the four spellings are one recent search.
+    commitSelection(typedShelf.title);
+    router.push(`/search/${typedShelf.id}`);
+  };
+
   const openUser = (user: UserResult) => {
     commitSelection(user.name);
     /**
@@ -396,6 +433,7 @@ export default function LogScreen() {
 
   const openTitle = (result: SearchResult) => {
     commitSelection(result.title);
+    warmTitle(queryClient, result.id);
     router.push(`/title/${result.id}`);
   };
 
@@ -506,7 +544,7 @@ export default function LogScreen() {
   };
 
   return (
-    <Screen>
+    <Screen masthead>
       {/* Brand row, then the field on a row of its own — the same second-row
           position the category selector holds on For You and Collection. The
           previous compaction put the field beside the lockup, which crowded the
@@ -514,9 +552,10 @@ export default function LogScreen() {
           row one is who you are looking at, row two is what you do here. */}
       <AppHeader />
       <HeaderBoundary />
-      <View style={styles.searchRow}>
+      <View style={[styles.searchRow, HONEY && styles.searchRowFind]}>
         <SearchField
           ref={field}
+          find={HONEY}
           accessibilityLabel="Search"
           // Names both halves, because the second was invisible while it sat behind
           // a chip. "@handle" rather than "a member" so the sigil is discoverable.
@@ -529,6 +568,8 @@ export default function LogScreen() {
           autoCapitalize="none"
           returnKeyType="search"
           onSubmitEditing={() => remember(input)}
+          onFocus={() => setFieldFocused(true)}
+          onBlur={() => setFieldFocused(false)}
           accessibilityHint="Results appear as you type"
         />
       </View>
@@ -559,6 +600,8 @@ export default function LogScreen() {
         </ScrollView>
       )}
 
+      {typedShelf ? <GenreShelfRow shelf={typedShelf} onPress={openTypedShelf} /> : null}
+
       {!idle && filter === 'cast' ? (
         <CastResults search={cast} onOpen={openCast} listKey={listKey} />
       ) : (
@@ -583,6 +626,13 @@ export default function LogScreen() {
           recent={recent}
           onClearRecent={clear}
           onPickRecent={setInput}
+          viewerId={profile.id}
+          recentExpanded={fieldFocused}
+          onOpenDiscoveryTitle={(id) => {
+            warmTitle(queryClient, id);
+            router.push(`/title/${id}`);
+          }}
+          onOpenCategory={(id) => router.push(`/search/${id}`)}
           searchingWider={providerSearching}
           // A later page's progress belongs to the Movies or TV list that asked for it; All
           // is previews and never asks, so it does not report one either.
@@ -687,6 +737,10 @@ function Results({
   recent,
   onClearRecent,
   onPickRecent,
+  viewerId,
+  recentExpanded,
+  onOpenDiscoveryTitle,
+  onOpenCategory,
   searchingWider,
   exhausted,
   rateLimited,
@@ -733,6 +787,11 @@ function Results({
   recent: string[];
   onClearRecent: () => void;
   onPickRecent: (query: string) => void;
+  /** §65.2 #03: the field has focus, so the history opens out. */
+  viewerId: string;
+  recentExpanded: boolean;
+  onOpenDiscoveryTitle: (mediaItemId: string) => void;
+  onOpenCategory: (categoryId: string) => void;
   searchingWider: boolean;
   exhausted: boolean;
   rateLimited: boolean;
@@ -766,9 +825,25 @@ function Results({
   onRetryMore: () => void;
   onOpenLog: (result: SearchResult) => void;
 }) {
+  const theme = useTheme();
   // Declared before the early returns below, as every hook must be.
   const { onScrollBeginDrag, onEndReached } = useScrollGatedEnd(onEndOfList, rows.length);
   const list = useScrollReset<FlashListRef<AllRow>>(listKey);
+
+  // Search opens on discovery. The members-only entry keeps its own prompt.
+  if (idle && !peopleOnly) {
+    return (
+      <SearchDiscovery
+        viewerId={viewerId}
+        recent={recent}
+        expanded={recentExpanded}
+        onPickRecent={onPickRecent}
+        onClearRecent={onClearRecent}
+        onOpenTitle={onOpenDiscoveryTitle}
+        onOpenCategory={onOpenCategory}
+      />
+    );
+  }
 
   if (idle) {
     return (
@@ -777,60 +852,12 @@ function Results({
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
       >
-        {peopleOnly ? (
-          // Arrived on Users with nothing typed, from People's "Find people" (nav cohesion
-          // sprint, 2026-11-06): the prompt is about members, not titles, and the title
-          // searches under Recent are not what was asked for.
-          <EmptyState
-            kind="nothingYet"
-            compact
-            title="Find people"
-            body="Search by name or @username."
-          />
-        ) : recent.length > 0 ? (
-          <>
-            <SectionHeader
-              title="Recent searches"
-              actionLabel="Clear"
-              onPressAction={onClearRecent}
-            />
-            {recent.map((query) => (
-              <Pressable
-                key={query}
-                accessibilityRole="button"
-                accessibilityLabel={`Search again for ${query}`}
-                onPress={() => onPickRecent(query)}
-                style={({ pressed }) => [styles.recentRow, pressed && styles.pressed]}
-              >
-                <Ionicons
-                  name="time-outline"
-                  size={theme.layout.icon.md}
-                  color={theme.text.tertiary}
-                />
-                <Text variant="body" numberOfLines={1} style={styles.recentText}>
-                  {query}
-                </Text>
-                <Ionicons
-                  name="arrow-up-outline"
-                  size={theme.layout.icon.sm}
-                  color={theme.text.tertiary}
-                  style={styles.recentArrow}
-                />
-              </Pressable>
-            ))}
-          </>
-        ) : (
-          // The body described the flow before + moved onto the row (pre-GTM audit,
-          // 2026-09-07): "open it, then log it" is two taps the app no longer asks
-          // for. + acts from the result — a film goes straight to its bucket, a show
-          // asks which season first — and the sentence now says that.
-          <EmptyState
-            kind="nothingYet"
-            compact
-            title="What did you watch?"
-            body="Search for a film or show you have watched, then tap + to rank it. Shows are ranked by season."
-          />
-        )}
+        <EmptyState
+          kind="nothingYet"
+          compact
+          title="Find people"
+          body="Search by name or @username."
+        />
       </ScrollView>
     );
   }
@@ -987,6 +1014,7 @@ function Results({
   return (
     <View style={styles.list}>
       <FlashList
+        extraData={theme}
         ref={list}
         // FlashList 2 keeps the first visible row in place when data changes, by scrolling
         // after it re-measures — which would undo `useScrollReset`'s return to the top one
@@ -1118,14 +1146,14 @@ function Results({
             // offered only when that chip holds more than the preview.
             const { section } = item;
             return item.seeAll ? (
-              <SectionHeader
+              <SectionHeader editorial editorialSize="search"
                 title={SECTION_TITLES[section]}
                 actionLabel="See all"
                 actionAccessibilityLabel={SEE_ALL_LABELS[section]}
                 onPressAction={() => onSeeAll(section)}
               />
             ) : (
-              <SectionHeader title={SECTION_TITLES[section]} />
+              <SectionHeader editorial editorialSize="search" title={SECTION_TITLES[section]} />
             );
           }
           if (item.type === 'user') {
@@ -1158,9 +1186,16 @@ function Results({
             // come from their own query and stay at full strength.
             <View style={stale ? styles.stale : undefined}>
               <TitleRow
+                divided={HONEY}
+                spacious={HONEY}
+                // The owner's active rows: the year opens the metadata line (BI3).
+                yearInDetails={HONEY}
                 title={title.title}
                 year={yearOf(title.release_date)}
                 posterUri={posterUri(title.poster_path)}
+                // The matched performer or language, when the adapter matched one: the row
+                // says why it answers "Nani Telugu". The existing tertiary line, nothing new.
+                tertiary={matchCue(title.match)}
                 secondary={
                   title.kind === 'series' ? (
                     /**
@@ -1179,9 +1214,10 @@ function Results({
                     seriesSecondaryLine(title.season_count, seriesState.get(title.id))
                   ) : (
                     <TitleMetadata
+                      year={yearOf(title.release_date)}
                       runtimeMinutes={title.runtime_minutes}
                       genres={title.genres}
-                      showYear={false}
+                      showYear={HONEY}
                     />
                   )
                 }
@@ -1418,6 +1454,11 @@ const styles = StyleSheet.create({
     marginTop: -2,
     paddingBottom: theme.space[2] - 2,
   },
+  /**
+   * §68 site v9: under the deep masthead, which has no seam to overlap, the find box sits
+   * 16 below it; the first heading's line follows about 22 below the box.
+   */
+  searchRowFind: { marginTop: 0, paddingTop: HONEY?20:theme.space[4], paddingBottom: theme.space[3] },
   // Its own height only. A horizontal ScrollView in a column otherwise grows to fill the
   // screen and pushes the results below the fold.
   filterScroller: { flexGrow: 0 },
@@ -1433,15 +1474,5 @@ const styles = StyleSheet.create({
   status: { padding: theme.layout.gutter, gap: theme.space[2], alignItems: 'flex-start' },
   stale: { opacity: 0.6 },
   idle: { paddingTop: theme.space[2], paddingBottom: theme.space[8] },
-  recentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.space[3],
-    minHeight: theme.layout.minTapTarget,
-    paddingHorizontal: theme.layout.gutter,
-  },
-  recentText: { flex: 1 },
-  recentArrow: { transform: [{ rotate: '-45deg' }] },
-  pressed: { opacity: 0.6 },
   results: { paddingBottom: theme.space[8] },
 });

@@ -130,7 +130,7 @@ export function GoalSheet({ year, targets, onSave, onClose, saving }: GoalSheetP
               placeholder="No goal"
               error={error ?? undefined}
               hint={
-                opening[category] != null ? 'Clear the field to remove this goal.' : undefined
+                opening[category] != null ? 'Clearing this field resets progress. Your watch history stays intact.' : undefined
               }
             />
           );

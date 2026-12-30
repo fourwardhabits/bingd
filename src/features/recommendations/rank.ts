@@ -79,6 +79,13 @@ export type Candidate = {
   title: string;
   year: number | null;
   posterPath: string | null;
+  /**
+   * The title's landscape still, for the lead recommendation's art (§68 checkpoint 3
+   * review, §16). Carried from the same `media_items` read as the poster when that read
+   * is the source; absent from the catalogue RPC's rows and from a slate cached before it
+   * was read, where the lead draws its centred poster instead. Never scored.
+   */
+  backdropPath?: string | null;
   kind: 'movie' | 'series';
   genres: readonly string[];
   language: string | null;

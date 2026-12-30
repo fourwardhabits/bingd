@@ -1,17 +1,19 @@
+import { HONEY as isStudy } from '../tokens/wine';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { Bucket } from '@/features/collection/score';
 
-import { fontFamily, theme } from '../tokens';
+import { fontFamily, theme, createThemedStyles, useTheme } from '../tokens';
 import { Avatar } from './Avatar';
 import { ENGAGEMENT_EDGE, EngagementRow, type ActivityReaction } from './EngagementRow';
 import { Poster } from './Poster';
 import { ReactionControl } from './ReactionControl';
 import { ReactionSummary } from './ReactionSummary';
+import { HONEY } from '../tokens/wine';
 import { ScoreBadge } from './ScoreBadge';
 import { CompanionNames, SentenceLink } from './SentenceLink';
-import { SpoilerNote } from './SpoilerNote';
+import { type SpoilerIdentity, SpoilerNote } from './SpoilerNote';
 import { Text } from './Text';
 
 // Defined beside the engagement row that draws it since 2026-11-19; still exported from
@@ -67,6 +69,11 @@ export type ActivityRowProps = {
   noteHasSpoilers?: boolean;
   /** Decided by `shouldMask`, never by this component. */
   noteMasked?: boolean;
+  /**
+   * Which review the note is and who is reading, so a reveal is remembered for them on
+   * every surface (B1225). Absent, a reveal lasts for this row and these words.
+   */
+  noteIdentity?: SpoilerIdentity | null;
   timeLabel: string;
   onPressTitle: () => void;
   onPressWatchlist?: () => void;
@@ -119,6 +126,15 @@ export type ActivityRowProps = {
    * Off by default: the profile and the conversation page keep the compact form.
    */
   labelledActions?: boolean;
+  /**
+   * **On the actor's own page** (§68 C, new layout): Profile, a visitor's profile and their
+   * full activity. Every row there is the same person's, so the 18pt face and its ring on
+   * the poster (22 of its 40 points) say nothing and are gone; the whole poster opens the
+   * title. The row reads as the proposal: the title, `2nd watch · 2025`, the act (*Ranked*),
+   * and the large score at the right. Companions, the `+ 1 more` link, the note, reactions
+   * and the time stay; mixed lists (the Feed, a title's activity) keep the sentence.
+   */
+  scoped?: boolean;
 };
 
 /**
@@ -246,6 +262,7 @@ export function ActivityRow({
   note,
   noteHasSpoilers = false,
   noteMasked = false,
+  noteIdentity,
   timeLabel,
   onPressTitle,
   tailAction,
@@ -257,8 +274,11 @@ export function ActivityRow({
   onPressComments,
   commentCount = 0,
   labelledActions = false,
+  scoped: scopedProp = false,
 }: ActivityRowProps) {
+  const styles = useStyles();
   const filmName = title ?? 'a title';
+  const scoped = HONEY && scopedProp;
   // A sentence that ends in a control is never clamped (the Feed card's rule): the count
   // is the only way into the rest, and truncation would cut exactly that.
   const holdsLink = tailAction != null || (companions.length > 2 && onPressCompanions != null);
@@ -319,7 +339,7 @@ export function ActivityRow({
            * name is in the sentence directly beside it, and announcing it twice was
            * noise the old `accessibilityLabel` was already making.
            */}
-          {onPressActor ? (
+          {scoped ? null : onPressActor ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`${actorName}'s profile`}
@@ -335,6 +355,49 @@ export function ActivityRow({
           )}
         </View>
 
+        {scoped ? (
+          <View style={styles.copy} testID="activity-scoped-copy">
+            <Text variant="headline" numberOfLines={holdsLink ? undefined : 2}>
+              <Text variant="headline" onPress={onPressTitle}>
+                {filmName}
+              </Text>
+              {companions.length ? (
+                <Text variant="subhead" tone="secondary">
+                  {' with '}
+                  <CompanionNames
+                    names={companions}
+                    onPressAll={onPressCompanions}
+                    entityStyle={styles.entity}
+                    testID="activity-companions-link"
+                  />
+                </Text>
+              ) : null}
+              {tailAction ? (
+                <Text variant="subhead" tone="secondary">
+                  {` ${tailAction.connector} `}
+                  <SentenceLink
+                    label={tailAction.label}
+                    onPress={tailAction.onPress}
+                    testID="activity-tail-link"
+                  />
+                </Text>
+              ) : null}
+            </Text>
+            {watchLabel || year ? (
+              <Text variant="subhead" tone="secondary" testID="activity-watch-label">
+                {[watchLabel, year].filter(Boolean).join(' · ')}
+              </Text>
+            ) : null}
+            <Text variant="footnote" tone="secondary" testID="activity-act">
+              {capitalise([verb, tail].filter(Boolean).join(' '))}
+            </Text>
+            {labelledActions ? (
+              <Text variant="caption" tone="tertiary" numberOfLines={1} testID="activity-time">
+                {timeLabel}
+              </Text>
+            ) : null}
+          </View>
+        ) : (
         <View style={styles.copy}>
           {/**
            * One `Text`, and everything about the activity is inside it.
@@ -431,8 +494,15 @@ export function ActivityRow({
             </Text>
           ) : null}
         </View>
+        )}
 
-        {score != null ? (
+        {score != null && scoped ? (
+          // P17: the owner's page reads the score in the app's one score shape, the filled
+          // circle, at the size search rows use (it was the bare 30pt numeral).
+          <View style={styles.badge} testID="activity-score">
+            <ScoreBadge score={score} bucket={bucket} size="md" />
+          </View>
+        ) : score != null ? (
           <View style={styles.badge}>
             <ScoreBadge score={score} bucket={bucket} size="sm" />
           </View>
@@ -445,6 +515,7 @@ export function ActivityRow({
             text={note}
             hasSpoilers={noteHasSpoilers}
             masked={noteMasked}
+            identity={noteIdentity}
             numberOfLines={2}
             titleForLabel={title}
           />
@@ -477,7 +548,7 @@ export function ActivityRow({
 
       {labelledActions ? (
         // The Feed card's row, at the card's width: a column per action, labelled, 44pt.
-        <EngagementRow
+        <EngagementRow iconOnly={isStudy}
           actorName={actorName}
           subject={filmName}
           reaction={reaction}
@@ -583,7 +654,13 @@ export function ActivityRow({
  * Extracted only so the pressable and the decorative form of the chip cannot drift
  * apart; it holds no behaviour of its own.
  */
+/** `ranked` → `Ranked`: the act alone, on a page that is already the actor's. */
+function capitalise(text: string) {
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+}
+
 function ActorFace({ uri, name }: { uri?: string | null; name: string }) {
+  const styles = useStyles();
   return (
     <View style={styles.chipRing}>
       <Avatar size="xxs" uri={uri} name={name} />
@@ -614,6 +691,8 @@ function IconAction({
   selected?: boolean;
   badge?: string;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="button"
@@ -652,7 +731,7 @@ function IconAction({
  */
 const textEdge = theme.poster.xs.width + theme.space[3];
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   row: {
     paddingHorizontal: theme.layout.gutter,
     paddingVertical: theme.space[3],
@@ -748,4 +827,4 @@ const styles = StyleSheet.create({
    */
   labelledActions: { marginHorizontal: ENGAGEMENT_EDGE - theme.layout.gutter },
   pressed: { opacity: 0.7 },
-});
+}));

@@ -1,11 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
-import { useRef, type Ref } from 'react';
+import { useRef, type ReactNode, type Ref } from 'react';
 import {
   Animated,
   Pressable,
   ScrollView,
-  StyleSheet,
   View,
   useWindowDimensions,
   type AccessibilityActionEvent,
@@ -21,7 +20,9 @@ import { formatScore, type Bucket } from '@/features/collection/score';
 import { hapticSelection } from '../haptics';
 import { useMakeRoom } from '../use-make-room';
 import { usePressScale, usePulse } from '../press';
-import { inkAlpha, theme } from '../tokens';
+import { inkAlpha, theme, createThemedStyles, useTheme } from '../tokens';
+import { brand } from '../tokens/color';
+import { HONEY } from '../tokens/wine';
 import { Poster } from './Poster';
 import { SectionHeader, type SectionHeaderSize } from './SectionHeader';
 import { Text } from './Text';
@@ -56,6 +57,8 @@ export type PosterTile = {
   scoreSource?: 'explicit' | 'average';
   /** For an `average`: how many ranked seasons it is the mean of, for the spoken label. */
   rankedSeasonCount?: number;
+  scoreCorner?: boolean;
+  rankedPosition?: number | null;
   /** On the viewer's watchlist. Only meaningful where `onToggleSave` is given. */
   saved?: boolean;
 };
@@ -87,7 +90,45 @@ export type PosterShelfProps = {
   showTitle?: boolean;
   /** The heading's size. See `SectionHeader`'s `size`. */
   headingSize?: SectionHeaderSize;
+  /**
+   * **Trending's intentional tilt** (§68 A3, Trending alone; site v9 after Suraj's U4
+   * review): 88 × 132 tiles one tile apart, turned −3°, +2.5°, −2.5°, +3° and staggered 4
+   * up and 4 down, the art turned inside a touch area that stays square, with room above
+   * and below for the corners and the next poster still peeking. Every other shelf, grid
+   * and rail stays straight.
+   */
+  tilted?: boolean;
 };
+
+/**
+ * The tilt for the poster at `index` (site v9, Suraj's U4 review): −3°, +2.5°, −2.5°, +3°
+ * in turn, every other poster 4 units up and the next 4 down.
+ */
+const TILT_DEGREES = [-3, 2.5, -2.5, 3] as const;
+export function trendingTilt(index: number) {
+  return {
+    degrees: TILT_DEGREES[index % TILT_DEGREES.length]!,
+    stagger: index % 2 === 0 ? -TILT_STAGGER : TILT_STAGGER,
+  };
+}
+export const TILT_STAGGER = 4;
+/** Trending's tilted tile at every width (site v9): 88 × 132, one tile apart (pitch 88). */
+export const TILT_TILE_WIDTH = 88;
+/** §68 D: the For You corner controls' disc and glyph, new layout. */
+export const LIGHT_DISC = 24;
+const LIGHT_GLYPH = 14;
+/**
+ * Room above a tilted row: a raised poster's turned corner (4 of stagger and 2.2 of a 3°
+ * turn on a 88 × 132 tile) stays inside it.
+ */
+export const TILT_ROOM = 7;
+/**
+ * Below the fan: room for the lowest poster's stagger (4) and turned corner (2.2), with
+ * 1.8 to spare (P17). It was 30 (site v9), and with the shelf's fade and the heading's own
+ * padding stacked under it the Feed showed about 60pt of empty band before *Recent
+ * activity*; the shelf's fade now rises behind the posters' feet instead (`feed.tsx`).
+ */
+export const TILT_ROOM_BELOW = 8;
 
 /**
  * Horizontal shelf, with the last card clipped at ~70%.
@@ -104,7 +145,9 @@ export function PosterShelf({
   onPressAll,
   showTitle = true,
   headingSize,
+  tilted = false,
 }: PosterShelfProps) {
+  const styles = useStyles();
   const { width } = useWindowDimensions();
   const { gap, peek } = theme.layout.posterShelf;
 
@@ -132,14 +175,34 @@ export function PosterShelf({
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={[styles.shelfRow, { gap }]}
+        contentContainerStyle={[
+          styles.shelfRow,
+          // Site v9: the tilted fan is one tile apart (pitch 88), the turned corners just
+          // meeting; room above and below keeps every corner inside the row.
+          { gap: tilted ? 0 : gap },
+          tilted && styles.tiltedRow,
+        ]}
         // Free scrolling rather than snapping. A shelf that snaps implies pages,
         // and these are a continuous run of titles.
         decelerationRate="fast"
+        testID={tilted ? 'poster-shelf-tilted' : undefined}
       >
-        {tiles.map((tile) => (
-          <Tile key={tile.id} tile={tile} width={cardWidth} onPress={() => onPressTile(tile)} />
-        ))}
+        {tiles.map((tile, index) => {
+          const tilt = tilted ? trendingTilt(index) : null;
+          return (
+            <Tile
+              key={tile.id}
+              tile={tile}
+              width={tilted ? TILT_TILE_WIDTH : cardWidth}
+              onPress={() => onPressTile(tile)}
+              artStyle={
+                tilt
+                  ? { transform: [{ translateY: tilt.stagger }, { rotate: `${tilt.degrees}deg` }] }
+                  : undefined
+              }
+            />
+          );
+        })}
       </ScrollView>
     </View>
   );
@@ -204,12 +267,61 @@ export function PosterRail({
   onToggleSave,
   testID,
 }: PosterRailProps) {
+  const styles = useStyles();
+  return (
+    <FeedRail label={label} width={width} inset={inset} testID={testID}>
+      {(cardWidth) =>
+        tiles.length
+          ? tiles.map((tile, index) => (
+              <Tile
+                key={tile.id}
+                tile={tile}
+                width={cardWidth}
+                // **Visible first** (perf P8, 2026-11-25). A rail mounts all of its tiles (up to
+                // 12), but only three and part of a fourth are on screen until the reader swipes.
+                // The ones past the peek load at the image loader's low priority, so they queue
+                // behind the artwork the reader can see, here and on the next card, instead of
+                // ahead of it. Order only: every tile still loads, nothing is deferred or
+                // unmounted, and a tile already in the cache draws at once.
+                priority={index > RAIL_COLUMNS ? 'low' : undefined}
+                onPress={() => onPressTile(tile)}
+                onToggleSave={onToggleSave ? () => onToggleSave(tile) : undefined}
+                saveLabels={onToggleSave ? FEED_SAVE_LABELS : undefined}
+              />
+            ))
+          : Array.from({ length: loadingCount }, (_, index) => (
+              <View
+                key={`placeholder-${index}`}
+                style={[
+                  styles.railPlaceholder,
+                  { width: cardWidth, height: Math.round(cardWidth * 1.5) },
+                ]}
+                testID="poster-rail-placeholder"
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+              />
+            ))
+      }
+    </FeedRail>
+  );
+}
+
+/** A single scrolling surface for the artwork inside a grouped feed card. */
+export function FeedRail({
+  label,
+  width,
+  inset = 0,
+  testID,
+  children,
+}: Pick<PosterRailProps, 'label' | 'width' | 'inset' | 'testID'> & {
+  children: (tileWidth: number) => ReactNode;
+}) {
+  const styles = useStyles();
   const { gap, peek } = theme.layout.posterShelf;
   // Every poster the same size, and the size #368 approved: inset + n posters + n gaps +
   // peek of one = width. The viewport is a further `inset` narrower on the right, so the
   // fourth poster shows a little over half of itself (0.57 of one at 320pt, 0.58 at 360pt).
   const cardWidth = Math.floor((width - inset - RAIL_COLUMNS * gap) / (RAIL_COLUMNS + peek));
-  const cardHeight = Math.round((cardWidth * 3) / 2);
 
   return (
     <ScrollView
@@ -221,33 +333,7 @@ export function PosterRail({
       decelerationRate="fast"
       testID={testID}
     >
-      {tiles.length
-        ? tiles.map((tile, index) => (
-            <Tile
-              key={tile.id}
-              tile={tile}
-              width={cardWidth}
-              // **Visible first** (perf P8, 2026-11-25). A rail mounts all of its tiles (up to
-              // 12), but only three and part of a fourth are on screen until the reader swipes.
-              // The ones past the peek load at the image loader's low priority, so they queue
-              // behind the artwork the reader can see, here and on the next card, instead of
-              // ahead of it. Order only: every tile still loads, nothing is deferred or
-              // unmounted, and a tile already in the cache draws at once.
-              priority={index > RAIL_COLUMNS ? 'low' : undefined}
-              onPress={() => onPressTile(tile)}
-              onToggleSave={onToggleSave ? () => onToggleSave(tile) : undefined}
-              saveLabels={onToggleSave ? FEED_SAVE_LABELS : undefined}
-            />
-          ))
-        : Array.from({ length: loadingCount }, (_, index) => (
-            <View
-              key={`placeholder-${index}`}
-              style={[styles.railPlaceholder, { width: cardWidth, height: cardHeight }]}
-              testID="poster-rail-placeholder"
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-            />
-          ))}
+      {children(cardWidth)}
     </ScrollView>
   );
 }
@@ -326,6 +412,7 @@ export function PosterGrid({
   gutter = theme.layout.gutter,
   prioritizeFirstScreen = false,
 }: PosterGridProps) {
+  const styles = useStyles();
   const { width, height } = useWindowDimensions();
   const { columns, gap } = theme.layout.posterGrid;
 
@@ -440,6 +527,7 @@ export function PosterGridList({
   onScroll,
   tileExtras,
 }: PosterGridListProps) {
+  const styles = useStyles();
   const { width } = useWindowDimensions();
   const { columns, gap } = theme.layout.posterGrid;
 
@@ -452,7 +540,8 @@ export function PosterGridList({
       ref={listRef}
       data={tiles}
       numColumns={columns}
-      extraData={extraData}
+      // With the palette, so tiles drawn by renderItem repaint on an appearance change.
+      extraData={[extraData, styles]}
       scrollEnabled={scrollEnabled}
       onScroll={onScroll}
       scrollEventThrottle={onScroll ? 16 : undefined}
@@ -514,6 +603,7 @@ function LiftableTile({
   onPress: () => void;
   extras: PosterTileExtras | undefined;
 }) {
+  const styles = useStyles();
   const node = useRef<View>(null);
   // Eased to its place while another title is held over it, rather than jumped there.
   const offset = useMakeRoom(extras?.shift, tile.id);
@@ -589,6 +679,7 @@ function Tile({
   badge,
   saveLabels,
   priority,
+  artStyle,
 }: {
   tile: PosterTile;
   width: number;
@@ -606,9 +697,14 @@ function Tile({
   saveLabels?: SaveLabels;
   /** Passed to the artwork's loader; see `PosterGrid`'s `prioritizeFirstScreen`. */
   priority?: 'high' | 'low';
+  /** A transform for the art alone (§68 tilt); the press target keeps its square box. */
+  artStyle?: ViewStyle;
 }) {
+  const styles = useStyles();
   const { score } = tile;
   const average = tile.scoreSource === 'average';
+  const feedTile=HONEY && saveLabels===FEED_SAVE_LABELS;
+  const corner=HONEY ? !onDismiss : Boolean(tile.scoreCorner) && tile.season==null && !onToggleSave && !onDismiss;
   /**
    * **The wall is the app's most-pressed surface** (founder premium pass, 2026-09-08).
    *
@@ -640,6 +736,7 @@ function Tile({
         }}
         style={({ pressed }) => [{ width }, pressed && styles.pressed]}
       >
+        <ArtFrame style={artStyle}>
         <Poster
           uri={tile.posterUri}
           title={tile.title}
@@ -654,7 +751,7 @@ function Tile({
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
           >
-            <Text variant="caption" tone="inverse" allowFontScaling={false} numberOfLines={1}>
+            <Text variant="caption" tone="inverse" allowFontScaling={false} numberOfLines={1} style={styles.rankInk}>
               {badge}
             </Text>
           </View>
@@ -663,16 +760,13 @@ function Tile({
           // The season average: the shared outlined badge, `SN AVG 8.7` (FU1113-B).
           <SeasonAverageBadge
             score={score}
-            style={styles.chipPosition}
+            style={corner ? styles.honeyCorner : styles.chipPosition}
             testID="poster-average-pill"
           />
         ) : score != null ? (
           <View
-            // Maroon whatever the band, matching `ScoreBadge` since 2026-08-16. On a
-            // wall the old bucket tint was at its worst: nine tiles, three colours,
-            // none of them the poster's, all of them restating a number already
-            // printed on top of them. A season's pill inverts it: Parchment, Maroon.
-            style={[styles.chip, tile.season != null && styles.seasonChip]}
+            // Explicit scores are filled. The season label inverts the same pair.
+            style={[styles.chip, tile.season != null && styles.seasonChip, corner && styles.honeyChip]}
             testID={tile.season != null ? 'poster-season-pill' : 'poster-score-pill'}
             // Already in the label above, and a chip that announces itself
             // separately makes every tile two stops instead of one.
@@ -681,7 +775,7 @@ function Tile({
           >
             <Text
               variant="caption"
-              tone={tile.season != null ? 'action' : 'inverse'}
+              style={tile.season != null ? [styles.outlinedDigits,HONEY && styles.seasonScore] : corner ? styles.honeyScore : styles.filledDigits}
               allowFontScaling={false}
               numberOfLines={1}
             >
@@ -689,6 +783,7 @@ function Tile({
             </Text>
           </View>
         ) : null}
+        </ArtFrame>
       </Pressable>
       {/**
        * **The bookmark and the X sit beside the poster's press, not inside it**
@@ -702,7 +797,7 @@ function Tile({
        * the bookmark rather than 4pt, which is what two whole 44pt boxes cost.
        */}
       {onToggleSave || onDismiss ? (
-        <View style={styles.corner} pointerEvents="box-none">
+        <View style={[styles.corner,(feedTile|| (corner&&score!=null)) && {top:undefined,bottom:0}]} pointerEvents="box-none">
           {onToggleSave ? (
             <PosterSaveButton
               saved={Boolean(tile.saved)}
@@ -719,11 +814,19 @@ function Tile({
               onPress={onDismiss}
               // Quiet rather than Maroon: dismissal is an exit, not the primary act of the
               // wall.
-              style={styles.cornerAction}
+              style={[styles.cornerAction, HONEY && styles.pairLower]}
+              testID="poster-dismiss"
             >
               {({ pressed }) => (
-                <View style={[styles.dismiss, pressed && styles.pressed]}>
-                  <Ionicons name="close" size={16} color={theme.text.inverse} />
+                <View
+                  style={[
+                    styles.dismiss,
+                    HONEY && styles.lightControl,
+                    pressed && styles.pressed,
+                  ]}
+                  testID="poster-dismiss-glyph"
+                >
+                  <Ionicons name="close" size={HONEY ? LIGHT_GLYPH : 16} color={brand.parchment} />
                 </View>
               )}
             </Pressable>
@@ -731,6 +834,18 @@ function Tile({
         </View>
       ) : null}
     </Animated.View>
+  );
+}
+
+/** The art's own frame when it is turned (§68 tilt); a straight tile adds no view at all. */
+function ArtFrame({ style, children }: { style?: ViewStyle; children: React.ReactNode }) {
+  return style ? (
+    // Let the upright button own all hits, even where a corner paints over its neighbour.
+    <View pointerEvents="none" style={style} testID="poster-tilted-art">
+      {children}
+    </View>
+  ) : (
+    <>{children}</>
   );
 }
 
@@ -791,26 +906,32 @@ export function PosterSaveButton({
   labels = FOR_YOU_SAVE_LABELS,
   testID = 'poster-save',
 }: PosterSaveButtonProps) {
-  const bookmark = usePulse();
+  const theme = useTheme();
+  const styles = useStyles();
+  const bookmark = useSavePress(saved, onPress);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected: saved }}
       accessibilityLabel={saved ? labels.remove(title) : labels.add(title)}
-      onPress={() => {
-        hapticSelection();
-        if (!saved) bookmark.pulse();
-        onPress();
-      }}
-      style={styles.cornerAction}
+      onPress={bookmark.press}
+      style={[styles.cornerAction, HONEY && styles.pairUpper]}
       testID={testID}
     >
       {({ pressed }) => (
-        <Animated.View style={[styles.save, pressed && styles.pressed, bookmark.pulseStyle]}>
+        <Animated.View
+          style={[
+            styles.save,
+            HONEY && styles.lightControl,
+            pressed && styles.pressed,
+            bookmark.pulseStyle,
+          ]}
+          testID={`${testID}-glyph`}
+        >
           <Ionicons
             name={saved ? 'bookmark' : 'bookmark-outline'}
-            size={16}
-            color={theme.text.inverse}
+            size={HONEY ? LIGHT_GLYPH : 16}
+            color={HONEY ? brand.parchment : theme.text.inverse}
           />
         </Animated.View>
       )}
@@ -822,6 +943,57 @@ export function PosterSaveButton({
  * A season's compact name on its pill: `S1`, `S10`, and `SP` for Specials (TMDB's season
  * 0), which a bare `S0` would leave a reader to decode.
  */
+/** The save's haptic, add pulse and single write: shared by the corner save and the Honey feed row. */
+function useSavePress(saved: boolean, onPress: () => void) {
+  const pulse = usePulse();
+  return {
+    pulseStyle: pulse.pulseStyle,
+    press: () => {
+      hapticSelection();
+      if (!saved) pulse.pulse();
+      onPress();
+    },
+  };
+}
+/** Honey feed row Save: a row glyph with the corner save's feedback and FEED_SAVE_LABELS. */
+export function RowSaveButton({
+  saved,
+  title,
+  onPress,
+  style,
+  testID,
+  children,
+}: {
+  saved: boolean;
+  title: string;
+  onPress: () => void;
+  style: React.ComponentProps<typeof View>['style'];
+  testID?: string;
+  children?: React.ReactNode;
+}) {
+  const theme = useTheme();
+  const styles = useStyles();
+  const bookmark = useSavePress(saved, onPress);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: saved }}
+      accessibilityLabel={saved ? FEED_SAVE_LABELS.remove(title) : FEED_SAVE_LABELS.add(title)}
+      onPress={bookmark.press}
+      style={({ pressed }) => [style, pressed && styles.pressed]}
+      testID={testID}
+    >
+      <Animated.View style={bookmark.pulseStyle}>
+        <Ionicons
+          name={saved ? 'bookmark' : 'bookmark-outline'}
+          size={theme.layout.icon.sm}
+          color={saved ? theme.semantic.action : theme.text.secondary}
+        />
+      </Animated.View>
+      {children}
+    </Pressable>
+  );
+}
 export const seasonPillLabel = (season: number) => (season === 0 ? 'SP' : `S${season}`);
 
 /**
@@ -883,6 +1055,7 @@ export function SeasonAverageBadge({
   onPress,
   accessibilityLabel,
 }: SeasonAverageBadgeProps) {
+  const styles = useStyles();
   // On a tile the tile's own label says the score, so the badge is silent there; a list
   // row's badge is the only place the number is, so given a label it states it.
   const spoken = !onPress && accessibilityLabel != null;
@@ -896,7 +1069,7 @@ export function SeasonAverageBadge({
       accessibilityElementsHidden={!onPress && !spoken}
       importantForAccessibility={onPress || spoken ? 'auto' : 'no-hide-descendants'}
     >
-      <Text variant="caption" tone="action" allowFontScaling={false} numberOfLines={1}>
+      <Text variant="caption" style={[styles.outlinedDigits, HONEY && styles.seasonScore]} allowFontScaling={false} numberOfLines={1}>
         {seasonAverageBadgeText(score)}
       </Text>
     </View>
@@ -929,15 +1102,17 @@ const labelFor = (tile: PosterTile, savedWord = 'saved') => {
     parts.push(`average of ${n} ranked ${n === 1 ? 'season' : 'seasons'}`);
   }
   if (tile.score != null) parts.push(`scored ${formatScore(tile.score)} out of 10`);
+  if (tile.rankedPosition != null) parts.push(`ranked number ${tile.rankedPosition}`);
   // Announced on the tile as well as on its own control, because "Saved" is state a
   // sighted reader gets from a filled glyph they can see without touching anything.
   if (tile.saved) parts.push(savedWord);
   return parts.join(', ');
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   shelf: { gap: theme.space[2] },
   shelfRow: { paddingHorizontal: theme.layout.gutter, paddingVertical: theme.space[1] },
+  tiltedRow: { paddingTop: TILT_ROOM, paddingBottom: TILT_ROOM_BELOW },
   // The clip is the viewport's edge (`inset`), never the content's: see `PosterRail`.
   railViewport: { overflow: 'hidden', flexGrow: 0 },
   // Only the vertical room for the press scale; the side inset is the viewport's margin.
@@ -991,6 +1166,22 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: inkAlpha(0.6),
   },
+  /**
+   * **Lighter corner controls** (§68 D, new layout). Preview 12 repeated two solid 28pt
+   * squares, Maroon and 60% ink, on every For You poster. Now each is a 24pt rounded square of the
+   * same translucent ink with a Parchment glyph: still readable on white or black art (the
+   * glyph sits on the disc, not on the poster), lighter to look at down a grid. The touch
+   * areas are unchanged: two separate 44pt boxes, stacked, neither overlapping the other.
+   */
+  lightControl: {
+    width: LIGHT_DISC,
+    height: LIGHT_DISC,
+    borderRadius: 6,
+    backgroundColor: inkAlpha(0.55),
+  },
+  // Four points of daylight between the circles, with full independent hit areas.
+  pairUpper: { justifyContent: 'flex-end', paddingTop: 0, paddingBottom: 2 },
+  pairLower: { justifyContent: 'flex-start', paddingTop: 2 },
   // Where a tile's score sits: its bottom-right corner, 4pt in.
   chipPosition: { position: 'absolute', right: theme.space[1], bottom: theme.space[1] },
   chip: {
@@ -1002,9 +1193,10 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: theme.radius.control,
     alignItems: 'center',
-    backgroundColor: theme.semantic.action,
+    backgroundColor: theme.semantic.score,
   },
-  /** A season's pill: Parchment ground, Maroon border and text (existing tokens only). */
+  filledDigits: { color: theme.semantic.scoreInk },
+  outlinedDigits: { color: theme.semantic.score },
   seasonChip: {
     backgroundColor: theme.semantic.scoreInk,
     borderWidth: 1,
@@ -1012,13 +1204,7 @@ const styles = StyleSheet.create({
     // The border is inside the box, so the padding gives it back to keep the height.
     paddingVertical: 1,
   },
-  /**
-   * A season average's badge: outlined Maroon — a Maroon border and Maroon `SN AVG 8.7` — the
-   * same height as the filled chip (the border is inside the box, so the padding gives it
-   * back). Its ground is the raised white surface rather than nothing: a hollow chip over
-   * poster artwork would put Maroon text on whatever the poster is, which on dark art is
-   * unreadable. Existing tokens only.
-   */
+  /** The opaque ground keeps the outlined average legible over artwork. */
   averageChip: {
     // The badge's own box; a caller positions it (`chipPosition` on a tile).
     position: 'relative',
@@ -1033,6 +1219,24 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
   /** The lifted tile's own slot: the floating copy is drawn in its place (#318). */
   hiddenTile: { opacity: 0 },
+  rankInk: { color: brand.parchment },
+  honeyCorner: { position: 'absolute', top: 5, right: 5, bottom: undefined, paddingVertical: 2 },
+  honeyChip: {
+    top: 5,
+    right: 5,
+    bottom: undefined,
+    minWidth: 40,
+    paddingVertical: 3,
+  },
+  // P17: the grid's corner score in the same score face and pair as every badge.
+  seasonScore:{fontFamily:theme.typography.score.fontFamily},
+  honeyScore: {
+    fontSize: 15,
+    lineHeight: 18,
+    fontFamily: theme.typography.score.fontFamily,
+    color: theme.semantic.scoreInk,
+    includeFontPadding: false,
+  },
   /** A pool editor's rank on the top-left corner, in ink so it never reads as a score. */
   rankBadge: {
     position: 'absolute',
@@ -1045,4 +1249,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: inkAlpha(0.72),
   },
-});
+}));

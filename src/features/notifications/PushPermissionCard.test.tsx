@@ -27,10 +27,12 @@ beforeEach(() => jest.clearAllMocks());
  * reader to Settings rather than drawing a button that would do nothing.
  */
 describe('PushPermissionCard', () => {
-  it('says push is on and offers nothing to press when it is granted', async () => {
+  it('hides the prompt when permission has already been granted', async () => {
     mockPermission.mockResolvedValue('granted');
     const view = await renderWithProviders(<PushPermissionCard userId="me" />);
-    await waitFor(() => expect(view.getByText('Push notifications are on')).toBeTruthy());
+    await waitFor(() => expect(mockPermission).toHaveBeenCalledTimes(1));
+    expect(view.queryByTestId('push-permission-card')).toBeNull();
+    expect(mockRequest).not.toHaveBeenCalled();
     expect(view.queryByText('Turn on')).toBeNull();
     expect(view.queryByText('Open Settings')).toBeNull();
   });
@@ -42,8 +44,8 @@ describe('PushPermissionCard', () => {
     await waitFor(() => expect(view.getByText('Turn on')).toBeTruthy());
     expect(mockRequest).not.toHaveBeenCalled();
 
-    fireEvent.press(view.getByText('Turn on'));
-    await waitFor(() => expect(view.getByText('Push notifications are on')).toBeTruthy());
+    await fireEvent.press(view.getByText('Turn on'));
+    await waitFor(() => expect(view.queryByTestId('push-permission-card')).toBeNull());
     expect(mockMarkOffered).toHaveBeenCalled();
     expect(mockRequest).toHaveBeenCalledTimes(1);
     expect(mockRegister).toHaveBeenCalledWith('me');
@@ -53,9 +55,8 @@ describe('PushPermissionCard', () => {
     mockPermission.mockResolvedValue('blocked');
     const openSettings = jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
     const view = await renderWithProviders(<PushPermissionCard userId="me" />);
-    await waitFor(() => expect(view.getByText('Open Settings')).toBeTruthy());
-    expect(view.queryByText('Turn on')).toBeNull();
-    fireEvent.press(view.getByText('Open Settings'));
+    expect(await view.findByText('Notifications are off for bingd')).toBeTruthy();
+    await fireEvent.press(view.getByText('Turn on'));
     expect(openSettings).toHaveBeenCalled();
     expect(mockRequest).not.toHaveBeenCalled();
   });

@@ -1,9 +1,10 @@
+import { HONEY } from '@/ui/tokens/wine';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   AccessibilityInfo,
   Animated,
-  StyleSheet,
+  BackHandler,
   useWindowDimensions,
   View,
   type AccessibilityActionEvent,
@@ -25,10 +26,11 @@ import {
 } from '@/ui/components';
 import type { TitleRowProps } from '@/ui/components/TitleRow';
 import { coerceSortState, filterSortSpoken } from '@/ui/sort';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
 import { useMakeRoom } from '@/ui/use-make-room';
 
 import { CollectionFilterSheet } from './CollectionFilterSheet';
+import { useOutsideDismiss } from './use-outside-dismiss';
 import { RerankNoticeBar } from './RerankNoticeBar';
 import { TitleRowActions } from './TitleRowActions';
 import {
@@ -143,6 +145,12 @@ export type CollectionViewProps = {
    * only. Absent, a long-press does nothing and nothing about the view changes.
    */
   rerank?: CollectionRerank;
+  /**
+   * Whether this screen is the one on top, for Android Back on the inline panel (P17-4).
+   * Back closes the panel only while it is: a title pushed over the tab pops as it should.
+   * Absent, the panel answers Back whenever it is open.
+   */
+  isFocused?: () => boolean;
 };
 
 export type CollectionRerank = {
@@ -186,8 +194,28 @@ export function CollectionView({
   lead,
   placeholder,
   rerank,
+  isFocused,
 }: CollectionViewProps) {
+  const styles = useStyles();
+  // In both lists' extraData, so recycled rows repaint on an appearance change (§65.3).
+  const palette = useTheme().name;
   const [filterOpen, setFilterOpen] = useState(false);
+  /**
+   * **The inline panel closes on a touch outside it or on Android Back** (P17-4), and either
+   * discards its draft: it is unmounted, and its draft with it. Back answers only while this
+   * screen is on top, so a title pushed over the tab is never held by a panel beneath it.
+   */
+  const closePanel = useCallback(() => setFilterOpen(false), []);
+  const outside = useOutsideDismiss(HONEY && filterOpen, closePanel);
+  useEffect(() => {
+    if (!HONEY || !filterOpen) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (isFocused && !isFocused()) return false;
+      setFilterOpen(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [filterOpen, isFocused]);
 
   // Runtime only where a row could carry one: not on a TV list made only of seasons.
   const axes = sortAxesFor(segment, { runtime: offersRuntime(items) });
@@ -458,6 +486,31 @@ export function CollectionView({
    * names it. The whole header scrolls away with the titles, so the posters get the screen
    * back; the app header and the tab bar stay where they always were.
    */
+  const filterPanel = filterOpen ? (
+        <CollectionFilterSheet inline={HONEY}
+          onTouchInside={outside.onTouchInside}
+          items={items}
+          value={state.filters}
+          showBuckets={segment !== 'watchlist'}
+          onApply={(filters) => {
+            setFilterOpen(false);
+            onChange({ ...state, filters });
+          }}
+          onClose={() => setFilterOpen(false)}
+          // The sort choices this segment offers, applied on the press as they always were;
+          // the sheet stays open so a second press reverses. Shuffle is the exception: any
+          // press of it deals a new order and closes the sheet (`shuffleNow`).
+          sort={{
+            axes,
+            value: sort,
+            onChange: (next) =>
+              next.axis === COLLECTION_SORT_AXES.shuffle.axis
+                ? shuffleNow()
+                : onChange({ ...state, sort: next }),
+            onRepeatUndirected: shuffleNow,
+          }}
+        />
+  ) : null;
   const header = (
     <View>
       {/* First, in every state: the one position the marquee has (see `placeholder`). The
@@ -471,16 +524,19 @@ export function CollectionView({
               <>
                 {/* **Filters & Sort first, the view toggle rightmost** (founder QA 11-14,
                     §5; was toggle then filter), as on For You. */}
-                <FilterIconButton
-                  activeCount={activeCount}
-                  // The sentence says the order and the count itself, so the button adds no
-                  // ", N on" of its own.
-                  accessibilityLabel={filterSortSpoken(axes, sort, activeCount)}
-                  announceCount={false}
-                  accessibilityHint="Opens filters and the sort order"
-                  onPress={() => setFilterOpen(true)}
-                  testID="collection-filter-sort"
-                />
+                {/* Its touches are the panel's own, so a second press closes it (P17-4). */}
+                <View onTouchStart={outside.onTouchInside}>
+                  <FilterIconButton
+                    activeCount={activeCount}
+                    // The sentence says the order and the count itself, so the button adds no
+                    // ", N on" of its own.
+                    accessibilityLabel={filterSortSpoken(axes, sort, activeCount)}
+                    announceCount={false}
+                    accessibilityHint="Opens filters and the sort order"
+                    onPress={() => setFilterOpen((open) => !open)}
+                    testID="collection-filter-sort"
+                  />
+                </View>
                 {/* The view control, not a third collection state. **Poster first, list
                     second** (founder §11): the leftmost cell is the one a device with no
                     stored preference opens on, so the row and the state agree. */}
@@ -495,9 +551,10 @@ export function CollectionView({
         />
       </View>
 
+      {HONEY && filterPanel}
       {lead}
 
-      {hasTitles ? (
+      {hasTitles && !(HONEY && visible.length === items.length) ? (
         <View style={styles.countRow}>
           <Text variant="footnote" tone="secondary" style={styles.countText} testID="collection-count">
             {visible.length === items.length
@@ -518,7 +575,7 @@ export function CollectionView({
   const shown = standIn == null ? visible : [];
 
   return (
-    <View style={styles.body}>
+    <View style={styles.body} {...outside.containerProps}>
       {state.mode === 'poster' ? (
         /**
          * **Both modes are virtualised, and that is the 2026-09-16 fix.**
@@ -536,7 +593,7 @@ export function CollectionView({
         <View style={styles.body} ref={containerRef} {...drag.containerProps}>
         <PosterGridList
           listRef={listRef as RefObject<FlashListRef<PosterTile>>}
-          extraData={`${lifted?.from ?? -1}:${lifted?.to ?? -1}:${lifted?.phase}:${landed}:${rungCount}:${rerank?.controller.busy}`}
+          extraData={`${lifted?.from ?? -1}:${lifted?.to ?? -1}:${lifted?.phase}:${landed}:${rungCount}:${rerank?.controller.busy}:${palette}`}
           scrollEnabled={lifted === null}
           onScroll={drag.onScroll}
           tileExtras={
@@ -591,7 +648,7 @@ export function CollectionView({
         <FlashList
           ref={listRef as RefObject<FlashListRef<CollectionItem>>}
           data={shown}
-          extraData={`${lifted?.from ?? -1}:${lifted?.to ?? -1}:${lifted?.phase}:${landed}:${rungCount}:${rerank?.controller.busy}`}
+          extraData={`${lifted?.from ?? -1}:${lifted?.to ?? -1}:${lifted?.phase}:${landed}:${rungCount}:${rerank?.controller.busy}:${palette}`}
           scrollEnabled={lifted === null}
           onScroll={drag.onScroll}
           scrollEventThrottle={16}
@@ -690,32 +747,7 @@ export function CollectionView({
         />
       ) : null}
 
-      {/* Mounted only while open, so the draft is seeded from the filters actually
-          in force each time. See the comment on `CollectionFilterSheetProps.value`. */}
-      {filterOpen ? (
-        <CollectionFilterSheet
-          items={items}
-          value={state.filters}
-          showBuckets={segment !== 'watchlist'}
-          onApply={(filters) => {
-            setFilterOpen(false);
-            onChange({ ...state, filters });
-          }}
-          onClose={() => setFilterOpen(false)}
-          // The sort choices this segment offers, applied on the press as they always were;
-          // the sheet stays open so a second press reverses. Shuffle is the exception: any
-          // press of it deals a new order and closes the sheet (`shuffleNow`).
-          sort={{
-            axes,
-            value: sort,
-            onChange: (next) =>
-              next.axis === COLLECTION_SORT_AXES.shuffle.axis
-                ? shuffleNow()
-                : onChange({ ...state, sort: next }),
-            onRepeatUndirected: shuffleNow,
-          }}
-        />
-      ) : null}
+      {!HONEY && filterPanel}
     </View>
   );
 }
@@ -744,6 +776,13 @@ const tileOf = (item: CollectionItem): PosterTile => ({
             // mean of its ranked seasons (outlined `SN AVG`).
             scoreSource: item.showScore?.source,
             rankedSeasonCount: item.showScore?.rankedSeasonCount,
+            ...(HONEY
+              ? {
+                  scoreCorner: true,
+                  // The ranking's own position only; a TV show average has no rank of its own.
+                  rankedPosition: item.showScore?.source === 'average' ? null : (item.position ?? null),
+                }
+              : null),
 });
 
 const nameAndId = (item: CollectionItem) => ({ mediaItemId: item.mediaItemId, title: nameOf(item) });
@@ -765,6 +804,7 @@ function LiftableRow({
   /** The title the (recycled) cell draws now, so a new title is placed, not eased in. */
   identity: string;
 }) {
+  const styles = useStyles();
   const node = useRef<View>(null);
   // Eased to its place while another title is held over it, rather than jumped there.
   const offset = useMakeRoom(shift && !shift.hidden ? { x: 0, y: shift.y } : null, identity);
@@ -790,6 +830,7 @@ function LiftableRow({
  * does not use this: a loading list starts at the top, as the titles will.
  */
 export function StateFill({ children }: { children: ReactNode }) {
+  const styles = useStyles();
   const { height } = useWindowDimensions();
   return (
     <View
@@ -814,10 +855,10 @@ const nameOf = (item: CollectionItem) =>
     seasonNumber: item.seasonNumber,
   }) ?? item.title;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   body: { flex: 1 },
   // The toolbar's top inset, as `ContentToolbar` drew it: `BrowseControlsRow` draws none.
-  toolbar: { paddingTop: theme.space[2] },
+  toolbar: { paddingTop: HONEY?12:theme.space[2], paddingBottom: HONEY ? theme.space[2] : 0 },
 
   /** `37 titles` on the left and the lists link on the right, one line under the toolbar. */
   countRow: {
@@ -848,4 +889,4 @@ const styles = StyleSheet.create({
   },
   hiddenRow: { opacity: 0 },
   fill: { justifyContent: 'center' },
-});
+}));

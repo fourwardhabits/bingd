@@ -24,7 +24,7 @@ import {
   type UserResult,
 } from '@/features/search/use-user-search';
 import { track, type PeopleStepVariant } from '@/lib/analytics';
-import { fontFamily, theme } from '@/ui/tokens';
+import { fontFamily, createThemedStyles, useTheme } from '@/ui/tokens';
 import {
   Avatar,
   Button,
@@ -90,6 +90,7 @@ import {
  * relationships nobody chose is worth nothing to the product that depends on it.
  */
 export default function PeopleStepScreen() {
+  const styles = useStyles();
   const router = useRouter();
   const profile = useCurrentProfile();
   const advance = useAdvanceStage(profile.id);
@@ -213,7 +214,7 @@ export default function PeopleStepScreen() {
         ) : data?.inviter ? (
           <>
             <View style={styles.intro}>
-              <Text variant="title1">You&apos;re already connected</Text>
+              <Text variant="title1" heading="page" accessibilityRole="header">You&apos;re already connected</Text>
               <Text variant="body" tone="secondary">
                 {data.inviter.name} invited you to bingd.
               </Text>
@@ -247,7 +248,7 @@ export default function PeopleStepScreen() {
 
             {searching ? null : people.length > 0 ? (
               <>
-                <SectionHeader title="People you may know" />
+                <SectionHeader editorial wrap title="People you may know" />
                 {people.map((person) => (
                   <PersonRow
                     key={person.id}
@@ -271,7 +272,7 @@ export default function PeopleStepScreen() {
                   your friends` is true now because the search directly under it is for
                   people the reader already knows, and the strangers are labelled for what
                   they are: *Suggested for you* (OB-6, 2026-11-14). */}
-              <Text variant="title1">Find your friends</Text>
+              <Text variant="title1" heading="page" accessibilityRole="header">Find your friends</Text>
               <Text variant="body" tone="secondary">
                 Follow people you know to see what they rank and send each other picks.
               </Text>
@@ -287,7 +288,7 @@ export default function PeopleStepScreen() {
               null
             ) : (
               <>
-                <SectionHeader title="Suggested for you" />
+                <SectionHeader editorial wrap title="Suggested for you" />
                 {people.map((person) => (
                   <PersonRow
                     key={person.id}
@@ -319,9 +320,10 @@ export default function PeopleStepScreen() {
  * somebody cannot reach the app.
  */
 function CouldNotLoad({ onRetry }: { onRetry: () => void }) {
+  const styles = useStyles();
   return (
     <View style={styles.intro}>
-      <Text variant="title1">People on bingd</Text>
+      <Text variant="title1" heading="page" accessibilityRole="header">People on bingd</Text>
       <Text variant="body" tone="secondary">
         We couldn&apos;t load suggestions just now. You can find people from the Feed tab
         later.
@@ -341,6 +343,7 @@ function PeopleSearch({
   value: string;
   onChange: (next: string) => void;
 }) {
+  const styles = useStyles();
   return (
     <View style={styles.field}>
       <SearchField
@@ -381,6 +384,7 @@ function SearchResults({
   relationships:
     ReadonlyMap<string, Parameters<typeof FollowControl>[0]['relationship']> | undefined;
 }) {
+  const styles = useStyles();
   if (failed) {
     return (
       <View style={styles.searchStatus}>
@@ -430,6 +434,8 @@ function FoundRow({
   viewerId: string;
   relationship: Parameters<typeof FollowControl>[0]['relationship'];
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   const isPrivate = user.visibility === 'private';
   return (
     <View style={styles.row}>
@@ -485,6 +491,8 @@ function PersonRow({
   viewerId: string;
   relationship: Parameters<typeof FollowControl>[0]['relationship'];
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   const context =
     person.context.kind === 'mutuals' ? mutualsLine(person.context) : starterLine(person.context);
 
@@ -527,7 +535,7 @@ function PersonRow({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   body: { paddingBottom: theme.space[6] },
   intro: {
     paddingHorizontal: theme.layout.gutter,
@@ -562,4 +570,4 @@ const styles = StyleSheet.create({
   identity: { flex: 1, gap: 2 },
   nameLine: { flexDirection: 'row', alignItems: 'center', gap: theme.space[1] },
   name: { flexShrink: 1, fontFamily: fontFamily.sansSemibold },
-});
+}));

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { fireEvent, screen, within, waitFor } from '@testing-library/react-native';
 
 import { renderWithProviders } from '@/test-utils/render';
 
@@ -74,7 +74,8 @@ describe('GenreLine', () => {
     await layout(300);
     await fireEvent.press(screen.getByLabelText('Show all 4 genres'));
     await waitFor(() => expect(screen.getByTestId('genre-sheet')).toBeTruthy());
-    expect(screen.getByText('Science Fiction · Action & Adventure · Mystery · Thriller')).toBeTruthy();
+    const sheet = within(screen.getByTestId('genre-sheet'));
+    for (const genre of genres) expect(sheet.getByText(genre)).toBeTruthy();
 
     // A labelled way out, for a screen reader that cannot reach the scrim.
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));

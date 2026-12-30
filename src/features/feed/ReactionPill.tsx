@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 
 import { REACTIONS, type ReactionKind } from './use-reactions';
 
@@ -32,6 +32,7 @@ export type ReactionPillProps = {
  * announces as "Wow", and as nothing at all without it.
  */
 export function ReactionPill({ current, onChoose, onDismiss }: ReactionPillProps) {
+  const styles = useStyles();
   return (
     <>
       {/* Anything outside the pill dismisses it. Inside the row, so it cannot
@@ -70,7 +71,7 @@ export function ReactionPill({ current, onChoose, onDismiss }: ReactionPillProps
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   pill: {
     flexDirection: 'row',
     alignSelf: 'flex-start',
@@ -95,4 +96,4 @@ const styles = StyleSheet.create({
   // here, and a ring would compete with the pill's own border.
   selected: { backgroundColor: theme.surface.sunken },
   pressed: { opacity: 0.6 },
-});
+}));

@@ -19,6 +19,7 @@ import {
   SessionHeader,
   type RankedSummaryTitle,
 } from './RankedSummary';
+import { useCountUpLedger } from './count-up';
 import { Comparison as ComparisonView, SkipTitleLink } from './RankingSheet';
 import { useSettledStanding } from './settled-standing';
 import {
@@ -437,6 +438,8 @@ export function RefineScreen({
     score: t.score,
     bucket: t.bucket,
   }));
+  // What has already counted up in this sitting (count-up.ts), so a score counts once.
+  const countUp = useCountUpLedger();
   const standing = useSettledStanding({
     userId: profile.id,
     medium,
@@ -565,6 +568,7 @@ export function RefineScreen({
       ) : phase.kind === 'checkpoint' ? (
         <RankedSummary
           heading={rankedHeading(sitting.finished.length, 'checked')}
+          countUp={countUp}
           titles={standing.titles}
           standing={standing.state}
           onRetry={standing.retry}

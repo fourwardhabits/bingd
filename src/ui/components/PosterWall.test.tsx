@@ -1,7 +1,8 @@
+const topScores = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
 import { fireEvent, render } from '@testing-library/react-native';
 import { StyleSheet, type ViewStyle } from 'react-native';
 
-import { theme } from '../tokens';
+import { theme, ThemeContext, themeNamed } from '../tokens';
 
 import {
   firstScreenTileCount,
@@ -23,6 +24,34 @@ const tiles: PosterTile[] = [
 ];
 
 describe('PosterGrid', () => {
+  it.each(['light', 'dark'] as const)('uses score colours for movie, show, season and average in %s', async (scheme) => {
+    const palette = themeNamed(scheme);
+    const view = await render(
+      <ThemeContext.Provider value={palette}>
+        <PosterGrid
+          tiles={[
+            { id: 'movie', title: 'Alien', score: 10, scoreCorner: true },
+            { id: 'show', title: 'Barry', score: 8.9 },
+            { id: 'season', title: 'Barry, S12', score: 10, season: 12 },
+            { id: 'avg', title: 'Severance', score: 10, scoreSource: 'average' },
+          ]}
+          onPressTile={() => {}}
+        />
+      </ThemeContext.Provider>,
+    );
+    const hidden = { includeHiddenElements: true };
+    for (const label of ['10.0', '8.9', 'S12 - 10.0', 'SN AVG 10.0']) {
+      const filled = label[0] !== 'S';
+      const text = view.getByText(label, hidden);
+      expect(StyleSheet.flatten(text.props.style).color).toBe(
+        filled ? palette.semantic.scoreInk : palette.semantic.score,
+      );
+    }
+    for (const chip of view.getAllByTestId('poster-score-pill', hidden)) {
+      expect(StyleSheet.flatten(chip.props.style).backgroundColor).toBe(palette.semantic.score);
+    }
+  });
+
   it('names each tile, since the tile itself shows no text', async () => {
     // A grid of unlabelled images is the classic way to make a screen unusable
     // without sight. Everything the design leaves out has to be in the label.
@@ -409,7 +438,7 @@ describe('the season pill', () => {
     expect(view.getByText('8.7', { includeHiddenElements: true })).toBeTruthy();
   });
 
-  it('draws a season on Parchment with a Maroon border, and a show in filled Maroon', async () => {
+  it('draws a season outlined, and a show with a solid score', async () => {
     const view = await render(
       <PosterGrid
         tiles={[
@@ -430,7 +459,7 @@ describe('the season pill', () => {
     const show = StyleSheet.flatten(
       view.getAllByTestId('poster-score-pill', { includeHiddenElements: true })[0]!.props.style,
     ) as ViewStyle;
-    expect(show.backgroundColor).toBe(theme.semantic.action);
+    expect(show.backgroundColor).toBe(theme.semantic.score);
     expect(show.borderWidth ?? 0).toBe(0);
   });
 
@@ -469,10 +498,10 @@ describe('the season pill', () => {
     const pill = StyleSheet.flatten(
       view.getByTestId('poster-season-pill', { includeHiddenElements: true }).props.style,
     ) as ViewStyle;
-    expect(pill.minWidth).toBe(34);
+    expect(pill.minWidth).toBe(topScores ? 40 : 34);
     expect(pill.paddingHorizontal).toBe(theme.space[1]);
     expect(pill.position).toBe('absolute');
-    expect(pill.bottom).toBe(theme.space[1]);
+    expect(topScores ? pill.top : pill.bottom).toBe(topScores ? 5 : theme.space[1]);
   });
 });
 
@@ -488,7 +517,7 @@ describe('the season-average pill', () => {
     { id: 'exp', title: 'Severance', score: 9.5, bucket: 'loved' as const, scoreSource: 'explicit' as const },
   ];
 
-  it('reads SN AVG and the number, outlined Maroon, beside a filled explicit score', async () => {
+  it('reads SN AVG and the number, outlined, beside a filled explicit score', async () => {
     const view = await render(<PosterGrid tiles={tiles} onPressTile={() => {}} />);
     const avg = view.getByTestId('poster-average-pill', { includeHiddenElements: true });
     const exp = view.getByTestId('poster-score-pill', { includeHiddenElements: true });
@@ -504,13 +533,13 @@ describe('the season-average pill', () => {
     expect(avgStyle.borderColor).toBe(theme.semantic.score);
     expect(avgStyle.borderWidth).toBe(1);
     expect(avgStyle.backgroundColor).not.toBe(theme.semantic.action);
-    expect(expStyle.backgroundColor).toBe(theme.semantic.action);
+    expect(expStyle.backgroundColor).toBe(theme.semantic.score);
     // The same height: the 1pt border is given back from the vertical padding.
     expect((avgStyle.paddingVertical as number) + (avgStyle.borderWidth as number)).toBe(
       expStyle.paddingVertical,
     );
     const avgText = view.getByText('SN AVG 8.7', { includeHiddenElements: true });
-    expect(StyleSheet.flatten(avgText.props.style).color).toBe(theme.semantic.action);
+    expect(StyleSheet.flatten(avgText.props.style).color).toBe(theme.semantic.score);
     expect(avgText.props.allowFontScaling).toBe(false);
     expect(avgText.props.numberOfLines).toBe(1);
   });
@@ -533,8 +562,8 @@ describe('the season-average pill', () => {
     expect(style.position).toBe('absolute');
     expect(style.left).toBeUndefined();
     expect(style.width).toBeUndefined();
-    expect(style.right).toBe(theme.space[1]);
-    expect(style.bottom).toBe(theme.space[1]);
+    expect(style.right).toBe(topScores ? 5 : theme.space[1]);
+    expect(topScores ? style.top : style.bottom).toBe(topScores ? 5 : theme.space[1]);
   });
 
   it('says it is an average, of how many seasons, before the number', async () => {
@@ -558,5 +587,21 @@ describe('seasonAverageLabel', () => {
   it('is what a pressable badge says by default', async () => {
     const view = await render(<SeasonAverageBadge score={8.5} onPress={() => {}} />);
     expect(view.getByRole('button', { name: 'Season average, 8.5 out of 10' })).toBeTruthy();
+  });
+});
+
+const honeyIt = process.env.EXPO_PUBLIC_BINGD_HONEY === '1' ? it : it.skip;
+describe('Honey collection tiles', () => {
+  honeyIt('put the score upper right, 5pt in, and speak only a real rank', async () => {
+    const corner: PosterTile[] = [
+      { id: 'h', title: 'Heat', year: 1995, score: 8.5, bucket: 'loved', scoreCorner: true, rankedPosition: 2 },
+    ];
+    const view = await render(<PosterGrid tiles={corner} onPressTile={() => {}} />);
+    const pill = StyleSheet.flatten(
+      view.getByTestId('poster-score-pill', { includeHiddenElements: true }).props.style,
+    );
+    expect(pill).toMatchObject({ top: 5, right: 5, backgroundColor: theme.semantic.score });
+    expect(pill.bottom).toBeUndefined();
+    expect(view.getByLabelText('Heat, 1995, scored 8.5 out of 10, ranked number 2')).toBeTruthy();
   });
 });

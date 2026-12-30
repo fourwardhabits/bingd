@@ -1,7 +1,11 @@
+import { editorial } from '@/ui/tokens/color';
 import { fireEvent, render, screen } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 
-import { fontFamily, theme } from '../tokens';
+import { fontFamily, theme, typography } from '../tokens';
 import { BucketChoices } from './BucketChip';
+
+const HONEY_BUCKET = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
 
 /**
  * The control that asks "How was it?", pinned.
@@ -63,7 +67,8 @@ describe('the three choices', () => {
     await draw();
 
     for (const chip of chips()) {
-      expect(flatten(chip.props.style).minHeight).toBe(44);
+      // The new layout's tiles are taller than a tap target; the circles' row is exactly one.
+      expect(flatten(chip.props.style).minHeight).toBe(HONEY_BUCKET ? 76 : 44);
     }
   });
 
@@ -137,7 +142,39 @@ describe('the three choices', () => {
  * before anything is chosen, and the labels read as the sheet's decision. Layout, order,
  * the radio semantics and the 44pt circles are exactly as pinned above.
  */
-describe('the three choices, polished', () => {
+/**
+ * **The owner's tiles** (BI3, new layout): three equal rounded tiles with the words inside,
+ * tinted in the rating's own colour; chosen fills with the fill's ink.
+ */
+(HONEY_BUCKET ? describe : describe.skip)('the three choices, as tiles (new layout)', () => {
+  const deep = (style: unknown) => StyleSheet.flatten(style as never) as Record<string, unknown>;
+  const tile = (id: string) => deep(screen.getByTestId(`bucket-tile-${id}`).props.style);
+
+  it('gives every unselected answer the same weight and highlights the choice', async () => {
+    await draw({ selected: 'fine' });
+    expect(new Set(['loved','fine','notForMe'].map(id=>tile(id).backgroundColor)).size).toBe(3);
+    expect(tile('fine').borderColor).toBe(theme.text.primary);
+    expect(deep(screen.getByTestId('bucket-label-fine').props.style).color).toBe(editorial.fineInk);
+    expect(screen.queryByTestId('bucket-circle-fine')).toBeNull();
+  });
+
+  it('draws equal rounded tiles with centred words in the headline face, inside the tile', async () => {
+    await draw();
+    for (const id of ['loved', 'fine', 'notForMe'] as const) {
+      const style = tile(id);
+      expect(style).toMatchObject({ flex: 1, borderRadius: theme.radius.card, alignItems: 'center' });
+      const label = screen.getByTestId(`bucket-label-${id}`);
+      expect(deep(label.props.style)).toMatchObject({
+        textAlign: 'center',
+        fontFamily: typography.headline.fontFamily,
+      });
+      expect(label.props.numberOfLines).toBe(1);
+    }
+    expect(row()).toMatchObject({ flexDirection: 'row', gap: theme.space[3] });
+  });
+});
+
+(HONEY_BUCKET ? describe.skip : describe)('the three choices, polished', () => {
   const circle = (id: string) => flatten(screen.getByTestId(`bucket-circle-${id}`).props.style);
 
   it('washes each unchosen circle in its own colour, and fills the chosen one', async () => {
@@ -147,7 +184,10 @@ describe('the three choices, polished', () => {
     expect(circle('notForMe').backgroundColor).toBe(`${theme.bucket.notForMe}1F`);
     expect(circle('fine').backgroundColor).toBe(theme.bucket.fine);
     for (const id of ['loved', 'fine', 'notForMe'] as const) {
-      expect(circle(id).borderColor).toBe(theme.bucket[id]);
+      expect(circle(id).borderColor).toBe(
+        // Cream rings Loved only on a dark page (§65.3); the light Honey default keeps Maroon.
+        HONEY_BUCKET && theme.scheme === 'dark' && id === 'loved' ? theme.text.primary : theme.bucket[id],
+      );
       expect(circle(id).width).toBeGreaterThanOrEqual(44);
     }
   });

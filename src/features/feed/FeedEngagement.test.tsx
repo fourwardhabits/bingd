@@ -7,6 +7,7 @@ import { fontFamily, theme } from '@/ui/tokens';
 // Not colocated with the screen: everything under app/ is pulled into the bundle by
 // expo-router's require.context. See app-directory.test.ts.
 import FeedScreen from '../../../app/(tabs)/feed';
+const HONEY_ENGAGEMENT = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
 
 /**
  * ---------------------------------------------------------------------------
@@ -70,6 +71,9 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ push: (...a: unknown[]) => mockPush(...a), setParams: () => {} }),
   useLocalSearchParams: () => ({}),
   useFocusEffect: (callback: () => void) => callback(),
+  // The Feed is the focused screen in these suites, as `useFocusEffect` above treats it:
+  // the real module exports this hook and the Feed's focus-gated children read it.
+  useIsFocused: () => true,
   useNavigation: () => ({ addListener: () => () => {}, isFocused: () => true }),
 }));
 
@@ -239,6 +243,29 @@ describe('A. the same engagement row on every post', () => {
     );
   });
 
+  /**
+   * **P17: comments are a full page over the Feed, and leaving them returns to the same
+   * place.** The Feed's scroll view is the one that was there before: it is never
+   * unmounted or re-keyed while the page is up, so its offset is the reader's.
+   */
+  (process.env.EXPO_PUBLIC_BINGD_HONEY === '1' ? it : it.skip)(
+    'opens the comments as a page over the same Feed list, and Back returns to it',
+    async () => {
+      mockRows = [event('a1', 'award_earned', null, { payload: AWARD })];
+      const view = await renderWithProviders(<FeedScreen />);
+      const list = await waitFor(() => view.getByTestId('feed-scroll'));
+      await fireEvent.press(await waitFor(() => view.getByTestId('activity-comment')));
+      await waitFor(() => expect(view.getByTestId('comment-page')).toBeTruthy());
+      expect(view.queryByTestId('sheet-grab')).toBeNull();
+      // Under the page, out of the accessibility tree while it is up, and the same node.
+      expect(view.queryByTestId('feed-scroll')).toBeNull();
+      expect(view.getByTestId('feed-scroll', { includeHiddenElements: true })).toBe(list);
+      await fireEvent.press(view.getByLabelText('Back to the feed'));
+      await waitFor(() => expect(view.queryByTestId('comment-page')).toBeNull());
+      expect(view.getByTestId('feed-scroll')).toBe(list);
+    },
+  );
+
   it('a goal row draws the same labelled pair', async () => {
     mockRows = [
       event('g1', 'goal_completed', null, {
@@ -301,10 +328,20 @@ describe('A. the same engagement row on every post', () => {
       expect(found).toHaveLength(2);
       return found;
     });
-    expect(actionsIn(rows[0]!, 'feed-card')).toEqual(['like', 'comment', 'share']);
-    expect(actionsIn(rows[1]!, 'feed-card')).toEqual(['like', 'comment', 'share']);
-    for (const label of ['Like', 'Comment', 'Share']) {
-      expect(within(rows[0]!).getByText(label)).toBeTruthy();
+    if (HONEY_ENGAGEMENT) {
+      for (const row of rows) {
+        expect(actionsIn(row, 'feed-card')).toEqual(['like', 'comment', 'save', 'share']);
+      }
+      for (const label of ['Like', 'Comment', 'Save', 'Share', 'Recommend']) {
+        expect(within(rows[0]!).queryByText(label)).toBeNull();
+      }
+      expect(within(rows[0]!).getByLabelText(/^Recommend .+ to a friend$/)).toBeTruthy();
+    } else {
+      expect(actionsIn(rows[0]!, 'feed-card')).toEqual(['like', 'comment', 'share']);
+      expect(actionsIn(rows[1]!, 'feed-card')).toEqual(['like', 'comment', 'share']);
+      for (const label of ['Like', 'Comment', 'Share']) {
+        expect(within(rows[0]!).getByText(label)).toBeTruthy();
+      }
     }
     expect(view.getAllByTestId('feed-card-save')).toHaveLength(2);
   });

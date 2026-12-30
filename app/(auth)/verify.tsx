@@ -12,7 +12,7 @@ import {
 
 import { sendEmailCode, verifyEmailCode } from '@/features/auth';
 import { Button, Field, Screen, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 
 /**
  * How long the resend control stays inert after a code has gone out.
@@ -95,6 +95,7 @@ const countdown = (ms: number) => {
  * which is the ornamental version that leaves the pad on screen.
  */
 export default function VerifyScreen() {
+  const styles = useStyles();
   const router = useRouter();
   const { email, cooldown } = useLocalSearchParams<{ email?: string; cooldown?: string }>();
   const [code, setCode] = useState('');
@@ -241,7 +242,7 @@ export default function VerifyScreen() {
   if (!address) {
     return (
       <Screen airy includeBottomInset>
-        <Text variant="title1">Start again</Text>
+        <Text variant="title1" heading="page" accessibilityRole="header">Start again</Text>
         <Text variant="body" tone="secondary">
           We lost track of which address to check. Enter it once more.
         </Text>
@@ -258,7 +259,7 @@ export default function VerifyScreen() {
           own gesture. */}
       <Pressable style={styles.body} accessible={false} onPress={() => Keyboard.dismiss()}>
         <View style={styles.intro}>
-          <Text variant="title1">Check your email</Text>
+          <Text variant="title1" heading="page" accessibilityRole="header">Check your email</Text>
           {/* The address is named, because the commonest reason a code never arrives is
               that it went somewhere else — and somebody who can see the typo can fix it
               with the control at the bottom of this screen rather than by force-quitting.
@@ -358,7 +359,7 @@ export default function VerifyScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   // The airy layout `Screen` gives its children, reproduced on the dismiss wrapper so
   // that inserting it changes nothing about where anything sits.
   body: { flex: 1, justifyContent: 'center', gap: theme.space[8] },
@@ -372,4 +373,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.layout.gutter,
     paddingVertical: theme.space[2],
   },
-});
+}));

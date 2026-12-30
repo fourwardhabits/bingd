@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
 
 import { ProviderLogo } from './ProviderLogo';
 import { IMPORT_PROVIDERS, PROVIDER_NAME, type ImportProvider } from './providers';
@@ -23,6 +23,8 @@ const DETAIL: Record<ImportProvider, string> = {
 };
 
 export function ProviderChoice({ onChoose }: { onChoose: (provider: ImportProvider) => void }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <View style={styles.card}>
       {IMPORT_PROVIDERS.map((provider, index) => (
@@ -59,7 +61,7 @@ export function ProviderChoice({ onChoose }: { onChoose: (provider: ImportProvid
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   card: {
     backgroundColor: theme.surface.raised,
     borderRadius: theme.radius.card,
@@ -79,4 +81,4 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
   mark: { width: theme.space[10], alignItems: 'flex-start' },
   words: { flex: 1, gap: theme.space[1] },
-});
+}));

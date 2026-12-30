@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
 
 import type { RerankNotice } from './rerank';
 
@@ -24,6 +24,8 @@ export function RerankNoticeBar({
   onAction: () => void;
   onDismiss: () => void;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <View
       style={styles.bar}
@@ -61,7 +63,7 @@ export function RerankNoticeBar({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   bar: {
     position: 'absolute',
     left: theme.layout.gutter,
@@ -91,4 +93,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pressed: { opacity: 0.7 },
-});
+}));

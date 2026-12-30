@@ -131,15 +131,14 @@ describe('comments and reviews are different awards', () => {
     );
   });
 
-  it('publishing a review announces nothing — the note trigger is gone', async () => {
+  it('publishing a review does not count toward Whisper', async () => {
     const writer = await t.createUser({ username: 'cg_no_trigger' });
     const film = await movie('cg_trigger_subject');
     const event = await eventOf(t, writer, film);
 
     // One short of Whisper on comments alone.
-    await writeComments(t, writer, event, 19, 'cg_edge');
-    // Then publish a review, which under the old rule was the twentieth contribution
-    // and would have crossed the tier.
+    await writeComments(t, writer, event, 4, 'cg_edge');
+    // Crossing five requires another comment. A review is a separate action.
     await writeReviews(t, writer, 1, 'cg_edge_review');
 
     const { rows } = await t.sql(
@@ -149,12 +148,12 @@ describe('comments and reviews are different awards', () => {
     assert.equal(rows.length, 0, 'a review unlocked a comment tier');
   });
 
-  it('the twentieth comment still crosses Whisper, once', async () => {
+  it('the fifth comment crosses Whisper, once', async () => {
     const writer = await t.createUser({ username: 'cg_whisper' });
     const film = await movie('cg_whisper_subject');
     const event = await eventOf(t, writer, film);
 
-    await writeComments(t, writer, event, 20, 'cg_whisper');
+    await writeComments(t, writer, event, 5, 'cg_whisper');
 
     const unlocks = (
       await t.sql(
@@ -398,7 +397,7 @@ describe('a causal group reads in the order it happened', () => {
         [earner, p],
       );
     }
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < 5; i += 1) {
       const invitee = await t.createUser({ username: `causal_i${i}` });
       await t.sql(
         `insert into invite_attributions (invitee_id, inviter_id, accepted_at, activated_at)
@@ -590,9 +589,9 @@ describe('a causal group reads in the order it happened', () => {
    */
   const crossMovieMuncher = async (username) => {
     const user = await t.createUser({ username });
-    // Forty-nine written straight in, so no award is announced getting there; the
-    // fiftieth is the crossing and the only announcement in the fixture.
-    for (let i = 0; i < 49; i += 1) {
+    // Four written straight in, so no award is announced getting there; the
+    // fifth is the crossing and the only announcement in the fixture.
+    for (let i = 0; i < 4; i += 1) {
       await t.sql(
         `insert into user_media (user_id, media_item_id, bucket) values ($1, $2, 'loved')`,
         [user, await movie(`${username} filler ${i}`)],
@@ -694,8 +693,8 @@ describe('a causal group reads in the order it happened', () => {
      * announced it, so nothing about *when* has to be inferred.
      */
     const user = await t.createUser({ username: 'causal_crosstitle' });
-    // Forty-eight, so the FIFTIETH crosses Movie Muncher -- and the fiftieth is B.
-    for (let i = 0; i < 48; i += 1) {
+    // Three, so the FIFTH crosses Movie Muncher -- and the fifth is B.
+    for (let i = 0; i < 3; i += 1) {
       await t.sql(
         `insert into user_media (user_id, media_item_id, bucket) values ($1, $2, 'loved')`,
         [user, await movie(`causal_crosstitle filler ${i}`)],
@@ -706,9 +705,9 @@ describe('a causal group reads in the order it happened', () => {
     const a = await movie('causal_crosstitle_a');
     const b = await movie('causal_crosstitle_b');
 
-    // A is the forty-ninth and crosses nothing.
+    // A is the fourth and crosses nothing.
     await t.sql(`select set_bucket(gen_random_uuid(), $1, 'loved')`, [a]);
-    // B is the fiftieth and is what earns the award.
+    // B is the fifth and is what earns the award.
     await t.sql(`select set_bucket(gen_random_uuid(), $1, 'loved')`, [b]);
 
     const award = (
@@ -749,7 +748,7 @@ describe('a causal group reads in the order it happened', () => {
     // The control, and it is what stops the assertion above from passing for the wrong
     // reason -- an adoption that had simply stopped working would satisfy it too.
     const user = await t.createUser({ username: 'causal_crosstitle_ctl' });
-    for (let i = 0; i < 49; i += 1) {
+    for (let i = 0; i < 4; i += 1) {
       await t.sql(
         `insert into user_media (user_id, media_item_id, bucket) values ($1, $2, 'loved')`,
         [user, await movie(`causal_ctl filler ${i}`)],
@@ -867,12 +866,12 @@ describe('a causal group reads in the order it happened', () => {
      * "The award event survives the unlog" was unconditional when this was written and
      * is not any more: `20260904000100` revokes a COLLECTION-derived tier the current
      * collection no longer supports, and Movie Muncher is one — so unlogging the
-     * fiftieth film took the award with it and this test was asserting the old rule
+     * fifth film took the award with it and this test was asserting the old rule
      * rather than its own subject. The subject is the *cause* row and the tenure it is
      * keyed to, which has nothing to do with revocation.
      *
-     * So the fixture logs a fifty-first film before the unlog. The count then falls to
-     * fifty, the tier stays supported, and the award stands exactly as 76d assumed —
+     * So the fixture logs a sixth film before the unlog. The count then falls to
+     * five, the tier stays supported, and the award stands exactly as 76d assumed —
      * leaving the cause as the only thing the unlog takes, which is what is under test.
      * Revocation itself is covered in `award-revocation.test.mjs`.
      */
@@ -884,7 +883,7 @@ describe('a causal group reads in the order it happened', () => {
     await t.sql(`select set_bucket(gen_random_uuid(), $1, 'loved')`, [film]);
 
     // The spare. Written straight in, so it announces nothing of its own -- the tier is
-    // already on the ledger -- and it is what keeps the count at fifty after the unlog.
+    // already on the ledger -- and it is what keeps the count at five after the unlog.
     await t.sql(
       `insert into user_media (user_id, media_item_id, bucket) values ($1, $2, 'loved')`,
       [user, await movie('causal_tenure_spare')],
@@ -904,7 +903,7 @@ describe('a causal group reads in the order it happened', () => {
       'fixture: and recorded which title announced it',
     );
 
-    // The tenure ends, and the collection still holds fifty films -- so the tier is
+    // The tenure ends, and the collection still holds five films -- so the tier is
     // still supported and the announcement stands. What must go is the cause.
     await t.sql(`select unlog(gen_random_uuid(), $1)`, [film]);
     assert.equal(

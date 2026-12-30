@@ -1,7 +1,7 @@
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { Button, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
 
 export type ActivityPageFooterProps = {
   /** A page is in flight. Outranks everything else, including the error that caused it. */
@@ -46,6 +46,7 @@ export function ActivityPageFooter({
   count,
   onRetry,
 }: ActivityPageFooterProps) {
+  const theme = useTheme();
   if (isFetchingNextPage) {
     return (
       <View style={styles.footer}>

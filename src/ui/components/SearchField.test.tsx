@@ -118,3 +118,20 @@ describe('the clear button', () => {
     expect(boxes.get(parentView(parentView(input)))!.height).toBe(theme.layout.minTapTarget);
   });
 });
+
+/**
+ * **One line, at any text size** (BI3 visual review, 320pt at 1.6×): a long query scrolls
+ * inside the field rather than wrapping it taller, and a caller cannot turn that off.
+ */
+it('stays a single-line field even if a caller asks for more', async () => {
+  const view = await render(
+    <SearchField
+      accessibilityLabel="Search"
+      value="A very long query that would wrap at a large text size on a narrow phone"
+      multiline
+    />,
+  );
+  const input = view.getByLabelText('Search');
+  expect(input.props.multiline).toBe(false);
+  expect(input.props.numberOfLines).toBe(1);
+});

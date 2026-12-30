@@ -1,8 +1,8 @@
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
-import { theme } from '../tokens';
+import { theme, createThemedStyles } from '../tokens';
 import { Text } from './Text';
 
 export type EpisodeRowProps = {
@@ -57,6 +57,7 @@ export function EpisodeRow({
   stillUri,
   overview,
 }: EpisodeRowProps) {
+  const styles = useStyles();
   /**
    * Per row, and deliberately not lifted.
    *
@@ -128,7 +129,7 @@ export function EpisodeRow({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   row: {
     paddingHorizontal: theme.layout.gutter,
     paddingVertical: theme.space[4],
@@ -147,4 +148,4 @@ const styles = StyleSheet.create({
     backgroundColor: theme.surface.sunken,
     marginTop: theme.space[1],
   },
-});
+}));

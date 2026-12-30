@@ -2,6 +2,7 @@ import { fireEvent, waitFor, within } from '@testing-library/react-native';
 
 import { prefStore } from '@/test-utils/prefs-store';
 import { renderWithProviders } from '@/test-utils/render';
+import { HONEY } from '@/ui/tokens/wine';
 import { theme } from '@/ui/tokens';
 
 // Not colocated with the screen: everything under app/ is pulled into the bundle by
@@ -255,6 +256,13 @@ describe('the controls', () => {
 
     await fireEvent.press(view.getByRole('button', { name: 'Find for a Group' }));
 
+    if (HONEY) {
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(view.getByTestId('for-you-toolbar')).toBeTruthy();
+      expect(await view.findByText("Who's watching?")).toBeTruthy();
+      expect(view.getByText('Pick up to five friends to find something you’ll all enjoy.')).toBeTruthy();
+      return;
+    }
     await waitFor(() =>
       expect(view.getByText('Choose who’s watching, and get recommendations based on everyone’s tastes.')).toBeTruthy(),
     );

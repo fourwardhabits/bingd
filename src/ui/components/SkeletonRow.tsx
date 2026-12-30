@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Animated, Easing, StyleSheet, View } from 'react-native';
+import { Animated, Easing, View } from 'react-native';
 
+import { scoreBadgeRadius, scoreBadgeWidth } from './ScoreBadge';
 import { useReducedMotion } from '../motion';
-import { theme } from '../tokens';
+import { createThemedStyles } from '../tokens';
 
 export type SkeletonRowProps = {
   count?: number;
@@ -66,6 +67,7 @@ export function useSkeletonPulse(): Animated.Value {
  * screen that can show a loading state.
  */
 export function SkeletonRow({ count = 6 }: SkeletonRowProps) {
+  const styles = useStyles();
   const pulse = useSkeletonPulse();
   const shimmer = { opacity: pulse };
 
@@ -91,7 +93,7 @@ export function SkeletonRow({ count = 6 }: SkeletonRowProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -111,9 +113,9 @@ const styles = StyleSheet.create({
   title: { width: '62%' },
   subtitle: { width: '38%', height: 10 },
   badge: {
-    width: theme.layout.scoreBadge.md,
+    width: scoreBadgeWidth(theme.layout.scoreBadge.md),
     height: theme.layout.scoreBadge.md,
-    borderRadius: theme.radius.full,
+    borderRadius: scoreBadgeRadius,
     backgroundColor: theme.surface.sunken,
   },
-});
+}));

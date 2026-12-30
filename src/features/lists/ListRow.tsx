@@ -3,7 +3,7 @@ import { Image } from 'expo-image';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
 
 import { ChipDot, VisibilityChip } from './ListChips';
 import { titleCountLabel, updatedLabel, VISIBILITY_CHIP, type MyListSummary } from './types';
@@ -42,6 +42,8 @@ export type ListRowProps = {
  * without opening the thing it destroys.
  */
 export function ListRow({ list, onPress }: ListRowProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   const numbered = list.orderStyle === 'ranked';
 
   // The whole row as one sentence, because four separate text nodes read as four
@@ -108,6 +110,8 @@ export function ListRow({ list, onPress }: ListRowProps) {
  * list glyph. Decorative: the row's label says everything it shows.
  */
 function PosterStack({ uris }: { uris: string[] }) {
+  const theme = useTheme();
+  const styles = useStyles();
   const shown = uris.slice(0, 4);
   return (
     <View
@@ -139,7 +143,7 @@ function PosterStack({ uris }: { uris: string[] }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   stack: { width: STACK_W, height: POSTER_H },
   poster: {
     position: 'absolute',
@@ -171,4 +175,4 @@ const styles = StyleSheet.create({
   // at the largest text size, and a clipped chip is worse than a second line.
   facts: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: theme.space[1] },
   pressed: { opacity: 0.7 },
-});
+}));

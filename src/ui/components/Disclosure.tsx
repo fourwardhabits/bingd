@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { theme } from '../tokens';
+import { theme, useTheme } from '../tokens';
 import { Text } from './Text';
 
 export type DisclosureProps = {
@@ -49,6 +49,7 @@ export function Disclosure({
   children,
   testID,
 }: DisclosureProps) {
+  const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
   const spoken = trailing ? `${label}, ${trailingLabel ?? trailing}` : label;
 

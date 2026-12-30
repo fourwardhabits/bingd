@@ -54,6 +54,8 @@ const ANON_FUNCTIONS = [
 const PROFILE_COLUMNS_FOR_CLIENTS = [
   'avatar_path',
   'bio',
+  // 20261226000100: the chosen cover, read where the bio is read (signed in, via the gate).
+  'cover_media_item_id',
   'created_at',
   'display_name',
   'founding_member',

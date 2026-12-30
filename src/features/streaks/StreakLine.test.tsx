@@ -1,6 +1,7 @@
 import { waitFor } from '@testing-library/react-native';
 
 import { renderWithProviders } from '@/test-utils/render';
+import { HONEY } from '@/ui/tokens/wine';
 
 import { StreakLine } from './StreakLine';
 import type { WeeklyStreak } from './streak';
@@ -73,6 +74,10 @@ describe('when the section appears at all', () => {
 
     await waitFor(() => expect(view.getByLabelText(/week streak/)).toBeTruthy());
     expect(view.getByLabelText(/^A 4 week streak/)).toBeTruthy();
+    if (HONEY) {
+      expect(view.getByTestId('profile-streak')).toHaveStyle({ borderWidth: 1 });
+      expect(view.queryByText(/🔥/)).toBeNull();
+    }
   });
 });
 
@@ -92,7 +97,7 @@ describe('what the row says', () => {
   it('names the run as a streak, not as a bare count of weeks', async () => {
     const view = await open();
 
-    await waitFor(() => expect(view.getByText(/🔥 4 week streak/)).toBeTruthy());
+    await waitFor(() => expect(view.getByText(HONEY ? /^4 week streak/ : /🔥 4 week streak/)).toBeTruthy());
   });
 
   it('confirms a week that is already earned, in two words', async () => {
@@ -112,7 +117,7 @@ describe('what the row says', () => {
     try {
       const view = await open();
 
-      await waitFor(() => expect(view.getByText(/🔥 4 week streak/)).toBeTruthy());
+      await waitFor(() => expect(view.getByText(HONEY ? /^4 week streak/ : /🔥 4 week streak/)).toBeTruthy());
       expect(view.queryByText(/keep it going/)).toBeNull();
       expect(view.queryByText(/·/)).toBeNull();
       expect(view.queryByText(/✓/)).toBeNull();
@@ -137,7 +142,7 @@ describe('what the row says', () => {
     mockStreak = settled(streak({ weeks: 0, best: 6 }));
     const view = await open();
 
-    await waitFor(() => expect(view.getByText(/🔥 0 weeks/)).toBeTruthy());
+    await waitFor(() => expect(view.getByText(HONEY ? /^0 weeks/ : /🔥 0 weeks/)).toBeTruthy());
     expect(view.getByText(/Rank something this week to start a new one./)).toBeTruthy();
     // The count is said as it is written, not as "A 0 week streak".
     expect(view.getByLabelText(/^0 weeks. Rank something/)).toBeTruthy();
@@ -159,7 +164,7 @@ describe('what the row says', () => {
     const view = await open();
 
     await waitFor(() => expect(view.getByLabelText(/^A one week streak/)).toBeTruthy());
-    expect(view.getByText(/🔥 1 week streak/)).toBeTruthy();
+    expect(view.getByText(HONEY ? /^1 week streak/ : /🔥 1 week streak/)).toBeTruthy();
   });
 });
 

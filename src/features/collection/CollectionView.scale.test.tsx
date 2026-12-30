@@ -6,6 +6,9 @@ import { renderWithProviders } from '@/test-utils/render';
 import { CollectionView, initialViewState, type CollectionViewState } from './CollectionView';
 import type { CollectionItem, CollectionSegment } from './filters';
 
+/** Honey (B1225) draws no count for the whole collection: only a filtered one. */
+const HONEY_SCALE = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
+
 /**
  * **A large collection draws what is on screen, not what is in it** (2026-09-16).
  *
@@ -111,8 +114,14 @@ describe.each(['poster', 'list'] as const)('a large collection in %s view', (mod
 
     expect(mounted).toBeGreaterThan(0);
     expect(mounted).toBeLessThanOrEqual(Math.min(size, WINDOW_CEILING));
-    // The count line still describes the whole collection, not the window.
-    expect(current.getByText(`${size} titles`)).toBeTruthy();
+    // The count line still describes the whole collection, not the window; Honey draws
+    // none for the whole collection.
+    if (HONEY_SCALE) {
+      expect(current.queryByTestId('collection-count')).toBeNull();
+      expect(current.queryByText(`${size} titles`)).toBeNull();
+    } else {
+      expect(current.getByText(`${size} titles`)).toBeTruthy();
+    }
   });
 
   it.each(SIZES)('mounts a bounded window of a ranked library of %i', async (size) => {

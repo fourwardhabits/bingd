@@ -2,7 +2,7 @@ import { act, fireEvent, screen } from '@testing-library/react-native';
 
 import { renderWithProviders as render } from '@/test-utils/render';
 
-import { theme } from '../tokens';
+import { theme, themeNamed, ThemeContext } from '../tokens';
 import { MediumSelector, menuPosition } from './MediumSelector';
 
 /**
@@ -66,6 +66,28 @@ const TIMEFRAMES = [
 describe('the menu', () => {
   beforeEach(() => {
     mockWindow = { width: 360, height: 780, scale: 2, fontScale: 1 };
+  });
+
+  it('can use ink for the marquee label while keeping the default for other walls', async () => {
+    const light = themeNamed('light');
+    const selector = (tone?: 'primary') => (
+      <ThemeContext.Provider value={light}>
+        <MediumSelector
+          size="marquee"
+          marqueeTone={tone}
+          value="month"
+          onChange={() => {}}
+          options={TIMEFRAMES}
+          testID="wall"
+        />
+      </ThemeContext.Provider>
+    );
+    const view = await render(selector());
+    expect(screen.getByTestId('wall-label')).toHaveStyle({ color: light.semantic.action });
+    await view.rerender(selector('primary'));
+    expect(screen.getByTestId('wall-label')).toHaveStyle({ color: light.text.primary });
+    await fireEvent.press(screen.getByLabelText('Showing This month'));
+    expect(await screen.findAllByRole('menuitem')).toHaveLength(2);
   });
 
   it('closes when the window changes size under it', async () => {

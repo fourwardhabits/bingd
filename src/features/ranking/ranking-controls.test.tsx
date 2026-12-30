@@ -6,6 +6,8 @@ import { theme } from '@/ui/tokens';
 
 import { RankingSheet, type RankingSheetProps } from './RankingSheet';
 
+const HONEY_COMPARE = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
+
 /**
  * The controls under the two posters, and the way out of the reveal.
  *
@@ -308,9 +310,42 @@ describe('details, under both posters', () => {
     const sheet = await openSheet();
     await sheet.ready('Film P');
 
-    // One word per poster, and two posters: the subject and the opponent.
-    expect(sheet.getAllByText('Details')).toHaveLength(2);
+    if (HONEY_COMPARE) {
+      // P17: one info button per poster, on its top right, in place of the caption.
+      expect(sheet.queryByText('Details')).toBeNull();
+      const infos = sheet.getAllByTestId('ranking-card-info');
+      expect(infos).toHaveLength(2);
+      for (const info of infos) {
+        const box = StyleSheet.flatten(info.props.style);
+        expect(box).toMatchObject({ position: 'absolute', top: 0, right: 0, width: 44, height: 44 });
+        // Never inside a poster's Choose control, so a tap on it cannot vote.
+        let node = info.parent;
+        while (node) {
+          expect(String(node.props.accessibilityLabel ?? '')).not.toMatch(/^Choose /);
+          node = node.parent;
+        }
+      }
+    } else {
+      // One word per poster, and two posters: the subject and the opponent.
+      expect(sheet.getAllByText('Details')).toHaveLength(2);
+    }
     expect(sheet.queryByText('What is this?')).toBeNull();
+  });
+
+  (HONEY_COMPARE ? it : it.skip)('opens details from the corner button without answering (P17)', async () => {
+    answering(comparison);
+    const sheet = await openSheet();
+    await sheet.ready('Film P');
+    await fireEvent.press(sheet.getByLabelText('Details about Film P'));
+    await waitFor(() =>
+      expect(sheet.getByText('A courier misplaces a briefcase.')).toBeTruthy(),
+    );
+    expect(callsTo('rank_answer')).toHaveLength(0);
+    // The page's one way out is the back chevron; there is no worded Close.
+    // Under the details sheet now, so looked up as such.
+    const back = sheet.getByTestId('ranking-page-back', { includeHiddenElements: true });
+    expect(back.props.accessibilityLabel).toBe('Close');
+    expect(sheet.queryByText('Close', { includeHiddenElements: true })).toBeNull();
   });
 
   it('opens the canonical recall sheet, on the title it sits under', async () => {

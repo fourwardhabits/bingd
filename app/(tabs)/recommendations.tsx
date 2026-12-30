@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { useCurrentProfile } from '@/features/auth';
 import { CollectionFilterSheet } from '@/features/collection/CollectionFilterSheet';
+import { useOutsideDismiss } from '@/features/collection/use-outside-dismiss';
 import {
   applyFilters,
   emptyFilters,
@@ -16,7 +17,10 @@ import {
 import { useLoggedCollection, useWatchlist } from '@/features/collection/use-collection';
 import { useMyScores, type MyScore } from '@/features/collection/use-score';
 import { mustReconcile, newOperationId, setWatchlist } from '@/features/collection/writes';
-import { SLATE_SIZE } from '@/features/recommendations/rank';
+import { headlineFor, SLATE_SIZE } from '@/features/recommendations/rank';
+import { LeadTitle } from '@/features/recommendations/LeadTitle';
+import { languageName } from '@/lib/language';
+import { HONEY } from '@/ui/tokens/wine';
 import { RecommendationRequestsSheet } from '@/features/recommendations/RecommendationRequestsSheet';
 import { ForYouShortcuts } from '@/features/recommendations/ForYouShortcuts';
 import { RequestAlertRow } from '@/features/recommendations/RequestAlertRow';
@@ -24,7 +28,15 @@ import {
   useRecommendationRequests,
   useSweepIntent,
 } from '@/features/recommendations/use-recommendation-requests';
-import { GroupPicksSheet } from '@/features/recommendations/GroupPicksSheet';
+import {
+  backThroughGroup,
+  GroupPicksSheet,
+  type GroupBack,
+} from '@/features/recommendations/GroupPicksSheet';
+import { useGroupPicksVisit } from '@/features/recommendations/use-group-picks-visit';
+import { wallPaging } from '@/features/recommendations/wall-paging';
+import { NextPageFooter } from '@/features/recommendations/NextPageFooter';
+import { WallRefreshNotice } from '@/features/recommendations/WallRefreshNotice';
 import { ForYouList, type ForYouListTile } from '@/features/recommendations/ForYouList';
 import { SentToYouList } from '@/features/recommendations/SentToYouList';
 import { useDismissReceived } from '@/features/recommendations/use-dismiss-received';
@@ -43,6 +55,7 @@ import {
   TOP_RATED_FILTER_PAGES,
   TOP_RATED_PAGE,
   useTopRated,
+  useTopRatedMayFetchNow,
   type TopRatedItem,
 } from '@/features/recommendations/use-top-rated';
 import {
@@ -60,11 +73,11 @@ import {
 } from '@/features/recommendations/use-title-recommendations';
 import { mediaKindFor, track } from '@/lib/analytics';
 import { readPref, writePref } from '@/lib/prefs';
-import { posterUri } from '@/lib/images';
+import { backdropUri, posterUri } from '@/lib/images';
 import { invalidateAfterWatchlistChange } from '@/features/collection/invalidate';
 import { RerankNoticeBar } from '@/features/collection/RerankNoticeBar';
 import { useTabReset } from '@/ui/use-tab-reset';
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
 import {
   AppHeader,
   BrowseControlsRow,
@@ -130,6 +143,7 @@ import { CompactSwitch, type CompactSwitchOption } from '@/ui/components/Compact
  * requests. Those are all about titles, which is what this screen now exclusively is.
  */
 export default function RecommendationsScreen() {
+  const theme = useTheme();
   const router = useRouter();
   const profile = useCurrentProfile();
   const queryClient = useQueryClient();
@@ -194,12 +208,56 @@ export default function RecommendationsScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [filters, setFilters] = useState<CollectionFilters>(emptyFilters());
   const [filtering, setFiltering] = useState(false);
+  /** A touch outside the inline panel closes it, as Back does (P17-4). */
+  const closeFilterPanel = useCallback(() => setFiltering(false), []);
+  const outsideFilters = useOutsideDismiss(HONEY && filtering, closeFilterPanel);
   /**
    * The Group Picks sheet. Mounted only while open, which is what makes the group
    * ephemeral: the member selection is the sheet's own state, so closing discards it
    * and reopening starts clean. The sheet owns its own filters for the same reason.
    */
-  const [groupPicking, setGroupPicking] = useState(false);
+  const groupVisit = useGroupPicksVisit();
+  /**
+   * Since §62 open defect 2 the group also survives a title visit: opening a result hands
+   * it to `groupVisit`, and focusing this tab again reopens it. Every explicit exit below
+   * still discards it.
+   */
+  const groupPicking = groupVisit.open;
+  const closeGroupPicks = groupVisit.close;
+  /**
+   * **Android Back closes the inline panel first** (BI3, new layout): the filters, then the
+   * group, then the tab's own behaviour. Only while this tab is focused, so Back on a title
+   * opened from the group pops that title and returns here with the group still mounted.
+   */
+  // The inline group's own Back step (its filter panel), run by this handler first.
+  const groupBack = useRef<GroupBack | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      if (!HONEY || (!groupPicking && !filtering && !sentOnly)) return;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (filtering) {
+          setFiltering(false);
+          return true;
+        }
+        if (sentOnly) { setSentOnly(false); return true; }
+        return backThroughGroup(groupBack, closeGroupPicks);
+      });
+      return () => sub.remove();
+    }, [groupPicking, filtering, closeGroupPicks, sentOnly]),
+  );
+  /**
+   * A new account, medium or wall is a new question: an inline filter draft opened for the
+   * old one closes rather than offering the old wall's genres (BI3). The minimal layout's
+   * sheet is modal, so none of these can change under it.
+   */
+  // Reset while rendering (React's "adjusting state when a prop changes"): no frame shows the
+  // old panel over the new wall, and no effect cascades a second render.
+  const filterScope = `${profile.id}:${medium}:${topMedium ?? ''}:${sentOnly}`;
+  const [filterScopeSeen, setFilterScopeSeen] = useState(filterScope);
+  if (filterScopeSeen !== filterScope) {
+    setFilterScopeSeen(filterScope);
+    setFiltering(false);
+  }
   /** The Requests sheet. Nothing else on this screen knows it exists. */
   const [reviewingRequests, setReviewingRequests] = useState(false);
   /**
@@ -254,7 +312,7 @@ export default function RecommendationsScreen() {
      * property of the screen rather than a consequence of one component's presentation,
      * and the day that sheet becomes an inline panel is not the day to remember this.
      */
-    setGroupPicking(false);
+    closeGroupPicks();
     setTopRatedBudget(TOP_RATED_FILTER_PAGES);
     commitSelection({ medium, topMedium: next === 'topMovies' ? 'movies' : 'tv' });
   };
@@ -296,7 +354,7 @@ export default function RecommendationsScreen() {
       const restored = parseForYouSelection(stored);
       if (restored.topMedium !== null) {
         setSentOnly(false);
-        setGroupPicking(false);
+        closeGroupPicks();
         setTopRatedBudget(TOP_RATED_FILTER_PAGES);
       }
       setSelection((current) =>
@@ -313,7 +371,7 @@ export default function RecommendationsScreen() {
     return () => {
       cancelled = true;
     };
-  }, [profile.id]);
+  }, [profile.id, closeGroupPicks]);
 
   /**
    * **Poster or list** (FU1113-C): how the wall is drawn, never what is on it.
@@ -386,6 +444,9 @@ export default function RecommendationsScreen() {
    * what a restart shows, rather than a Top Rated they just pressed their way out of. It
    * is a choice, so it also outranks a stored selection still being read.
    */
+  const wallOffset = useRef(0);
+  // Snapshot only when switching panes. Scrolling itself must not trigger renders.
+  const [wallStart, setWallStart] = useState(0);
   const wallScroller = useRef<ScrollView>(null);
 
   useTabReset(
@@ -396,12 +457,12 @@ export default function RecommendationsScreen() {
       void writePref(`${profile.id}.${FOR_YOU_SELECTION_PREF_KEY}`, root).catch(() => {});
       if (sentOnly || topMedium !== null || groupPicking || reviewingRequests) {
         setSentOnly(false);
-        setGroupPicking(false);
+        closeGroupPicks();
         setReviewingRequests(false);
         return;
       }
       wallScroller.current?.scrollTo({ y: 0, animated: true });
-    }, [profile.id, medium, sentOnly, topMedium, groupPicking, reviewingRequests]),
+    }, [profile.id, medium, sentOnly, topMedium, groupPicking, reviewingRequests, closeGroupPicks]),
   );
 
   /** Whether the wall is the community's order rather than this reader's slate. */
@@ -472,6 +533,7 @@ export default function RecommendationsScreen() {
    * ever asked for.
    */
   const topRated = useTopRated(profile.id, topMedium ?? 'movies', onTopRated);
+  const topMayFetchNow = useTopRatedMayFetchNow(profile.id, topMedium ?? 'movies');
   /**
    * The reader's own score for each title they have ranked, for Top Rated's chip — the
    * Collection wall's chip, drawn by the same `PosterGrid` tile. Top Rated is the
@@ -595,24 +657,48 @@ export default function RecommendationsScreen() {
    * would make almost all of those a no-op, which is exactly the kind of "almost" that
    * turns into a fetch loop the first time one of them is edited.
    */
-  const { hasNextPage: topHasMore, isFetchingNextPage: topFetching } = topRated;
+  const { hasNextPage: topHasMore } = topRated;
   const fetchMoreTopRated = topRated.fetchNextPage;
+  /**
+   * What the wall may do next (L1e, `wall-paging.ts`). A failed page two keeps the twenty
+   * titles already drawn and waits for the reader: no scroll event and no auto-advance
+   * asks for it again until a read succeeds.
+   */
+  const topPaging = wallPaging({
+    hasData: pagesLoaded > 0,
+    isError: topRated.isError,
+    hasNextPage: topRated.hasNextPage,
+    isFetchingNextPage: topRated.isFetchingNextPage,
+    isFetchNextPageError: topRated.isFetchNextPageError,
+  });
+  const topMayFetch = topPaging.mayFetchNext;
+  /**
+   * The explicit retry of the failed cursor: `fetchNextPage` continues from the last page
+   * that arrived, so it asks for exactly the page that failed and does not re-read page one.
+   * Ignored while that request is already in flight, so a double tap is one request.
+   */
+  const retryTopRatedPage = () => {
+    if (topRated.isFetchingNextPage) return;
+    void topRated.fetchNextPage({ cancelRefetch: false });
+  };
   const filtered = isFiltered(filters);
   const shownCount = topItems.length;
   useEffect(() => {
     if (!onTopRated || !filtered) return;
-    if (!topHasMore || topFetching) return;
+    // Also false after a failed page, so a failure cannot re-arm this on every settle.
+    if (!topMayFetch) return;
     if (pagesLoaded >= topRatedBudget) return;
     if (shownCount >= TOP_RATED_PAGE) return;
-    void fetchMoreTopRated();
+    if (!topMayFetchNow()) return;
+    void fetchMoreTopRated({ cancelRefetch: false });
   }, [
     onTopRated,
     filtered,
     shownCount,
     pagesLoaded,
     topRatedBudget,
-    topHasMore,
-    topFetching,
+    topMayFetch,
+    topMayFetchNow,
     fetchMoreTopRated,
   ]);
   /**
@@ -654,7 +740,15 @@ export default function RecommendationsScreen() {
      * catalogue's rated titles do.
      */
     if (onTopRated) {
-      if (topRated.hasNextPage && !topRated.isFetchingNextPage) void topRated.fetchNextPage();
+      // Not after a failed page: scrolling is not a retry (L1e). The footer's is.
+      //
+      // `cancelRefetch: false`: a scroll event can arrive after the request started and
+      // before the render that says so, and TanStack's default would *cancel and restart*
+      // it. With false the call joins the request already in flight — one request per
+      // page however many frames a flick delivers.
+      if (topPaging.mayFetchNext && topMayFetchNow()) {
+        void topRated.fetchNextPage({ cancelRefetch: false });
+      }
       return;
     }
     if (exhausted) return;
@@ -721,15 +815,43 @@ export default function RecommendationsScreen() {
 
   const savedIds = new Set((watchlist.data ?? []).map((row) => row.mediaItemId));
 
+  /**
+   * **One bookmark write at a time, and only from a settled watchlist** (L1l: the B1225 WX2
+   * contract `use-watchlist-toggle.ts` keeps for the title and person pages).
+   *
+   * Before, a tap while the watchlist was still loading, or after its read had failed,
+   * decided from an empty set (every title "not saved") and wrote `present: true` for a
+   * title that was already saved; and a second tap during the re-read after a write decided
+   * from the list as it was before it. Now a tap waits for a read that has landed and is not
+   * being repeated. A failed read is asked again, and says so, rather than guessed past. A
+   * write holds the next tap until the watchlist has been read again. A ref, because two
+   * taps inside one tick read the same render's state.
+   */
+  const saving = useRef<string | null>(null);
   const toggleSaveById = async (mediaItemId: string, present: boolean) => {
-    if (busy) return;
+    if (saving.current) return;
+    if (!watchlist.isSuccess || watchlist.isFetching) {
+      if (watchlist.isError && !watchlist.isFetching) {
+        void watchlist.refetch();
+        Alert.alert('Could not load your watchlist', 'Check your connection and try again.');
+      }
+      return;
+    }
+    saving.current = mediaItemId;
     setBusy(mediaItemId);
+    try {
+      await writeSave(mediaItemId, present);
+    } finally {
+      saving.current = null;
+      setBusy(null);
+    }
+  };
+  const writeSave = async (mediaItemId: string, present: boolean) => {
     const result = await setWatchlist({
       operationId: newOperationId(),
       mediaItemId,
       present,
     });
-    setBusy(null);
 
     // Additions only, and only on `ok` — the same rule as the other three bookmarks.
     if (present && result.outcome === 'ok') {
@@ -757,7 +879,8 @@ export default function RecommendationsScreen() {
      */
     if (mustReconcile(result)) {
       // The watchlist and Queue Dragon, which counts it (`collection/invalidate.ts`).
-      invalidateAfterWatchlistChange(queryClient, profile.id);
+      // Awaited (L1l), so the next tap decides from the watchlist read after this write.
+      await invalidateAfterWatchlistChange(queryClient, profile.id);
     }
 
     if (result.outcome === 'failed') {
@@ -795,6 +918,20 @@ export default function RecommendationsScreen() {
     // chipped onto a poster.
     ...(onTopRated ? ownScore(myScores.data?.get(item.mediaItemId)) : null),
   }));
+  /**
+   * **The lead recommendation** (§65.2 #06, new layout only). Recommended's first tile, drawn
+   * above the wall with its reason, Save and Not for me; the wall below starts at the second,
+   * so no title is on screen twice and paging still counts the whole slate. Top Rated and
+   * Sent to You have no lead: one is the community's order, the other a list of people.
+   */
+  const leadTile = HONEY && !onTopRated && wallTiles.length > 1 ? wallTiles[0]! : null;
+  const leadItem = leadTile ? slateItems.find((item) => item.mediaItemId === leadTile.id) : undefined;
+  const leadTaste = slate.data?.taste;
+  const leadReason =
+    leadItem && leadTaste
+      ? headlineFor(leadItem.explanation, leadTaste, (code) => languageName(code) ?? code)
+      : null;
+  const gridTiles = leadTile ? wallTiles.slice(1) : wallTiles;
   const openTile = (tile: PosterTile) => router.push(`/title/${tile.id}`);
   const toggleSaveTile = (tile: PosterTile) => {
     const item = items.find((candidate) => candidate.mediaItemId === tile.id);
@@ -906,6 +1043,33 @@ export default function RecommendationsScreen() {
    * state for the same reason: React Native's `ScrollView` wraps itself in the control when
    * there is one, so adding it on load would remount everything inside.
    */
+  const filterPanel = filtering ? (
+            <CollectionFilterSheet inline={HONEY}
+              onTouchInside={outsideFilters.onTouchInside}
+              // The options describe whatever is in front of the reader, so a Sent to you
+              // list of four films does not offer twenty genres none of them are.
+              items={
+                sentOnly
+                  ? sentForMedium.map(recommendationAsItem)
+                  : onTopRated
+                    ? // The *unfiltered* pool, so the sheet's options describe what could
+                      // be chosen rather than what already survived a choice — otherwise
+                      // picking Horror would leave Horror as the only genre on offer and
+                      // a second one could never be added. It grows as the wall pages, and
+                      // `advanceFiltered` is what makes sure it has grown enough to be
+                      // worth describing.
+                      topPool
+                    : (slate.data?.candidatePool ?? [])
+              }
+              value={filters}
+              showBuckets={false}
+              onApply={(next) => {
+                changeFilters(next);
+                setFiltering(false);
+              }}
+              onClose={() => setFiltering(false)}
+            />
+  ) : null;
   const toolbar = (
     <View testID="for-you-toolbar">
       <View style={styles.toolbarRow}>
@@ -914,6 +1078,7 @@ export default function RecommendationsScreen() {
           leading={
             <MediumSelector
               size="marquee"
+              marqueeTone={HONEY ? 'section' : 'action'}
               value={onTopRated ? 'top' : 'recommended'}
               options={FOR_YOU_WALLS}
               accessibilityHint="Choose Recommended or Top Rated"
@@ -930,14 +1095,17 @@ export default function RecommendationsScreen() {
             // here: the wall's order is the recommendation order (FU1113-C).
             // **Filters, then Clear all when on, then the view toggle rightmost** (founder QA
             // 11-14, §5; was the toggle first), as on Collection.
-            <View style={styles.tools} testID="for-you-controls">
-              <FilterIconButton
-                activeCount={activeCount}
-                accessibilityLabel="Filters"
-                accessibilityHint="Opens filters"
-                onPress={() => setFiltering(true)}
-                testID="for-you-filters"
-              />
+            HONEY && groupPicking ? undefined : <View style={styles.tools} testID="for-you-controls">
+              {/* Its touches are the panel's own, so a second press closes it (P17-4). */}
+              <View onTouchStart={outsideFilters.onTouchInside}>
+                <FilterIconButton
+                  activeCount={activeCount}
+                  accessibilityLabel="Filters"
+                  accessibilityHint="Opens filters"
+                  onPress={() => setFiltering((open) => !open)}
+                  testID="for-you-filters"
+                />
+              </View>
               {isFiltered(filters) ? (
                 <Pressable
                   accessibilityRole="button"
@@ -952,7 +1120,7 @@ export default function RecommendationsScreen() {
               ) : null}
               {/* How the wall is drawn. Not over Sent to You, which is always a list: a
                   toggle there would be a control that changes nothing. */}
-              {sentOnly ? null : (
+              {sentOnly || (HONEY && groupPicking) ? null : (
                 <ViewModeToggle
                   value={viewMode}
                   onChange={chooseViewMode}
@@ -987,6 +1155,8 @@ export default function RecommendationsScreen() {
               onPress: () => {
                 // A late stored Top Rated would switch this straight back off.
                 chosenSelection.current = true;
+                closeGroupPicks();
+                if (!sentOnly && !groupPicking) setWallStart(wallOffset.current);
                 setSentOnly((on) => !on);
               },
             },
@@ -994,24 +1164,53 @@ export default function RecommendationsScreen() {
               key: 'group',
               icon: 'people-outline',
               label: 'Find for a Group',
+              selected: groupPicking,
               // The analytics name stays the feature's original one.
               onPress: () => {
                 track({ name: 'group_picks_opened' });
                 // As Sent to you: a late stored Top Rated would close the sheet under them.
                 chosenSelection.current = true;
-                setGroupPicking(true);
+                if (HONEY) {
+                  setSentOnly(false);
+                  setFiltering(false);
+                  if (groupPicking) { closeGroupPicks(); return; }
+                }
+                if (!sentOnly && !groupPicking) setWallStart(wallOffset.current);
+                groupVisit.start();
               },
             },
           ]}
         />
       )}
+      {HONEY && filterPanel}
     </View>
   );
   /** Whether the wall's own scroller is drawn, and so carries the toolbar. */
-  const wallScrolls = !wall.isError && !wall.isPending && items.length > 0;
+  /**
+   * The full-page failure is for a wall that never arrived (L1e). Once titles are on screen a
+   * failed read — a later page, or a refresh — leaves them there, at the same scroll.
+   */
+  const wallHasData = onTopRated ? pagesLoaded > 0 : slate.data !== undefined;
+  const wallFirstLoadFailed = wall.isError && !wallHasData;
+  /**
+   * **A wall that was drawn, and whose read then failed** (L1l): a failed refresh, or a
+   * source of Recommended (the reader's rankings, what they have watched) failing under a
+   * cached slate. `wallFirstLoadFailed` hid it: the cached wall stayed, with no word that it
+   * was stale, and the pull that should have asked again only reshuffled the slate, or, on
+   * an empty one, did nothing. Now the wall keeps its titles under a line that says the
+   * refresh failed, with a Try again that asks every failed source again (`wall.refetch`);
+   * an empty cached wall shows the same failure as a first load rather than "nothing".
+   *
+   * A failed *next page* of Top Rated is not this. It has its own retry of that page (L1e),
+   * which stays as it was.
+   */
+  const wallStaleFailed =
+    wall.isError && wallHasData && !(onTopRated && topRated.isFetchNextPageError);
+  const wallShowsFailure = wallFirstLoadFailed || (wallStaleFailed && items.length === 0);
+  const wallScrolls = !wallShowsFailure && !wall.isPending && items.length > 0;
 
   return (
-    <Screen>
+    <Screen masthead>
       {/**
        * **No bell on this screen** (founder, physical QA, 2026-09-08).
        *
@@ -1030,6 +1229,11 @@ export default function RecommendationsScreen() {
        * row below, moved up into the header rather than repeated.
        */}
       <AppHeader
+        back={HONEY && (sentOnly || groupPicking) ? {onPress:()=>{
+          if(filtering) setFiltering(false);
+          else if(sentOnly) setSentOnly(false);
+          else backThroughGroup(groupBack,closeGroupPicks);
+        }}:undefined}
         right={
           <CompactSwitch
             accessibilityLabel="Medium"
@@ -1043,7 +1247,25 @@ export default function RecommendationsScreen() {
       />
       <HeaderBoundary />
 
-          {sentOnly ? (
+          {/* The page under the header: a touch anywhere in it but the inline filter panel
+              (and its button) closes the panel, discarding its draft (P17-4). */}
+          <View style={styles.page} {...outsideFilters.containerProps}>
+          {HONEY && groupPicking ? (
+            <>
+              {toolbar}
+              {/* Keyed on the account and the medium: either changing starts a clean group,
+                  as reopening the sheet always has. A title visit keeps it mounted. */}
+              <GroupPicksSheet
+                key={`${profile.id}:${medium}`}
+                presentation="page"
+                viewerAvatar={profile.avatarUri}
+                viewerId={profile.id}
+                medium={medium}
+                onClose={closeGroupPicks}
+                backRef={groupBack}
+              />
+            </>
+          ) : sentOnly ? (
             <SentList
               viewerId={profile.id}
               header={toolbar}
@@ -1062,6 +1284,7 @@ export default function RecommendationsScreen() {
           ) : (
             <ScrollView
               ref={wallScroller}
+              contentOffset={{ x: 0, y: wallStart }}
               contentContainerStyle={[styles.content, !wallScrolls && styles.stateContent]}
               /* The only way a test can reach the scroll that pages the wall — the same
                  reason `for-you-refresh` exists on the control below. A `ScrollView` has
@@ -1086,6 +1309,7 @@ export default function RecommendationsScreen() {
                 // Only a drawn wall pages; the same scroller holds a loading or empty
                 // state under the toolbar.
                 if (!wallScrolls) return;
+                wallOffset.current=Math.max(0,nativeEvent.contentOffset.y);
                 const { layoutMeasurement, contentOffset, contentSize } = nativeEvent;
                 const remaining =
                   contentSize.height - (contentOffset.y + layoutMeasurement.height);
@@ -1108,8 +1332,9 @@ export default function RecommendationsScreen() {
                   onRefresh={() => {
                     // The wall's gesture on a wall; on a failed read, the same retry as
                     // its Try again. Loading and empty have nothing to pull.
-                    if (wallScrolls) refreshSlate();
-                    else if (wall.isError) void wall.refetch();
+                    // A failed read, drawn or not, is asked again rather than reshuffled (L1l).
+                    if (wallShowsFailure || wallStaleFailed) void wall.refetch();
+                    else if (wallScrolls) refreshSlate();
                   }}
                   tintColor={theme.semantic.action}
                   colors={[theme.semantic.action]}
@@ -1117,7 +1342,13 @@ export default function RecommendationsScreen() {
               }
             >
               {toolbar}
-              {wall.isError ? (
+              {wallStaleFailed && !wallShowsFailure ? (
+                <WallRefreshNotice
+                  what={onTopRated ? 'Top Rated' : 'recommendations'}
+                  onRetry={() => void wall.refetch()}
+                />
+              ) : null}
+              {wallShowsFailure ? (
             <EmptyState
               kind="couldNotLoad"
               title={onTopRated ? 'Could not load Top Rated' : 'Could not load recommendations'}
@@ -1162,7 +1393,16 @@ export default function RecommendationsScreen() {
                  * Or the wall genuinely ended, in which case nothing does match and
                  * clearing the filters is the only thing left to offer.
                  */
-                topSearchStoppedEarly ? (
+                topPaging.nextPageFailed || topPaging.retryingNextPage ? (
+                  // L1e: the search for a match stopped on a failed page, not on the
+                  // budget. Retry that page; the auto-advance resumes once it lands.
+                  <EmptyState
+                    kind="couldNotLoad"
+                    title="Could not look further"
+                    body="No match in the titles loaded so far, and the next ones did not load. Check your connection and try again."
+                    action={{ label: 'Try again', onPress: retryTopRatedPage }}
+                  />
+                ) : topSearchStoppedEarly ? (
                   <EmptyState
                     kind="nothingYet"
                     title="Nothing yet in the highest rated"
@@ -1186,10 +1426,14 @@ export default function RecommendationsScreen() {
                        * a full allowance *beyond the current depth*, so every press
                        * authorises real work for as long as the wall has more.
                        */
-                      onPress: () =>
+                      onPress: () => {
                         setTopRatedBudget(
                           (current) => Math.max(current, pagesLoaded) + TOP_RATED_FILTER_PAGES,
-                        ),
+                        );
+                        // After a failed page the auto-advance is paused; the press is
+                        // the reader asking again, for that page (L1e).
+                        if (topPaging.nextPageFailed) retryTopRatedPage();
+                      },
                     }}
                   />
                 ) : (
@@ -1225,16 +1469,36 @@ export default function RecommendationsScreen() {
               {/* No line above the wall about how well bingd. knows the reader's taste
                   (founder, 2026-11-03). Until then a thin taste printed "Popular right now
                   while bingd learns your taste" or "bingd is still learning your taste". */}
+              {leadTile ? (
+                <LeadTitle
+                  tile={leadTile}
+                  reason={leadReason}
+                  // §16: one 16:9 still from the slate's own read (w1280 for 358pt at 3x);
+                  // the w500 poster, centred whole, when there is none or it fails.
+                  backdropUri={backdropUri(leadItem?.backdropPath, 'hero')}
+                  posterUri={posterUri(leadItem?.posterPath, 'card')}
+                  genres={leadItem?.genres}
+                  onPress={openTile}
+                  onToggleSave={toggleSaveTile}
+                  onDismiss={(tile) => dismissTile?.(tile)}
+                  // L1l-ui: not offered while the watchlist is unread or a write is settling.
+                  saveUnavailable={
+                    (!watchlist.isSuccess && !watchlist.isError) || busy === leadTile.id
+                  }
+                  // One gap before the first row, the row's own (P17-4).
+                  beforeList={viewMode === 'list'}
+                />
+              ) : null}
               {viewMode === 'list' ? (
                 <ForYouList
-                  tiles={wallTiles}
+                  tiles={gridTiles}
                   onPressTile={openTile}
                   onToggleSave={toggleSaveTile}
                   onDismissTile={dismissTile}
                 />
               ) : (
                 <PosterGrid
-                  tiles={wallTiles}
+                  tiles={gridTiles}
                   onPressTile={openTile}
                   onToggleSave={toggleSaveTile}
                   onDismissTile={dismissTile}
@@ -1259,6 +1523,15 @@ export default function RecommendationsScreen() {
                   *recommendations* sharpen, which is a true and useful thing to say
                   about a slate and a non-sequitur under a wall of everybody's ratings —
                   that one ends where the rated catalogue ends, and needs no apology. */}
+              {/* L1e: a failed later page keeps the wall above and offers its own retry. */}
+              {onTopRated ? (
+                <NextPageFooter
+                  what="Top Rated titles"
+                  failed={topPaging.nextPageFailed}
+                  retrying={topPaging.retryingNextPage}
+                  onRetry={retryTopRatedPage}
+                />
+              ) : null}
               {!onTopRated && exhausted && items.length > 0 ? (
                 <Text variant="footnote" tone="tertiary" style={styles.exhausted}>
                   Rank a few more titles to sharpen your recommendations.
@@ -1268,39 +1541,16 @@ export default function RecommendationsScreen() {
               )}
             </ScrollView>
           )}
+          </View>
 
-          {filtering ? (
-            <CollectionFilterSheet
-              // The options describe whatever is in front of the reader, so a Sent to you
-              // list of four films does not offer twenty genres none of them are.
-              items={
-                sentOnly
-                  ? sentForMedium.map(recommendationAsItem)
-                  : onTopRated
-                    ? // The *unfiltered* pool, so the sheet's options describe what could
-                      // be chosen rather than what already survived a choice — otherwise
-                      // picking Horror would leave Horror as the only genre on offer and
-                      // a second one could never be added. It grows as the wall pages, and
-                      // `advanceFiltered` is what makes sure it has grown enough to be
-                      // worth describing.
-                      topPool
-                    : (slate.data?.candidatePool ?? [])
-              }
-              value={filters}
-              showBuckets={false}
-              onApply={(next) => {
-                changeFilters(next);
-                setFiltering(false);
-              }}
-              onClose={() => setFiltering(false)}
-            />
-          ) : null}
-
-          {groupPicking ? (
+          {!HONEY && filterPanel}
+          {!HONEY && groupPicking ? (
             <GroupPicksSheet
               viewerId={profile.id}
               medium={medium}
-              onClose={() => setGroupPicking(false)}
+              onClose={closeGroupPicks}
+              onLeaveForTitle={groupVisit.leaveForTitle}
+              resume={groupVisit.resume}
             />
           ) : null}
 
@@ -1447,6 +1697,7 @@ function SentList({
   onOpen: (row: SentRecommendation) => void;
   onToggleSave: (row: SentRecommendation) => void;
 }) {
+  const theme = useTheme();
   /**
    * **One scroller in every state, so the toolbar is never remounted** (2026-11-11), the
    * rule the wall follows: a list that landed, failed or emptied under an open
@@ -1596,8 +1847,10 @@ function Nothing({
 }
 
 const styles = StyleSheet.create({
+  // Under the header: the wall, the list or the group, filling what is left of the tab.
+  page: { flex: 1 },
   // The toolbar's top inset, as `ContentToolbar` drew it: `BrowseControlsRow` draws none.
-  toolbarRow: { paddingTop: theme.space[2] },
+  toolbarRow: { paddingTop: HONEY?12:theme.space[2], paddingBottom: HONEY ? theme.space[2] : 0 },
   // Poster / List, Filters and, while filters are on, Clear beside it — the row's own
   // trailing gap between them.
   tools: { flexDirection: 'row', alignItems: 'center', gap: theme.space[1] },

@@ -1,17 +1,18 @@
 import { Image } from 'expo-image';
 import { StyleSheet, View } from 'react-native';
 
-import { theme } from '../tokens';
+import { theme, createThemedStyles } from '../tokens';
 import { Text } from './Text';
 
 export type AvatarProps = {
   uri?: string | null;
   name: string;
-  size?: keyof typeof theme.layout.avatar;
+  size?: keyof typeof theme.layout.avatar | number;
 };
 
 export function Avatar({ uri, name, size = 'md' }: AvatarProps) {
-  const edge = theme.layout.avatar[size];
+  const styles = useStyles();
+  const edge = typeof size === 'number' ? size : theme.layout.avatar[size];
 
   /**
    * Below `xs` the circle cannot hold two characters.
@@ -49,7 +50,7 @@ export function Avatar({ uri, name, size = 'md' }: AvatarProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   frame: {
     overflow: 'hidden',
     alignItems: 'center',
@@ -61,4 +62,4 @@ const styles = StyleSheet.create({
   fill: {
     ...StyleSheet.absoluteFill,
   },
-});
+}));

@@ -1,10 +1,20 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type MutableRefObject,
+  type ReactNode,
+} from 'react';
+import { Alert, BackHandler, Keyboard, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { CollectionFilterSheet } from '@/features/collection/CollectionFilterSheet';
+import { useOutsideDismiss } from '@/features/collection/use-outside-dismiss';
 import {
   activeFilterCount,
   applyFilters,
@@ -31,7 +41,8 @@ import {
   Text,
   TitleRow,
 } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 import {
   GROUP_PICKS_MIN,
@@ -45,13 +56,50 @@ import {
 import { useRecommendRecipients } from './use-recommend';
 import type { Medium } from './use-for-you';
 import { useGroupPicks } from './use-group-picks';
+import type { GroupPicksSession } from './use-group-picks-visit';
 
 export type GroupPicksSheetProps = {
+  viewerAvatar?: string | null;
   viewerId: string;
   /** The wall the sheet was opened from. Movies answers movies; TV answers series. */
   medium: Medium;
   onClose: () => void;
+  /**
+   * §62 open defect 2. When given, opening a result hands the temporary group to the screen
+   * instead of closing it, so Back from the title can reopen on the same people, results and
+   * place. Without it the sheet keeps its original behaviour and closes.
+   */
+  onLeaveForTitle?: (session: GroupPicksSession) => void;
+  /** A group handed over by `onLeaveForTitle`, to reopen on. Ignored for another medium. */
+  resume?: GroupPicksSession | null;
+  /**
+   * `'page'`: drawn as the body of the Group Picks route (§65.2 #06, new layout) instead of a
+   * sheet. The route stays mounted under a title, so opening a result simply pushes — the
+   * people, the answer, the filters and the scroll are still there on Back — and leaving the
+   * page (`onClose`, Close or Back) is the explicit exit that clears the group.
+   */
+  presentation?: 'sheet' | 'page';
+  /**
+   * **Back, handed to the host screen** (BI3 review). Given, the page does not listen for
+   * Android Back itself: it keeps here the one step it owns (closing its open filter panel),
+   * and the host's own focus-scoped handler runs it before closing the group
+   * (`backThroughGroup`). One handler, one fixed order — filters, then the group — whatever
+   * order focus effects re-register in after a title is popped.
+   */
+  backRef?: MutableRefObject<GroupBack | null>;
 };
+
+/** The page's own step on Back: true when it handled the press. */
+export type GroupBack = () => boolean;
+
+/**
+ * The host screen's Back while the group is open inline: the group's own step first (its
+ * filter panel), and only when it has none, closing the group. Always consumed.
+ */
+export function backThroughGroup(groupBack: MutableRefObject<GroupBack | null>, closeGroup: () => void) {
+  if (!groupBack.current?.()) closeGroup();
+  return true;
+}
 
 /**
  * Group Picks: who's watching, then what to watch.
@@ -68,21 +116,79 @@ export type GroupPicksSheetProps = {
  * number is the community bingd. score or the empty circle, never the group's
  * internal ranking, which stays internal.
  */
-export function GroupPicksSheet({ viewerId, medium, onClose }: GroupPicksSheetProps) {
+export function GroupPicksSheet({
+  viewerAvatar,
+  viewerId,
+  medium,
+  onClose,
+  onLeaveForTitle,
+  resume,
+  presentation = 'sheet',
+  backRef,
+}: GroupPicksSheetProps) {
+  const page = presentation === 'page';
+  const theme = useTheme();
+  const styles = useStyles();
   const router = useRouter();
   const queryClient = useQueryClient();
   const recipients = useRecommendRecipients(viewerId);
+  /** A handed-over group from this same medium, or nothing: a clean start. */
+  const [restored] = useState(() => (resume && resume.medium === medium ? resume : null));
 
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(restored?.selected ?? []));
   /** Null while choosing; the frozen member list once picks were asked for. */
-  const [confirmed, setConfirmed] = useState<string[] | null>(null);
+  const [confirmed, setConfirmed] = useState<string[] | null>(restored?.confirmed ?? null);
   /**
    * This sheet's own filters, deliberately not shared with the For You wall: a group
    * deciding on comedy tonight is not the reader's standing mood. Reset with the sheet.
    */
-  const [filters, setFilters] = useState<CollectionFilters>(emptyFilters());
+  const [filters, setFilters] = useState<CollectionFilters>(
+    () => restored?.filters ?? emptyFilters(),
+  );
+  /** How far down the results the reader is, kept so a title visit can return to it. */
+  const scrollY = useRef(restored?.scrollY ?? 0);
+  const listRef = useRef<ScrollView>(null);
+  /** The saved offset is applied once, when the list first has room for it. */
+  const scrollPending = useRef((restored?.scrollY ?? 0) > 0);
   const [filtering, setFiltering] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  /**
+   * **Inline filters on the page** (BI3): the For You toolbar's compact disclosure panel,
+   * opened under the count row rather than as a sheet over the results. The sheet keeps its
+   * own modal filters, since it is already a sheet.
+   */
+  const inlineFilters = page && HONEY;
+  // Android Back closes the open panel first. Inline on For You the screen's handler asks
+  // for this step (`backRef`); as its own route the page listens, but only while focused, so
+  // a title pushed over it or another tab is never answered by a panel it cannot see.
+  const closeFilters = useCallback(() => {
+    setFiltering(false);
+    return true;
+  }, []);
+  const panelOpen = inlineFilters && filtering;
+  /**
+   * **Inside the For You tab** (P17-4): the page fills what the tab leaves under its toolbar,
+   * with no Close (Find for a Group toggles it, and Back closes it) and no bottom inset of its
+   * own, since the tab bar already stands on the safe area. The standalone route is
+   * unchanged: its Close and inset stay.
+   */
+  const embedded = page && backRef !== undefined;
+  /** A touch outside the inline panel closes it and discards its draft, as Back does. */
+  const outside = useOutsideDismiss(panelOpen, closeFilters);
+  useEffect(() => {
+    if (!backRef) return;
+    backRef.current = panelOpen ? closeFilters : null;
+    return () => {
+      backRef.current = null;
+    };
+  }, [backRef, panelOpen, closeFilters]);
+  useFocusEffect(
+    useCallback(() => {
+      if (backRef || !panelOpen) return;
+      const sub = BackHandler.addEventListener('hardwareBackPress', closeFilters);
+      return () => sub.remove();
+    }, [backRef, panelOpen, closeFilters]),
+  );
 
   const people = recipients.data ?? [];
   const slate = useGroupPicks(viewerId, confirmed ?? [], medium, confirmed !== null);
@@ -113,42 +219,88 @@ export function GroupPicksSheet({ viewerId, medium, onClose }: GroupPicksSheetPr
 
   const openPick = (pick: GroupPick, position: number) => {
     track({ name: 'group_picks_result_opened', props: { position } });
-    // The sheet closes first: a push underneath an open modal navigates a screen
-    // nobody can see, and the group is spent the moment a title is chosen anyway.
-    onClose();
+    // The sheet goes first: a push underneath an open modal navigates a screen nobody can
+    // see. With `onLeaveForTitle` the group is handed to the screen rather than spent, so
+    // Back from the title reopens it (§62 open defect 2). As a page nothing is handed over:
+    // the route stays mounted underneath the title, with all of it.
+    if (page) {
+      // Nothing to hand over.
+    } else if (onLeaveForTitle) {
+      onLeaveForTitle({
+        selected: [...selected],
+        confirmed,
+        filters,
+        scrollY: scrollY.current,
+        medium,
+      });
+    } else {
+      onClose();
+    }
     router.push(`/title/${pick.item.mediaItemId}`);
   };
 
+  /**
+   * One write at a time, and only from a settled watchlist (L1l, the B1225 WX2 contract in
+   * `use-watchlist-toggle.ts`): a tap while the watchlist is loading or failed decided from
+   * an empty set and saved a title that was already saved. A failed read is asked again
+   * instead, and the write holds the next tap until the watchlist has been read again.
+   */
+  const saving = useRef<string | null>(null);
+  const watchlistUnread = !watchlist.isSuccess && !watchlist.isError;
   const toggleSave = async (pick: GroupPick) => {
-    if (busy) return;
+    if (saving.current) return;
+    if (!watchlist.isSuccess || watchlist.isFetching) {
+      if (watchlist.isError && !watchlist.isFetching) {
+        void watchlist.refetch();
+        Alert.alert('Could not load your watchlist', 'Check your connection and try again.');
+      }
+      return;
+    }
     const mediaItemId = pick.item.mediaItemId;
     const present = !savedIds.has(mediaItemId);
+    saving.current = mediaItemId;
     setBusy(mediaItemId);
-    const result = await setWatchlist({ operationId: newOperationId(), mediaItemId, present });
-    setBusy(null);
+    try {
+      const result = await setWatchlist({ operationId: newOperationId(), mediaItemId, present });
 
-    // Additions only, and only on `ok` — the same rule as every other bookmark.
-    if (present && result.outcome === 'ok') {
-      track({ name: 'watchlist_added', props: { surface: 'group_picks' } });
-    }
-    if (mustReconcile(result)) {
-      invalidateAfterWatchlistChange(queryClient, viewerId);
-    }
-    if (result.outcome === 'failed') {
-      Alert.alert('Could not update watchlist', result.message);
+      // Additions only, and only on `ok` — the same rule as every other bookmark.
+      if (present && result.outcome === 'ok') {
+        track({ name: 'watchlist_added', props: { surface: 'group_picks' } });
+      }
+      if (mustReconcile(result)) {
+        await invalidateAfterWatchlistChange(queryClient, viewerId);
+      }
+      if (result.outcome === 'failed') {
+        Alert.alert('Could not update watchlist', result.message);
+      }
+    } finally {
+      saving.current = null;
+      setBusy(null);
     }
   };
 
   // ------------------------------------------------------------------ choosing
   if (confirmed === null) {
     const groupSize = selected.size + 1;
+    // Honey: who is chosen stays readable while a search hides their rows.
+    const chosenPeople = [...selected]
+      .map((id) => people.find((person) => person.id === id))
+      .filter((person): person is NonNullable<typeof person> => Boolean(person));
+    const chosen = HONEY || page
+      ? [...selected]
+          .map((id) => people.find((person) => person.id === id)?.name)
+          .filter((name): name is string => Boolean(name))
+      : [];
+    const chosenSpoken =
+      chosen.length <= 1
+        ? chosen.join('')
+        : `${chosen.slice(0, -1).join(', ')} and ${chosen.slice(-1).join('')}`;
     return (
-      <Sheet
-        visible
+      <GroupFrame
+        page={page}
+        embedded={embedded}
         onClose={onClose}
-        label="Group Recommendations"
         // The standard browsing sheet (FU1113-B): the picker and the picks share one height.
-        size="standard"
         /**
          * **The CTA stays pinned, and Close sits quietly under it** (founder spec §4,
          * 2026-11-13). The picker scrolls above both; the CTA's behaviour is unchanged,
@@ -181,13 +333,19 @@ export function GroupPicksSheet({ viewerId, medium, onClose }: GroupPicksSheetPr
                       : `Get picks for ${groupSize}`
                   }
                   fit
-                  onPress={() => setConfirmed([...selected])}
+                  onPress={() => {
+                    // The friend search can still hold the keyboard; the picks need the room.
+                    Keyboard.dismiss();
+                    // A new group starts with the filter panel shut.
+                    setFiltering(false);
+                    setConfirmed([...selected]);
+                  }}
                   disabled={groupSize < GROUP_PICKS_MIN_MEMBERS}
                   disabledReason="Choose at least one person to watch with."
                 />
               </View>
             ) : null}
-            <DismissFooter onPress={onClose} />
+            {embedded ? null : <DismissFooter onPress={onClose} />}
           </>
         }
       >
@@ -205,7 +363,12 @@ export function GroupPicksSheet({ viewerId, medium, onClose }: GroupPicksSheetPr
           keyboardShouldPersistTaps="handled"
           testID="group-choosing"
         >
-        <SheetHeader title="Group Recommendations" maxFontSizeMultiplier={HEADING_MAX_SCALE}>
+        {embedded ? (
+          <View style={styles.whoHeader}>
+            <Text variant="title2" heading="section" accessibilityRole="header">Who&apos;s watching?</Text>
+            <Text variant="footnote" tone="secondary">Pick up to five friends to find something you’ll all enjoy.</Text>
+          </View>
+        ) : <SheetHeader title="Group Recommendations"  maxFontSizeMultiplier={HEADING_MAX_SCALE}>
           {/**
            * **One sentence saying what this is** (founder, physical QA, 2026-09-08).
            *
@@ -231,7 +394,46 @@ export function GroupPicksSheet({ viewerId, medium, onClose }: GroupPicksSheetPr
           <Text variant="footnote" tone="tertiary">
             Who&apos;s watching?
           </Text>
-        </SheetHeader>
+        </SheetHeader>}
+        {page && chosenPeople.length > 0 ? (
+          <View style={styles.selectedRow} testID="group-selected-row">
+            <Text variant="caption" tone="tertiary">
+              Watching with
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.selectedChips}>
+              {chosenPeople.map((person) => (
+                <FilterChip
+                  key={person.id}
+                  icon="close"
+                  label={person.name}
+                  selected
+                  accessibilityLabel={`Remove ${person.name} from the group`}
+                  onPress={() =>
+                    setSelected((previous) => {
+                      const next = new Set(previous);
+                      next.delete(person.id);
+                      return next;
+                    })
+                  }
+                />
+              ))}
+            </ScrollView>
+          </View>
+        ) : chosen.length > 0 ? (
+          <Text
+            variant="footnote"
+            tone="secondary"
+            numberOfLines={1}
+            ellipsizeMode="middle"
+            style={styles.status}
+            accessibilityLabel={`With ${chosenSpoken}`}
+            testID="group-chosen"
+          >
+            {chosen.length <= 2
+              ? `With ${chosenSpoken}`
+              : `With ${chosen.slice(0, 2).join(', ')} and ${chosen.length - 2} more`}
+          </Text>
+        ) : null}
 
         {recipients.isPending ? (
           <Text variant="footnote" tone="tertiary" style={styles.status}>
@@ -268,7 +470,8 @@ export function GroupPicksSheet({ viewerId, medium, onClose }: GroupPicksSheetPr
                 return next;
               })
             }
-            pinned={{ name: 'You' }}
+            pinned={{ name: 'You', avatarUri: viewerAvatar }}
+            portraitRail={embedded && HONEY}
             max={6}
             searchPlaceholder="Search your friends"
             inline
@@ -276,7 +479,7 @@ export function GroupPicksSheet({ viewerId, medium, onClose }: GroupPicksSheetPr
         )}
         </ScrollView>
 
-      </Sheet>
+      </GroupFrame>
     );
   }
 
@@ -299,20 +502,38 @@ export function GroupPicksSheet({ viewerId, medium, onClose }: GroupPicksSheetPr
   ];
 
   return (
-    <Sheet
-      visible
+    <GroupFrame
+      page={page}
+      embedded={embedded}
+      containerProps={outside.containerProps}
       onClose={onClose}
-      label="Group Recommendations"
-      size="standard"
       // Dismiss-only from here: the picks are the content, and each row leads somewhere.
-      footer={<DismissFooter onPress={onClose} />}
+      // On a page, Change people goes back to choosing with the same people still chosen.
+      footer={
+        page ? (
+          <View style={styles.actions}>
+            <Button
+              label="Change people"
+              kind="secondary"
+              fit
+              onPress={() => {
+                setFiltering(false);
+                setConfirmed(null);
+              }}
+            />
+            {embedded ? null : <DismissFooter onPress={onClose} />}
+          </View>
+        ) : (
+          <DismissFooter onPress={onClose} />
+        )
+      }
     >
       <SheetHeader title="Group Recommendations" maxFontSizeMultiplier={HEADING_MAX_SCALE}>
         {/* The group, restated as names, so the list underneath has a visible subject.
             Labels rather than controls: the group is spent when the sheet closes. */}
         <View style={styles.members} accessibilityRole="text">
           {memberNames.map((name) => (
-            <View key={name} style={styles.memberChip}>
+            <View key={name} style={[styles.memberChip, HONEY && styles.memberChipFits]}>
               <Text variant="caption" tone="secondary">
                 {name}
               </Text>
@@ -335,22 +556,43 @@ export function GroupPicksSheet({ viewerId, medium, onClose }: GroupPicksSheetPr
         </View>
       ) : (
         <>
-          <View style={styles.countRow}>
+          <View
+            style={[styles.countRow, HONEY && styles.countRowWraps]}
+            testID="group-picks-count-row"
+          >
             <Text variant="footnote" tone="tertiary">
               {picks.length === 1 ? '1 pick' : `${picks.length} picks`}
             </Text>
-            <View style={styles.countChips}>
-              <FilterChip
-                icon="options-outline"
-                label={activeCount ? `Filters · ${activeCount}` : 'Filters'}
-                selected={activeCount > 0}
-                onPress={() => setFiltering(true)}
-              />
+            <View style={[styles.countChips, HONEY && styles.countChipsWrap]}>
+              {/* Its touches are the panel's own, so a second press closes it (P17-4). */}
+              <View onTouchStart={outside.onTouchInside}>
+                <FilterChip
+                  icon="options-outline"
+                  label={activeCount ? `Filters · ${activeCount}` : 'Filters'}
+                  selected={activeCount > 0}
+                  onPress={() => setFiltering((open) => (inlineFilters ? !open : true))}
+                />
+              </View>
               {isFiltered(filters) ? (
                 <FilterChip icon="close" label="Clear all" onPress={() => setFilters(emptyFilters())} />
               ) : null}
             </View>
           </View>
+
+          {inlineFilters && filtering ? (
+            <CollectionFilterSheet
+              inline
+              onTouchInside={outside.onTouchInside}
+              items={pool.map((pick) => pick.item)}
+              value={filters}
+              showBuckets={false}
+              onApply={(next) => {
+                setFilters(next);
+                setFiltering(false);
+              }}
+              onClose={() => setFiltering(false)}
+            />
+          ) : null}
 
           {pool.length === 0 ? (
             <View style={styles.status}>
@@ -372,7 +614,20 @@ export function GroupPicksSheet({ viewerId, medium, onClose }: GroupPicksSheetPr
               />
             </View>
           ) : (
-            <ScrollView style={styles.list} testID="group-picks-list">
+            <ScrollView
+              ref={listRef}
+              style={styles.list}
+              testID="group-picks-list"
+              scrollEventThrottle={64}
+              onScroll={(event) => {
+                scrollY.current = event.nativeEvent.contentOffset.y;
+              }}
+              onContentSizeChange={(_, height) => {
+                if (!scrollPending.current || height <= scrollY.current) return;
+                scrollPending.current = false;
+                listRef.current?.scrollTo({ y: scrollY.current, animated: false });
+              }}
+            >
               {!hasSharedSaves(picks) ? (
                 <Text variant="footnote" tone="tertiary" style={styles.quiet}>
                   Nobody has saved the same titles yet, so these come from everyone&apos;s
@@ -388,6 +643,7 @@ export function GroupPicksSheet({ viewerId, medium, onClose }: GroupPicksSheetPr
                     year={pick.item.year}
                     posterUri={posterUri(pick.item.posterPath, 'row')}
                     secondary={reasonFor(pick)}
+                    wrapDetails={page}
                     trailing={
                       <View style={styles.trailing}>
                         {/* The bingd. community score, or the same empty circle the
@@ -407,9 +663,11 @@ export function GroupPicksSheet({ viewerId, medium, onClose }: GroupPicksSheetPr
                           }
                           accessibilityState={{
                             selected: isSaved,
-                            disabled: busy === pick.item.mediaItemId,
+                            // Not yet known while the first read is out (L1l): not offered
+                            // as "Add" until the watchlist says it is not there.
+                            disabled: busy === pick.item.mediaItemId || watchlistUnread,
                           }}
-                          disabled={busy === pick.item.mediaItemId}
+                          disabled={busy === pick.item.mediaItemId || watchlistUnread}
                           hitSlop={theme.space[2]}
                           onPress={() => void toggleSave(pick)}
                         >
@@ -436,7 +694,7 @@ export function GroupPicksSheet({ viewerId, medium, onClose }: GroupPicksSheetPr
         </>
       )}
 
-      {filtering ? (
+      {filtering && !inlineFilters ? (
         <CollectionFilterSheet
           // The whole returned pool, pre-filter, so the options describe everything the
           // group could see rather than what the current narrowing left.
@@ -450,7 +708,59 @@ export function GroupPicksSheet({ viewerId, medium, onClose }: GroupPicksSheetPr
           onClose={() => setFiltering(false)}
         />
       ) : null}
-    </Sheet>
+    </GroupFrame>
+  );
+}
+
+/**
+ * The sheet the minimal layout has always used, or the body of the Group Picks route. One
+ * set of contents either way, so the two cannot drift in what they offer.
+ */
+function GroupFrame({
+  page,
+  embedded = false,
+  containerProps,
+  onClose,
+  footer,
+  children,
+}: {
+  page: boolean;
+  /** Inside the For You tab: no bottom inset, which the tab bar already stands on. */
+  embedded?: boolean;
+  /** The page's outside-touch listener for the inline filter panel, while it is open. */
+  containerProps?: ComponentProps<typeof View> | null;
+  onClose: () => void;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  const styles = useStyles();
+  const insets = useSafeAreaInsets();
+  if (!page) {
+    return (
+      <Sheet
+        visible
+        onClose={onClose}
+        label="Group Recommendations"
+        fullPage={HONEY}
+        size="standard"
+        footer={footer}
+      >
+        {children}
+      </Sheet>
+    );
+  }
+  return (
+    <View style={styles.page} testID="group-picks-page" {...containerProps}>
+      <View style={styles.pageBody}>{children}</View>
+      {footer ? (
+        <View
+          style={[styles.pageFooter, embedded ? styles.pageFooterInTab : { paddingBottom: insets.bottom }]}
+          testID="group-picks-page-footer"
+        >
+          {footer}
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -464,8 +774,9 @@ export function GroupPicksSheet({ viewerId, medium, onClose }: GroupPicksSheetPr
  */
 const HEADING_MAX_SCALE = 1.15;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   // Gives way first when the sheet's 90% runs out, so the action below always shows.
+  whoHeader: { padding: theme.layout.gutter, gap: theme.space[1] },
   choosing: { flexGrow: 0, flexShrink: 1 },
   members: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.space[2] },
   memberChip: {
@@ -482,6 +793,12 @@ const styles = StyleSheet.create({
     paddingBottom: theme.space[2],
   },
   countChips: { flexDirection: 'row', gap: theme.space[2] },
+  // L3l (new layout): at 320pt and large text the count, Filters · 3 and Clear all wrap onto
+  // further lines instead of running off the sheet; at regular sizes the row is unchanged.
+  countRowWraps: { flexWrap: 'wrap', rowGap: theme.space[2] },
+  countChipsWrap: { flexWrap: 'wrap', flexShrink: 1 },
+  // A long name wraps inside its chip rather than pushing the chip past the edge.
+  memberChipFits: { maxWidth: '100%' },
   // Shrinks to the room left above the Close footer; no fixed cap (it was 520).
   list: { flexShrink: 1 },
   quiet: { paddingHorizontal: theme.layout.gutter, paddingVertical: theme.space[2] },
@@ -491,4 +808,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.layout.gutter,
     paddingTop: theme.space[3],
   },
-});
+  selectedRow: {
+    paddingHorizontal: theme.layout.gutter,
+    paddingVertical: theme.space[2],
+    gap: theme.space[1],
+  },
+  selectedChips: { gap: theme.space[2] },
+  page: { flex: 1, backgroundColor: theme.surface.base },
+  pageBody: { flex: 1 },
+  pageFooterInTab: { paddingBottom: theme.space[2] },
+  pageFooter: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.border.hairline,
+    backgroundColor: theme.surface.base,
+  },
+}));

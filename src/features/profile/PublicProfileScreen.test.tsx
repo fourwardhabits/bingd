@@ -9,6 +9,12 @@ import { renderWithProviders } from '@/test-utils/render';
 // expo-router's require.context, which has no exclusion for test files. See
 // app-directory.test.ts.
 import PublicProfileScreen from '../../../app/u/[username]';
+import { HONEY } from '@/ui/tokens/wine';
+
+/** A profile heading as drawn: serif sentence case in the new layout (§68 A2), the label in the minimal one. */
+const asDrawn = (title: string) => (HONEY ? title : title.toUpperCase());
+const SHARE = HONEY ? 'Share profile' : 'Share Profile';
+const TV_SHOWS = 'TV Shows';
 
 const mockPush = jest.fn();
 const tableRows: Record<string, unknown[]> = {};
@@ -39,6 +45,14 @@ jest.mock('@/lib/supabase', () => ({
   supabase: {
     rpc: (name: string, args: Record<string, unknown>) => {
       mockRpcCalls.push({ name, args });
+      // An older server by default: without `public_reviews_v2` (20261218000100) the shelf
+      // reads `public_notes`, as the installed clients do. A test that sets it opts in.
+      if (name === 'public_reviews_v2' && !(name in mockRpcResults) && !mockRpcErrors[name]) {
+        return Promise.resolve({
+          data: null,
+          error: { code: 'PGRST202', message: 'no such function' },
+        });
+      }
       const error = mockRpcErrors[name] ?? null;
       return Promise.resolve({ data: error ? null : (mockRpcResults[name] ?? null), error });
     },
@@ -156,6 +170,12 @@ jest.mock('@/features/awards/ProfileAwards', () => {
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush }),
   useLocalSearchParams: () => ({ username: 'anna' }),
+  // The awards link is consumed through the screen's own navigation (C16).
+  useNavigation: () => ({
+    setParams: () => {},
+    addListener: () => () => {},
+    isFocused: () => true,
+  }),
   Stack: {
     Screen: ({ options }: { options?: { headerRight?: () => React.ReactNode } }) =>
       options?.headerRight?.() ?? null,
@@ -318,7 +338,7 @@ describe('what this person likes', () => {
     const view = await open();
 
     await waitFor(() => expect(view.getByLabelText('Movies: 25')).toBeTruthy());
-    expect(view.getByLabelText('TV Shows: 3')).toBeTruthy();
+    expect(view.getByLabelText(`${TV_SHOWS}: 3`)).toBeTruthy();
   });
 
   it('falls back to the ranked count rather than failing the profile', async () => {
@@ -697,6 +717,63 @@ describe('their notes', () => {
    * private word over the public thing and was the sharpest of the three names one
    * object had.
    */
+  describe('a review for each watch (B403R)', () => {
+    const a = {
+      ...note,
+      kind: 'title',
+      watch_event_id: 'w1',
+      watch_number: 1,
+      note: 'A: the ending',
+      has_spoilers: false,
+      score: 10,
+      helpful_count: 1,
+      viewer_helpful: false,
+      feed_event_id: 'post-1',
+    };
+    const b = {
+      ...a,
+      id: 'w2',
+      kind: 'watch',
+      watch_event_id: 'w2',
+      watch_number: 2,
+      note: 'B: kinder second time',
+      score: 9.1,
+      helpful_count: 0,
+      feed_event_id: 'post-2',
+      updated_at: '2026-12-18T00:00:00Z',
+    };
+
+    it('lists A and B from one author, each with its own text, B marked as the 2nd watch', async () => {
+      mockRpcResults.public_reviews_v2 = [b, a];
+      const view = await open();
+      await waitFor(() => expect(view.getByText('B: kinder second time')).toBeTruthy());
+      expect(view.getByText('A: the ending')).toBeTruthy();
+      expect(view.getByText('2nd watch')).toBeTruthy();
+      expect(mockRpcCalls.find((call) => call.name === 'public_reviews_v2')?.args).toEqual({
+        p_user_ids: ['anna-id'],
+        p_media_item_ids: null,
+        p_limit: 100,
+      });
+    });
+
+    it('reports B by its own watch id, and A by its review id', async () => {
+      mockRpcResults.public_reviews_v2 = [b, a];
+      const view = await open();
+      await waitFor(() => expect(view.getByText('B: kinder second time')).toBeTruthy());
+
+      await fireEvent.press(view.getByLabelText('Report this review of Inception, 2nd watch'));
+      await fireEvent.press(view.getByText('Sexual content'));
+      await waitFor(() =>
+        expect(mockRpcCalls.filter((call) => call.name === 'report')).toHaveLength(1),
+      );
+      expect(mockRpcCalls.find((call) => call.name === 'report')?.args).toMatchObject({
+        p_subject_type: 'review',
+        p_subject_id: 'w2',
+      });
+      expect(view.getByLabelText('Report this review of Inception')).toBeTruthy();
+    });
+  });
+
   it('heads the section Reviews, not Notes', async () => {
     mockRpcResults.public_notes = [note];
     const view = await open();
@@ -705,7 +782,7 @@ describe('their notes', () => {
     // accessible name, so both are asserted — the word somebody sees and the word
     // somebody hears.
     await waitFor(() => expect(view.getByLabelText('Reviews')).toBeTruthy());
-    expect(view.getByText('REVIEWS')).toBeTruthy();
+    expect(view.getByText(asDrawn('Reviews'))).toBeTruthy();
     expect(view.queryByLabelText('Notes')).toBeNull();
     expect(view.queryByText('NOTES')).toBeNull();
   });
@@ -730,14 +807,16 @@ describe('their notes', () => {
     expect(view.queryByText('He was dead the whole time.')).toBeNull();
   });
 
-  it('shows it once the viewer has watched that exact title', async () => {
+  it('masks it even once the viewer has watched that exact title', async () => {
+    // B1225: having seen the film is not having asked to read somebody else's spoiler.
     tableRows.user_media = [{ user_id: 'viewer', media_item_id: 'film-1' }];
     mockRpcResults.public_notes = [
       { ...note, note: 'He was dead the whole time.', has_spoilers: true },
     ];
     const view = await open();
 
-    await waitFor(() => expect(view.getByText('He was dead the whole time.')).toBeTruthy());
+    await waitFor(() => expect(view.getByText('Contains spoilers')).toBeTruthy());
+    expect(view.queryByText('He was dead the whole time.')).toBeNull();
   });
 
   it('asks for the subject’s notes, not the viewer’s', async () => {
@@ -783,6 +862,54 @@ describe('their notes', () => {
 
     await waitFor(() => expect(view.getAllByText('Contains spoilers').length).toBe(2));
     expect(view.queryByText('Everyone dies at the end.')).toBeNull();
+  });
+
+  it('opens the same review in recent activity once the viewer reveals it in Reviews', async () => {
+    // Two surfaces on one page, one review (B1225): the Reviews section and the activity
+    // row both read it by its `user_media.id`, so one tap opens both.
+    tableRows.feed_events = [
+      {
+        id: 'e1',
+        type: 'title_ranked',
+        actor_id: 'anna-id',
+        media_item_id: 'film-1',
+        created_at: '2026-08-15T00:00:00Z',
+        payload: { position: 1, category: 'movies', bucket: 'loved', score: 9.1 },
+        media_items: {
+          kind: 'movie',
+          title: 'Inception',
+          release_date: '2010-01-01',
+          poster_path: null,
+          genres: ['Drama'],
+          runtime_minutes: 148,
+          parent: null,
+        },
+        profiles: { username: 'anna', display_name: 'Anna', avatar_path: null },
+      },
+    ];
+    mockRpcResults.public_notes = [
+      { ...note, id: 'note-on-both', note: 'Cobb is still dreaming.', has_spoilers: true },
+    ];
+    const view = await open();
+    await waitFor(() => expect(view.getAllByLabelText(/Show the review\.$/)).toHaveLength(2));
+
+    await fireEvent.press(view.getAllByLabelText(/Show the review\.$/)[0]!);
+
+    expect(view.queryAllByLabelText(/Show the review\.$/)).toHaveLength(0);
+    expect(view.getAllByText('Cobb is still dreaming.').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('keeps a review open once the viewer has asked, the next time the page opens', async () => {
+    mockRpcResults.public_notes = [
+      { ...note, id: 'note-asked', note: 'Verbal was the one all along.', has_spoilers: true },
+    ];
+    const first = await open();
+    await fireEvent.press(await waitFor(() => first.getByLabelText(/Show the review\.$/)));
+    expect(first.getByText('Verbal was the one all along.')).toBeTruthy();
+
+    const again = await open();
+
+    await waitFor(() => expect(again.getByText('Verbal was the one all along.')).toBeTruthy());
   });
 
   it('does not let one season unmask another', async () => {
@@ -1244,7 +1371,7 @@ describe('sharing and awards on somebody else’s profile', () => {
     const view = await open();
 
     await waitFor(() => expect(view.getByText('@anna')).toBeTruthy());
-    expect(view.getByRole('button', { name: 'Share Profile' })).toBeTruthy();
+    expect(view.getByRole('button', { name: SHARE })).toBeTruthy();
     expect(view.queryByRole('button', { name: 'bingd Awards' })).toBeNull();
     expect(view.getByText('bingd AWARDS')).toBeTruthy();
     // But not Invite friends: an invitation is from the signed-in person, and this
@@ -1260,7 +1387,7 @@ describe('sharing and awards on somebody else’s profile', () => {
     const view = await open();
 
     await waitFor(() => expect(view.getByText('@anna')).toBeTruthy());
-    await fireEvent.press(view.getByRole('button', { name: 'Share Profile' }));
+    await fireEvent.press(view.getByRole('button', { name: SHARE }));
 
     await waitFor(() => expect(share).toHaveBeenCalled());
     expect(share).toHaveBeenCalledWith({
@@ -1297,7 +1424,7 @@ describe('sharing and awards on somebody else’s profile', () => {
     await waitFor(() => expect(view.getByText('This account is private')).toBeTruthy());
     expect(view.queryByRole('button', { name: 'See all' })).toBeNull();
     expect(view.queryByText('bingd AWARDS')).toBeNull();
-    expect(view.queryByRole('button', { name: 'Share Profile' })).toBeNull();
+    expect(view.queryByRole('button', { name: SHARE })).toBeNull();
   });
 });
 
@@ -1333,12 +1460,24 @@ describe('the shape of somebody else’s profile', () => {
     const view = await open();
     await waitFor(() => expect(view.getByText('Follow')).toBeTruthy());
 
+    if (HONEY) {
+      // §68 C, BI3: the relationship stays in the identity row, under the name and beside
+      // the photo at the right; Share is the text action under the stats.
+      const top = view.getByTestId('profile-identity-row');
+      expect(within(top).getByRole('button', { name: 'Follow' })).toBeTruthy();
+      const [lead, trail] = top.children as unknown as Parameters<typeof within>[0][];
+      expect(within(lead!).getByRole('button', { name: 'Follow' })).toBeTruthy();
+      expect(within(trail!).getByTestId('profile-avatar-ring')).toBeTruthy();
+      const actions = view.getByTestId('profile-actions-text');
+      expect(within(actions).getByRole('button', { name: SHARE })).toBeTruthy();
+      return;
+    }
     const row = view.getByTestId('profile-actions-compact');
     expect(StyleSheet.flatten(row.props.style)).toMatchObject({
       flexDirection: 'row',
       justifyContent: 'center',
     });
-    expect(within(row).getByRole('button', { name: 'Share Profile' })).toBeTruthy();
+    expect(within(row).getByRole('button', { name: SHARE })).toBeTruthy();
     expect(within(row).getByRole('button', { name: 'Follow' })).toBeTruthy();
   });
 
@@ -1350,9 +1489,11 @@ describe('the shape of somebody else’s profile', () => {
     // Share Profile leads, and the act that depends on who is looking takes the
     // trailing half.
     const controls = view
-      .getAllByText(/^(Share Profile|Follow)$/)
+      .getAllByText(/^(Share [Pp]rofile|Follow)$/)
       .map((node) => node.props.children);
-    expect(controls).toEqual(['Share Profile', 'Follow']);
+    // New layout (§68 C): the relationship beside the avatar, then Share under the stats,
+    // as Edit profile then Share profile on the owner's page.
+    expect(controls).toEqual(HONEY ? ['Follow', SHARE] : [SHARE, 'Follow']);
   });
 
   it('fills Follow in maroon while there is no relationship, a full 44pt target', async () => {
@@ -1376,10 +1517,13 @@ describe('the shape of somebody else’s profile', () => {
     const requested = StyleSheet.flatten(
       view.getByRole('button', { name: 'Requested' }).props.style,
     );
-    const share = StyleSheet.flatten(
-      view.getByRole('button', { name: 'Share Profile' }).props.style,
-    );
-    expect(requested.minHeight).toBe(share.minHeight);
+    const share = StyleSheet.flatten(view.getByRole('button', { name: SHARE }).props.style);
+    if (HONEY) {
+      // A text action now: a full 44pt target of its own, beside nothing.
+      expect(share.minHeight).toBe(theme.layout.minTapTarget);
+    } else {
+      expect(requested.minHeight).toBe(share.minHeight);
+    }
     expect(requested.flex).toBeUndefined();
   });
 
@@ -1387,12 +1531,12 @@ describe('the shape of somebody else’s profile', () => {
     // `/u/<your own handle>` resolves here, and there is no relationship to offer.
     mockViewer = { id: 'anna-id', username: 'anna', display_name: 'Anna' };
     const view = await open();
-    await waitFor(() =>
-      expect(view.getByRole('button', { name: 'Share Profile' })).toBeTruthy(),
-    );
+    await waitFor(() => expect(view.getByRole('button', { name: SHARE })).toBeTruthy());
 
     expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
-    expect(view.getByTestId('profile-actions-compact').children).toHaveLength(1);
+    expect(
+      view.getByTestId(HONEY ? 'profile-actions-text' : 'profile-actions-compact').children,
+    ).toHaveLength(1);
   });
 
   /**
@@ -1556,15 +1700,20 @@ describe('social links', () => {
  * same components, two sizes. "Profile headings serving the same purpose must match", so
  * every section here is asked for by its role and drawn in `sectionHeading`.
  */
-describe('the headings on somebody else\'s profile', () => {
+describe("the headings on somebody else's profile", () => {
   it('are section headings, the size the Profile tab draws', async () => {
     tableRows.rankings = [ranking('m1', 'Dune', 1)];
     const view = await open();
-    await waitFor(() => expect(view.getByText('TOP RANKED')).toBeTruthy());
+    await waitFor(() => expect(view.getByText(asDrawn('Top ranked'))).toBeTruthy());
 
-    const style = StyleSheet.flatten(view.getByText('TOP RANKED').props.style) as TextStyle;
-    expect(style.fontSize).toBe(theme.typography.sectionHeading.fontSize);
-    expect(style.letterSpacing).toBe(theme.typography.sectionHeading.letterSpacing);
+    const style = StyleSheet.flatten(
+      view.getByText(asDrawn('Top ranked')).props.style,
+    ) as TextStyle;
+    // The same heading as the Profile tab's: the serif in the new layout (§68 A2).
+    const token = HONEY ? theme.typography.title2 : theme.typography.sectionHeading;
+    expect(style.fontSize).toBe(token.fontSize);
+    // R4 (site v9): the study serif carries -0.44 of tracking; the minimal label its own.
+    expect(style.letterSpacing).toBe(token.letterSpacing);
   });
 });
 
@@ -1573,10 +1722,18 @@ describe('the profile card, on somebody else’s profile', () => {
   /** The owner's card with nothing owner-only in it (founder, release pass, 2026-11-07). */
   it('draws the same card, with Share and the relationship but no owner controls', async () => {
     const view = await open();
-    await waitFor(() => expect(view.getByText('Share Profile')).toBeTruthy());
-    const card = view.getByTestId('profile-card');
-    expect(StyleSheet.flatten(card.props.style).borderRadius).toBeGreaterThan(0);
-    expect(within(card).getByRole('button', { name: 'Follow' })).toBeTruthy();
+    await waitFor(() => expect(view.getByText(SHARE)).toBeTruthy());
+    if (HONEY) {
+      // §68 C: the owner's flat identity, with nothing owner-only in it.
+      expect(view.queryByTestId('profile-card')).toBeNull();
+      const top = view.getByTestId('profile-identity-row');
+      expect(within(top).getByRole('button', { name: 'Follow' })).toBeTruthy();
+      expect(view.queryByRole('button', { name: 'Edit profile' })).toBeNull();
+    } else {
+      const card = view.getByTestId('profile-card');
+      expect(StyleSheet.flatten(card.props.style).borderRadius).toBeGreaterThan(0);
+      expect(within(card).getByRole('button', { name: 'Follow' })).toBeTruthy();
+    }
     expect(view.queryByText('Invite friends')).toBeNull();
     expect(view.queryByText('Set a goal')).toBeNull();
   });

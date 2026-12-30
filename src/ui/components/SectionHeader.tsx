@@ -1,10 +1,12 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { theme } from '../tokens';
+import { theme, useTheme } from '../tokens';
+import { HONEY } from '../tokens/wine';
 import { Text } from './Text';
 
 export type SectionHeaderProps = {
   title: string;
+  pageTitle?: boolean;
   actionLabel?: string;
   /**
    * What a screen reader calls the action, when the visible label alone is ambiguous.
@@ -82,6 +84,23 @@ export type SectionHeaderProps = {
    * existing header is unchanged.
    */
   spacing?: boolean | { above?: SectionSpacingStep; below?: SectionSpacingStep };
+  /**
+   * **An editorial heading** (§68 A2, new layout only): sentence-case DM Serif Display at
+   * 22/28 in the page's primary ink — *Trending now*, *Recent activity* — the heading the
+   * Wine & Honey study draws over content. Actions, dates and scores stay Inter. The
+   * minimal layout keeps its uppercase label whatever this says.
+   */
+  editorial?: boolean;
+  /**
+   * The editorial heading's size: the Feed's 22/25.3 (`title2`), or Search's 21/23.1
+   * (`title3`, §68 site v9). New layout only.
+   */
+  editorialSize?: 'feed' | 'search';
+  /**
+   * **A fine rule after an editorial heading** (§68 site v9), filling what the row leaves
+   * between the title and its action or the row's end, and vanishing where it does not fit.
+   */
+  rule?: boolean;
 };
 
 /** A step of `theme.layout.section`, by name. */
@@ -131,7 +150,12 @@ export function SectionHeader({
   wrap = false,
   tight = false,
   spacing,
+  pageTitle = false,
+  editorial = false,
+  editorialSize = 'feed',
+  rule = false,
 }: SectionHeaderProps) {
+  const serif = HONEY && (editorial || pageTitle);
   return (
     <View
       style={[styles.row, wrap && styles.wrap, tight && styles.tight, sectionSpacing(spacing)]}
@@ -141,16 +165,33 @@ export function SectionHeader({
       accessibilityLabel={title}
     >
       <Text
-        variant={size === 'large' ? 'sectionHeading' : 'groupLabel'}
-        tone="action"
+        variant={
+          serif
+            ? editorialSize === 'search'
+              ? 'title3'
+              : 'title2'
+            : size === 'large'
+              ? 'sectionHeading'
+              : 'groupLabel'
+        }
+        heading={serif ? (pageTitle ? 'page' : 'section') : undefined}
+        tone={serif ? 'primary' : 'action'}
         // The token itself uppercases, so printing the title as given is not enough: the
         // style has to be undone as well, or the exception quietly does nothing.
-        style={exactCase ? styles.exactCase : undefined}
         // Only when asked: an explicit `undefined` would override the token's own ceiling.
         {...(maxScale !== undefined ? { maxFontSizeMultiplier: maxScale } : null)}
+        // An editorial heading wraps rather than shrinks (§68 A2: never shrink to fit).
+        style={
+          serif
+            ? [styles.exactCase, styles.editorial]
+            : exactCase
+              ? styles.exactCase
+              : undefined
+        }
       >
-        {exactCase ? title : title.toUpperCase()}
+        {exactCase || serif ? title : title.toUpperCase()}
       </Text>
+      {serif && rule ? <HeadingRule /> : null}
       {actionLabel && onPressAction ? (
         // The row is already 44pt tall; the control fills that height rather than
         // hugging one line of footnote, and the slop covers its narrow width. Nothing
@@ -160,7 +201,10 @@ export function SectionHeader({
           accessibilityLabel={actionAccessibilityLabel}
           onPress={onPressAction}
           hitSlop={tight ? TIGHT_SLOP : theme.space[2]}
-          style={tight ? undefined : styles.action}
+          // An editorial heading with no rule keeps 12pt from its action, so at large text
+          // it wraps before it reaches the label (U4 review: "Recent activity" ended 1.6pt
+          // from "See all" at 320 with 1.6x text). A drawn rule already brings its own 12pt.
+          style={[tight ? undefined : styles.action, serif && !rule && styles.actionApart]}
         >
           <Text variant="footnote" tone="action">
             {actionLabel}
@@ -168,6 +212,19 @@ export function SectionHeader({
         </Pressable>
       ) : null}
     </View>
+  );
+}
+
+/** The fine rule, in whatever surface the heading sits on (the page or the Wine shelf). */
+function HeadingRule() {
+  const live = useTheme();
+  return (
+    <View
+      style={[styles.rule, { backgroundColor: live.border.strong }]}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      testID="section-rule"
+    />
   );
 }
 
@@ -193,5 +250,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.layout.gutter,
   },
   action: { minHeight: theme.layout.minTapTarget, justifyContent: 'center' },
+  actionApart: { marginLeft: theme.space[3] },
   exactCase: { textTransform: 'none' },
+  editorial: { flexShrink: 1 },
+  rule: {
+    flex: 1,
+    minWidth: 0,
+    height: StyleSheet.hairlineWidth * 2,
+    marginLeft: theme.space[3],
+  },
 });

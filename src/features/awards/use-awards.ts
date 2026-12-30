@@ -61,6 +61,7 @@ import type {
 const MEDIA = [
   'kind',
   'title',
+  'parent_id',
   'season_number',
   'poster_path',
   'release_date',
@@ -101,6 +102,7 @@ export const FOLLOWS_SELECT =
 type MediaRow = {
   kind: string;
   title: string | null;
+  parent_id: string | null;
   season_number: number | null;
   poster_path: string | null;
   release_date: string | null;
@@ -166,6 +168,7 @@ function titleFrom(mediaItemId: string, media: MediaRow | null): WatchedTitle | 
     kind: media.kind,
     title: media.title ?? '',
     seriesTitle: meta.seriesTitle,
+    parentId: media.parent_id,
     seasonNumber: media.season_number ?? null,
     posterPath: media.poster_path ?? null,
     genres: meta.genres,
@@ -918,6 +921,13 @@ export type AwardsQuery = {
  */
 export function useAwards(viewerId: string, userId: string, options: { enabled?: boolean } = {}) {
   return useQuery({
+    ...awardFactsQuery(viewerId, userId),
+    enabled: (options.enabled ?? true) && Boolean(userId) && Boolean(viewerId),
+  });
+}
+
+export function awardFactsQuery(viewerId: string, userId: string) {
+  return {
     /**
      * Keyed by the viewer *and* the target, like every viewer-relative read
      * (`useRankedTitles` states the convention). What this query returns genuinely
@@ -928,7 +938,6 @@ export function useAwards(viewerId: string, userId: string, options: { enabled?:
      * "everything this viewer computed" — their own sheet and any they were looking at.
      */
     queryKey: ['awards', viewerId, userId],
-    enabled: (options.enabled ?? true) && Boolean(userId) && Boolean(viewerId),
     staleTime: 60_000,
     queryFn: async (): Promise<AwardsQuery> => {
       const facts = await readFacts(userId, viewerId === userId);
@@ -950,5 +959,5 @@ export function useAwards(viewerId: string, userId: string, options: { enabled?:
 
       return { facts, awards: awardsFor(facts) };
     },
-  });
+  };
 }

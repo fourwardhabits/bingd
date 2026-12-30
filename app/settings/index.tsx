@@ -17,7 +17,8 @@ import { env, isRelease, lane } from '@/lib/env';
 import { openLegal } from '@/lib/legal';
 import { openSupportEmail } from '@/lib/support';
 import { EDIT_ICON_NAME, Screen, SectionHeader, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 /**
  * Settings, as an information architecture rather than a single scroll.
@@ -40,6 +41,8 @@ import { theme } from '@/ui/tokens';
  * preferences screen are all unchanged; only the duplicate route is gone.
  */
 export default function SettingsScreen() {
+  const theme = useTheme();
+  const styles = useStyles();
   const router = useRouter();
   const profile = useCurrentProfile();
 
@@ -100,28 +103,9 @@ export default function SettingsScreen() {
               : undefined,
         }}
       />
-      {/* **Four named sections, and the first one had no name at all** (founder,
-          physical Android, 2026-09-05).
-
-          The screen was one unlabelled card, then Help & feedback under a heading, then
-          two more unlabelled cards. Everything but the middle section arrived at the same
-          visual weight with no statement of what it was, so the card holding Privacy
-          Policy looked exactly like the card holding Edit Profile and the reader had to
-          read every row to find out which was which. That is what "cluttered" was
-          describing — not the number of rows, which is small, but that nothing sorted
-          them.
-
-          So: **Account · Help & feedback · Legal · About**. Nothing was added, nothing
-          was removed, no destination changed, and every row does exactly what it did.
-
-          **Legal is demoted by position rather than by removal.** It sits second-to-last,
-          which is where somebody looking for it expects to find it and is out of the way
-          of everybody else. Both documents stay reachable in the app: the stores require
-          the privacy URL to be reachable, and a nested screen whose only content is two
-          links out would be a tap that buys nothing. */}
       <ScrollView contentContainerStyle={styles.page}>
         <View style={styles.section}>
-          <SectionHeader title="Account" size="large" />
+          <SectionHeader editorial title={HONEY ? 'Account settings' : 'Account'} size="large"  />
           <View style={[styles.group, styles.sectionGroup]}>
             <Row
               // The shared Edit glyph for a genuine edit (FU1113-B).
@@ -131,40 +115,21 @@ export default function SettingsScreen() {
               onPress={() => router.push('/settings/profile')}
             />
             <Row
-              icon="lock-closed-outline"
-              label="Privacy"
-              onPress={() => router.push('/settings/privacy')}
-            />
-            {/* **The inbox is not reachable from here, and that is the founder's
-                Preview correction.** There was a Notifications row above this one going
-                to `/settings/notifications`, and it was a second door to a room with a
-                door already: the bell in the Feed header opens the same
-                inbox, from the screens somebody is actually on when they wonder who
-                reacted. Two entry points to one inbox, one of them three taps deep inside
-                Settings, made the pair read as two different features.
-
-                The inbox itself, the bell, and this screen are all untouched. What is
-                gone is the redundant route to it.
-
-                This row stays, because it answers a different question. "Who is waiting
-                on me" is the inbox; "what should reach me at all" is this, and the second
-                is the one somebody opens Settings for. */}
-            <Row
               icon="notifications-outline"
               label="Notification Settings"
               onPress={() => router.push('/settings/notification-preferences')}
             />
-            {/* **Under Account rather than in a section of its own**, because importing a
-                history is something you do to your account, and a heading with one row
-                under it would announce the feature more loudly than a feature nobody is
-                required to use deserves.
-
-                Above Account & Data for the same reason Sign out is below it: this group
-                runs from the things people do often to the things they do once. */}
-            {/* **One row for every service, named by its marks** (founder spec 2026-11-10,
-                §7). "Import from", with the Letterboxd and IMDb logos where a detail would
-                sit, so the row says where history can come from without growing a row
-                per service. It opens the choice of service. */}
+            <Row
+              icon="lock-closed-outline"
+              label="Privacy"
+              last
+              onPress={() => router.push('/settings/privacy')}
+            />
+          </View>
+        </View>
+        <View style={styles.section}>
+          <SectionHeader editorial title="Data & access" size="large" />
+          <View style={[styles.group, styles.sectionGroup]}>
             <Row
               icon="download-outline"
               label="Import from"
@@ -177,22 +142,6 @@ export default function SettingsScreen() {
               label="Account & Data"
               onPress={() => router.push('/settings/account')}
             />
-            {/* **Sign out is in Account now, and the old separation is preserved rather
-                than undone.**
-
-                The founder's earlier correction was that signing out had been *inside*
-                Account & Data, next to permanent deletion — one is how you finish for the
-                day and the other cannot be undone, and putting them on the same screen
-                said they were the same kind of act. That reasoning is untouched: this is
-                a sibling row under a heading, not a control on the deletion screen, and
-                the two are still a tap apart rather than adjacent inside one destination.
-
-                What it stops being is a card of its own floating between Legal and About,
-                which is what made a heading necessary in the first place. Signing out is
-                an account action and it now sits with the other account actions.
-
-                It stays last in the group and keeps its ordinary treatment. Sign-out is
-                not destructive and must not be dressed as though it were. */}
             <Row icon="log-out-outline" label="Sign out" onPress={() => void leave()} last />
           </View>
         </View>
@@ -233,7 +182,7 @@ export default function SettingsScreen() {
             carries a version, a build number and a platform, and carries no account, no
             identifier and no address of the person sending it. */}
         <View style={styles.section}>
-          <SectionHeader title="Help & feedback" size="large" />
+          <SectionHeader editorial title="Help & feedback" size="large" />
           <View style={[styles.group, styles.sectionGroup]}>
             <Row
               icon="alert-circle-outline"
@@ -278,7 +227,7 @@ export default function SettingsScreen() {
             TMDB's notice, quoted in their words — and a legal document is not a
             credit. */}
         <View style={styles.section}>
-          <SectionHeader title="Legal" size="large" />
+          <SectionHeader editorial title="Legal" size="large" />
           <View style={[styles.group, styles.sectionGroup]}>
             <Row
               icon="lock-closed-outline"
@@ -348,6 +297,8 @@ function Row({
   accessibilityLabel?: string;
   onPress: () => void;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole={external ? 'link' : 'button'}
@@ -405,13 +356,14 @@ function Row({
 const TMDB_LOGO = require('../../assets/brand/tmdb-logo.svg');
 
 function About() {
+  const styles = useStyles();
   const openAttribution = () => {
     void Linking.openURL('https://www.themoviedb.org');
   };
 
   return (
     <View style={styles.block}>
-      <SectionHeader title="About" size="large" />
+      <SectionHeader editorial title="About" size="large" />
       <View style={styles.blockBody}>
         <Image
           source={TMDB_LOGO}
@@ -462,6 +414,7 @@ function About() {
  * production identity, nonproduction database — showed nothing but the version line.
  */
 function BuildDetails() {
+  const styles = useStyles();
   /**
    * Owned here rather than by a shared signal, and rendered here rather than at the root.
    *
@@ -521,7 +474,7 @@ function BuildDetails() {
     <View style={styles.block}>
       <View style={styles.blockBody}>
         <Text variant="caption" tone="tertiary">
-          bingd {version} ({build})
+          {lane==='preview' && HONEY ? 'Preview 29' : 'bingd '+version+' ('+build+')'}
         </Text>
 
         {/* Only where somebody is testing. PRD §23 keeps identifiers out of anything
@@ -536,11 +489,10 @@ function BuildDetails() {
         {!isRelease ? (
           <>
             <Text variant="caption" tone="tertiary">
-              {lane} · {Updates.channel ?? 'no channel'}
+              {lane==='preview' && HONEY ? 'App '+version+' · Build '+build+' · '+(Updates.channel??lane) : lane+' · '+(Updates.channel??'no channel')}
             </Text>
             <Text variant="caption" tone="tertiary">
-              runtime {short(Updates.runtimeVersion)} ·{' '}
-              {Updates.isEmbeddedLaunch ? 'embedded' : `update ${short(Updates.updateId)}`}
+              {Updates.isEmbeddedLaunch ? 'Embedded' : `Update ${short(Updates.updateId)}`} · Runtime {short(Updates.runtimeVersion)}
             </Text>
             {/* Which backend this build is talking to.
 
@@ -627,7 +579,7 @@ function short(value: string | null | undefined) {
   return value.length > 8 ? value.slice(0, 8) : value;
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   // The native back button's own box: 44pt, glyph against the leading edge.
   back: {
     minWidth: theme.layout.minTapTarget,
@@ -649,6 +601,7 @@ const styles = StyleSheet.create({
   sectionGroup: { marginTop: 0 },
   group: {
     marginTop: theme.space[3],
+    borderWidth:HONEY?StyleSheet.hairlineWidth:0,borderColor:theme.border.hairline,
     marginHorizontal: theme.layout.gutter,
     borderRadius: theme.radius.card,
     backgroundColor: theme.surface.raised,
@@ -679,4 +632,4 @@ const styles = StyleSheet.create({
   // TMDB's source aspect is 190.24:81.52, which contain-fit preserves inside this box.
   // Smaller than BrandMark's lg rendition, so the mark reads as a credit, not a co-brand.
   tmdbLogo: { width: 63, height: 27 },
-});
+}));

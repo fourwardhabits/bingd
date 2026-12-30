@@ -1,8 +1,10 @@
+import { watchLabel } from '@/features/feed/activity';
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { formatScore } from '@/features/collection/score';
+import { useSpoilerReveal } from '@/features/collection/spoiler-reveals';
 import { ReportSheet } from '@/features/moderation/ReportSheet';
 import {
   ReviewCard,
@@ -23,7 +25,8 @@ import {
   SkeletonRow,
   Text,
 } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 /**
  * **One invitation, for every reader** (founder, 2026-11-22). _Write a review_ is what the
@@ -125,6 +128,8 @@ export type TitleReviewsProps = {
    * draws no tabs of its own (founder QA, 2026-11-16). The title page's section is unchanged.
    */
   sortInHeader?: boolean;
+  /** Your own watch review's Edit: opens that watch (B403R). Absent, it offers none. */
+  onEditWatch?: (review: TitleReview) => void;
 };
 
 /**
@@ -169,6 +174,7 @@ export function TitleReviews({
   viewer,
   helpfulPendingId = null,
   sortInHeader = false,
+  onEditWatch,
 }: TitleReviewsProps) {
   // Which review's reason sheet is open, by `user_media.id`.
   const [reporting, setReporting] = useState<string | null>(null);
@@ -176,10 +182,32 @@ export function TitleReviews({
   // In the editorial tab your own review is drawn above, so it is not listed again. On the
   // original page it is listed, and first: the reader's own review leads, then everyone
   // else's in the order chosen (founder, 2026-11-22).
-  const others = reviews.filter((review) => review.userId !== viewerId);
+  // Only your title review is drawn above; your watch reviews are reviews like any other
+  // (B403R), so they stay in the list, yours first.
+  //
+  // The editorial list leaves your title review out only when it is actually drawn above
+  // (`ownReview`), the preview's own guard: with nothing above, leaving it out would drop a
+  // published review from both places. Your watch reviews are listed either way; private
+  // notes are never in `reviews` at all.
+  const others = reviews.filter((review) => !isPinnedOwn(review, viewerId));
+  /**
+   * P17, new layout: the full list pins the reader's *latest* public review, which may be a
+   * viewing's, and leaves out exactly that review: their other reviews stay listed.
+   */
+  const pinned = editorial && HONEY ? latestOwnReview(reviews, viewerId, ownReview) : null;
+  const pinnedRow = pinned && pinned !== 'title' ? pinned : null;
   const listed = editorial
-    ? others
-    : [...reviews.filter((review) => review.userId === viewerId), ...others];
+    ? HONEY
+      ? uniqueReviews(reviews).filter((review) =>
+          pinnedRow
+            ? reviewKey(review) !== reviewKey(pinnedRow)
+            : !ownReview || !isPinnedOwn(review, viewerId),
+        )
+      : reviews.filter((review) => !ownReview || !isPinnedOwn(review, viewerId))
+    : [...reviews.filter((review) => isPinnedOwn(review, viewerId)), ...others];
+  /** The title review, when a newer viewing is pinned and the list has no row for it yet. */
+  const titleUnlisted =
+    pinnedRow && ownReview && !reviews.some((review) => isPinnedOwn(review, viewerId));
   // The editorial sheet's four orders; the original page keeps its three, unchanged.
   const options = editorial
     ? EDITORIAL_SORT_OPTIONS.filter((option) => option.id !== 'rating' || ratingAvailable)
@@ -188,7 +216,50 @@ export function TitleReviews({
 
   return (
     <View style={styles.tab}>
-      {editorial ? (
+      {editorial && pinnedRow ? (
+        <View style={styles.compose}>
+          <Text variant="footnote" tone="secondary" testID="your-latest-review-label">
+            Your latest review
+          </Text>
+          <ReviewCard
+            testID="your-review"
+            review={toCard(pinnedRow, viewerId)}
+            avatar={
+              viewer
+                ? { uri: viewer.avatarUri, name: viewer.name }
+                : { uri: pinnedRow.avatarUri, name: pinnedRow.name }
+            }
+            handle={pinnedRow.username}
+            score={pinnedRow.score}
+            noun={noun}
+            collapsedLines={6}
+            onEdit={editOf(pinnedRow, onWrite, onEditWatch)}
+          />
+          {titleUnlisted && ownReview ? (
+            <ReviewCard
+              testID="your-title-review"
+              review={{
+                id: 'own',
+                username: viewer?.name ?? 'You',
+                date: formatReviewDate(ownReview.updatedAt),
+                text: ownReview.text,
+                spoilers: ownReview.hasSpoilers,
+                helpfulCount: ownReview.helpfulCount,
+                viewerHelpful: false,
+                isOwn: true,
+              }}
+              avatar={viewer ? { uri: viewer.avatarUri, name: viewer.name } : null}
+              score={ownReview.score}
+              onEdit={onWrite}
+              collapsedLines={6}
+              noun={noun}
+            />
+          ) : null}
+          {ownReview || reviews.some((review) => isPinnedOwn(review, viewerId)) ? null : (
+            <WriteReviewAction onWrite={onWrite} />
+          )}
+        </View>
+      ) : editorial ? (
         <View style={styles.compose}>
           {ownReview ? (
             <ReviewCard
@@ -260,7 +331,9 @@ export function TitleReviews({
           <ReviewsFailed onRetry={onRetry} />
         </View>
       ) : listed.length === 0 ? (
-        sort === 'following' ? (
+        // Your latest watch review and your title review are both drawn above: "Yours is
+        // the only review" would contradict the two cards over it, so nothing is said.
+        editorial && titleUnlisted && sort !== 'following' ? null : sort === 'following' ? (
           <EmptyState
             kind="nothingYet"
             compact
@@ -271,9 +344,11 @@ export function TitleReviews({
           <EmptyState
             kind="nothingYet"
             compact
-            title={editorial && ownReview ? 'No other reviews yet' : 'No reviews yet'}
+            title={
+              editorial && (ownReview || pinnedRow) ? 'No other reviews yet' : 'No reviews yet'
+            }
             body={
-              editorial && ownReview
+              editorial && (ownReview || pinnedRow)
                 ? `Yours is the only review of this ${noun} so far.`
                 : firstReviewLine(noun)
             }
@@ -285,7 +360,7 @@ export function TitleReviews({
             const own = review.userId === viewerId;
             return (
               <ReviewCard
-                key={`${review.userId}-${review.updatedAt}`}
+                key={(review.kind ?? 'title') + ':' + review.id}
                 review={toCard(review, viewerId)}
                 avatar={{ uri: review.avatarUri, name: review.name }}
                 handle={review.username}
@@ -296,7 +371,7 @@ export function TitleReviews({
                 noun={noun}
                 collapsedLines={6}
                 onPressAuthor={() => onPressAuthor(review.username)}
-                onEdit={own ? onWrite : undefined}
+                onEdit={own ? editOf(review, onWrite, onEditWatch) : undefined}
                 onToggleHelpful={own ? undefined : () => onToggleHelpful(review)}
                 helpfulPending={helpfulPendingId === review.id}
                 onReport={own ? undefined : () => setReporting(review.id)}
@@ -380,11 +455,26 @@ export function ReviewsPreview({
   viewer,
   helpfulPendingId = null,
 }: ReviewsPreviewProps) {
-  // Your published review shows whether or not you ranked it (QA1114-REVIEWS §2).
-  const showOwn = Boolean(ownReview);
-  const others = reviews
-    .filter((review) => review.userId !== viewerId)
-    .slice(0, REVIEWS_PREVIEW_COUNT - (showOwn ? 1 : 0));
+  /**
+   * **P17, new layout: up to two, in the list's own order, nothing pinned** (owner review).
+   * The reader's latest review is pinned only in the full list; here their reviews are
+   * among everyone's, each viewing its own, and an identical row is drawn once.
+   */
+  const pool = HONEY ? uniqueReviews(reviews) : reviews;
+  // Your published review shows whether or not you ranked it (QA1114-REVIEWS §2). In the
+  // original layout it leads. In the new one it is never pinned: it is in the list's order
+  // when the list has its row, and otherwise (a review just published, a list a beat behind)
+  // it is appended after the rows there are, when a card is left, so it never vanishes and
+  // never displaces anybody's review.
+  const titleListed = pool.some((review) => isPinnedOwn(review, viewerId));
+  const showOwn =
+    Boolean(ownReview) && (!HONEY || (!titleListed && pool.length < REVIEWS_PREVIEW_COUNT));
+  // Your watch reviews are listed like anyone's (B403R); only the title review is pinned.
+  const others = HONEY
+    ? pool.slice(0, REVIEWS_PREVIEW_COUNT)
+    : pool
+        .filter((review) => !showOwn || !isPinnedOwn(review, viewerId))
+        .slice(0, REVIEWS_PREVIEW_COUNT - (showOwn ? 1 : 0));
 
   if (loading && !showOwn) {
     return (
@@ -394,56 +484,47 @@ export function ReviewsPreview({
     );
   }
 
+  const ownCard =
+    showOwn && ownReview ? (
+      <ReviewCard
+        testID="your-review"
+        review={{
+          id: 'own',
+          username: viewer?.name ?? 'You',
+          date: formatReviewDate(ownReview.updatedAt),
+          text: ownReview.text,
+          spoilers: ownReview.hasSpoilers,
+          helpfulCount: ownReview.helpfulCount,
+          viewerHelpful: false,
+          isOwn: true,
+        }}
+        avatar={viewer ? { uri: viewer.avatarUri, name: viewer.name } : null}
+        score={ownReview.score}
+        onEdit={onWrite}
+        collapsedLines={3}
+        noun={noun}
+      />
+    ) : null;
+
   return (
     <View style={styles.preview} testID="reviews-preview">
-      {showOwn && ownReview ? (
-        <ReviewCard
-          testID="your-review"
-          review={{
-            id: 'own',
-            username: viewer?.name ?? 'You',
-            date: formatReviewDate(ownReview.updatedAt),
-            text: ownReview.text,
-            spoilers: ownReview.hasSpoilers,
-            helpfulCount: ownReview.helpfulCount,
-            viewerHelpful: false,
-            isOwn: true,
-          }}
-          avatar={viewer ? { uri: viewer.avatarUri, name: viewer.name } : null}
-          score={ownReview.score}
-          onEdit={onWrite}
-          collapsedLines={3}
-          noun={noun}
-        />
-      ) : null}
+      {HONEY ? null : ownCard}
 
       {others.map((review) => (
-        <ReviewCard
-          key={review.id}
-          testID="review-preview"
-          review={toCard(review, viewerId)}
-          avatar={{ uri: review.avatarUri, name: review.name }}
-          score={review.score}
+        <PreviewReview
+          key={(review.kind ?? 'title') + ':' + review.id}
+          review={review}
+          viewerId={viewerId}
           masked={maskedFor(review)}
           noun={noun}
-          collapsedLines={3}
-          // The text opens the sheet, where a clamped review reads in full. One spoken
-          // summary for the opinion; a masked review says so and never its words.
-          onPressBody={onSeeAll}
-          bodyAccessibilityLabel={[
-            review.name,
-            review.score !== null ? `${formatScore(review.score)} out of 10` : null,
-            maskedFor(review) ? 'Contains spoilers' : review.text,
-          ]
-            .filter(Boolean)
-            .join('. ')}
-          bodyAccessibilityHint="Opens all reviews"
-          // Its own control, outside the text's press, so a tap marks the review rather
-          // than opening the sheet.
-          onToggleHelpful={onToggleHelpful ? () => onToggleHelpful(review) : undefined}
+          onSeeAll={onSeeAll}
+          onToggleHelpful={onToggleHelpful}
           helpfulPending={helpfulPendingId === review.id}
         />
       ))}
+
+      {/* New layout: after the list's own rows, never ahead of them. */}
+      {HONEY ? ownCard : null}
 
       {failed && others.length === 0 ? <ReviewsFailed onRetry={onRetry} /> : null}
 
@@ -473,6 +554,7 @@ export function ReviewsPreview({
 
 /** The compact *Write a review*: the shared Edit glyph and the action's words. */
 function WriteReviewAction({ onWrite }: { onWrite: () => void }) {
+  const theme = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
@@ -496,6 +578,7 @@ function WriteReviewAction({ onWrite }: { onWrite: () => void }) {
 
 /** A read that failed with nothing cached: said, with the way to ask again. */
 function ReviewsFailed({ onRetry }: { onRetry?: () => void }) {
+  const theme = useTheme();
   return (
     <View style={styles.previewEmpty} testID="reviews-preview-failed">
       <Text variant="footnote" tone="secondary">
@@ -519,16 +602,152 @@ function ReviewsFailed({ onRetry }: { onRetry?: () => void }) {
   );
 }
 
-/** A `title_reviews_v2` row as the card reads it. */
+/** Your title review is the one drawn above the list; a watch review never is. */
+const isPinnedOwn = (review: TitleReview, viewerId: string) =>
+  review.userId === viewerId && (review.kind ?? 'title') === 'title';
+
+/** A review's identity: its kind and its row. Two entries are one review only when both match. */
+export const reviewKey = (review: Pick<TitleReview, 'id' | 'kind'>) =>
+  `${review.kind ?? 'title'}:${review.id}`;
+
+/**
+ * **Identical reviews once, and nothing else merged** (P17). A row the two reads both carry
+ * is drawn once; one author's reviews of separate viewings are separate reviews, each its
+ * own score, Helpful and count, and are never folded into one.
+ */
+export function uniqueReviews(reviews: TitleReview[]): TitleReview[] {
+  const seen = new Set<string>();
+  return reviews.filter((review) => {
+    const key = reviewKey(review);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
+ * **How many reviews the list is known to hold** (P17, new layout): distinct reviews by kind
+ * and row, plus the reader's public title review when it is known and the list has no row
+ * for it yet, which is a card both the preview and the full list draw. The caller still
+ * takes the larger of this and the server's count.
+ */
+export function knownReviewCount(
+  reviews: TitleReview[],
+  viewerId: string,
+  ownTitleReview: boolean,
+): number {
+  const distinct = uniqueReviews(reviews);
+  const unlisted = ownTitleReview && !distinct.some((review) => isPinnedOwn(review, viewerId));
+  return distinct.length + (unlisted ? 1 : 0);
+}
+
+const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0);
+
+/**
+ * **The reader's latest public review, pinned in the full list only** (P17, owner review).
+ *
+ * Among their title review (`ownReview`, from their own row, the freshest copy) and each of
+ * their shared watch reviews in `reviews`, the most recently written. `'title'` pins the
+ * title review's card; a row pins that viewing's review. A private note is never a
+ * candidate: neither source can carry one.
+ */
+export function latestOwnReview(
+  reviews: TitleReview[],
+  viewerId: string,
+  ownReview: { updatedAt: string | null } | null,
+): 'title' | TitleReview | null {
+  let best: 'title' | TitleReview | null = ownReview ? 'title' : null;
+  let bestAt = ownReview ? time(ownReview.updatedAt) : -1;
+  for (const review of reviews) {
+    if (review.userId !== viewerId) continue;
+    // The title review's own row is the same review as `ownReview`, its staler copy.
+    if ((review.kind ?? 'title') === 'title' && ownReview) continue;
+    const at = time(review.updatedAt);
+    // Newest wins; on a tie the one already chosen (the title review, or the server's first).
+    if (best === null || at > bestAt) {
+      best = review;
+      bestAt = at;
+    }
+  }
+  return best;
+}
+
+/** Your own review's Edit: the title's composer, or that watch's editor (B403R). */
+/**
+ * **One review in the preview** (B1225 WX2), its own component so it can know, as the note
+ * inside it does, whether this reader has opened these words. The spoken summary then reads
+ * like the screen: the words once revealed (here, on another surface, before a restart),
+ * "Contains spoilers" until then, and never the words before.
+ */
+function PreviewReview({
+  review,
+  viewerId,
+  masked,
+  noun,
+  onSeeAll,
+  onToggleHelpful,
+  helpfulPending,
+}: {
+  review: TitleReview;
+  viewerId: string;
+  masked: boolean;
+  noun: string;
+  onSeeAll: () => void;
+  onToggleHelpful?: (review: TitleReview) => void;
+  helpfulPending: boolean;
+}) {
+  const card = toCard(review, viewerId);
+  const spoiler = useSpoilerReveal(card.identity, review.text, masked);
+  const hidden = masked && !spoiler.revealed;
+  return (
+    <ReviewCard
+      testID="review-preview"
+      review={card}
+      avatar={{ uri: review.avatarUri, name: review.name }}
+      score={review.score}
+      masked={masked}
+      noun={noun}
+      collapsedLines={3}
+      // The text opens the sheet, where a clamped review reads in full. One spoken
+      // summary for the opinion; a masked review says so and never its words.
+      onPressBody={onSeeAll}
+      bodyAccessibilityLabel={[
+        review.name,
+        review.score !== null ? `${formatScore(review.score)} out of 10` : null,
+        hidden ? 'Contains spoilers' : review.text,
+      ]
+        .filter(Boolean)
+        .join('. ')}
+      bodyAccessibilityHint="Opens all reviews"
+      // Its own control, outside the text's press, so a tap marks the review rather
+      // than opening the sheet.
+      onToggleHelpful={onToggleHelpful ? () => onToggleHelpful(review) : undefined}
+      helpfulPending={helpfulPending}
+    />
+  );
+}
+
+const editOf = (
+  review: TitleReview,
+  onWrite: () => void,
+  onEditWatch: ((review: TitleReview) => void) | undefined,
+) =>
+  review.kind === 'watch' ? (onEditWatch ? () => onEditWatch(review) : undefined) : onWrite;
+
+/** A review row as the card reads it; a later watch's review says which watch. */
 const toCard = (review: TitleReview, viewerId: string): ReviewCardReview => ({
   id: review.id,
   username: review.name,
-  date: formatReviewDate(review.updatedAt),
+  date: [watchLabel(review.watchNumber), formatReviewDate(review.updatedAt)]
+    .filter(Boolean)
+    .join(' · '),
   text: review.text,
   spoilers: review.hasSpoilers,
   helpfulCount: review.helpfulCount,
   viewerHelpful: review.viewerHelpful,
   isOwn: review.userId === viewerId,
+  // `user_media.id` or `watch_events.id`: the same review wherever it is drawn (B1225).
+  identity: { viewerId, kind: 'review', id: review.id },
 });
 
 /**
@@ -703,6 +922,7 @@ export function ReviewsSheetHeader({
   ratingAvailable: boolean;
   onChange: (next: ReviewOrder) => void;
 }) {
+  const theme = useTheme();
   const [open, setOpen] = useState(false);
   const following = order === 'following';
   const quiet = total <= 1 && order === 'top_desc';
@@ -801,6 +1021,7 @@ function MenuRow({
   selected: boolean;
   onPress: () => void;
 }) {
+  const theme = useTheme();
   return (
     <Pressable
       accessibilityRole="radio"

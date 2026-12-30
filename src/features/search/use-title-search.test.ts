@@ -334,6 +334,120 @@ describe('useTitleSearch reaching past the local catalogue', () => {
     expect(result.current.results).toHaveLength(1);
   });
 
+  /**
+   * **A confirmed match leads, once, with what matched** (B403Q). The adapter found MAD
+   * through the typed language; the local pass, answering first, had it too, unmarked and
+   * behind a prefix match. The marked copy goes first and the local copy is not shown again.
+   */
+  it('puts a row the adapter confirmed ahead of the local rows, once, keeping its match', async () => {
+    mockRpc.mockResolvedValue({ data: [localRow('madness', 'Madness'), localRow('mad-te', 'MAD')], error: null });
+    mockSearchProvider.mockResolvedValue([
+      { ...remoteRow('mad-te', 'MAD'), match: { language: 'te' } },
+      remoteRow('mad-2016', 'Mad'),
+    ]);
+
+    const { result } = await renderHook(() => useTitleSearch('mad telugu'));
+    await settle();
+
+    await waitFor(() => expect(result.current.results.map((row) => row.id)).toEqual(['mad-te', 'madness', 'mad-2016']));
+    expect(result.current.results[0]?.match).toEqual({ language: 'te' });
+  });
+
+  it('keeps the usual order when nothing was confirmed', async () => {
+    mockRpc.mockResolvedValue({ data: [localRow('madness', 'Madness'), localRow('mad-te', 'MAD')], error: null });
+    mockSearchProvider.mockResolvedValue([remoteRow('mad-te', 'MAD'), remoteRow('mad-2016', 'Mad')]);
+
+    const { result } = await renderHook(() => useTitleSearch('mad telugu'));
+    await settle();
+
+    await waitFor(() => expect(result.current.results.map((row) => row.id)).toEqual(['madness', 'mad-te', 'mad-2016']));
+  });
+
+  /**
+   * **A title and a year** (B1225). "MAD 2023" has no cue — a year is on every row — and a
+   * warm local row holding all the words led it. The title of that name from that year
+   * leads instead; several of them keep their order, and nothing else moves.
+   */
+  it('puts the title of that name from the typed year first, ahead of a warm local row', async () => {
+    const pirette = { ...localRow('pirette', 'François Pirette : Mad In Belgium 2023'), release_date: '2023-03-01' };
+    mockRpc.mockResolvedValue({ data: [pirette], error: null });
+    mockSearchProvider.mockResolvedValue([
+      { ...remoteRow('pirette', 'François Pirette : Mad In Belgium 2023'), release_date: '2023-03-01' },
+      { ...remoteRow('mad-2016', 'MAD'), release_date: '2016-05-01' },
+      { ...remoteRow('mad-2023', 'MAD'), release_date: '2023-09-29' },
+    ]);
+
+    const { result } = await renderHook(() => useTitleSearch('MAD 2023'));
+    await settle();
+
+    await waitFor(() =>
+      expect(result.current.results.map((row) => row.id)).toEqual(['mad-2023', 'pirette', 'mad-2016']),
+    );
+  });
+
+  it('keeps several titles of that name from that year in their order', async () => {
+    mockSearchProvider.mockResolvedValue([
+      { ...remoteRow('mad-love', 'MAD Love'), release_date: '2023-02-01' },
+      { ...remoteRow('mad-a', 'MAD'), release_date: '2023-01-01' },
+      { ...remoteRow('mad-2016', 'MAD'), release_date: '2016-05-01' },
+      { ...remoteRow('mad-b', 'MAD'), release_date: '2023-11-01' },
+    ]);
+
+    const { result } = await renderHook(() => useTitleSearch('MAD (2023)'));
+    await settle();
+
+    await waitFor(() =>
+      expect(result.current.results.map((row) => row.id)).toEqual(['mad-a', 'mad-b', 'mad-love', 'mad-2016']),
+    );
+  });
+
+  // Preservation: a title that itself ends in a year is still the exact one.
+  it('still leads with a title that is the whole query, year and all', async () => {
+    mockSearchProvider.mockResolvedValue([
+      { ...remoteRow('br-1982', 'Blade Runner'), release_date: '1982-06-25' },
+      { ...remoteRow('br-2049', 'Blade Runner 2049'), release_date: '2017-10-06' },
+    ]);
+
+    const { result } = await renderHook(() => useTitleSearch('Blade Runner 2049'));
+    await settle();
+
+    await waitFor(() => expect(result.current.results.map((row) => row.id)).toEqual(['br-2049', 'br-1982']));
+  });
+
+  /**
+   * **Page 1 answers only the query on screen** (B1225), as later pages do. In the window
+   * between the local debounce and the provider's, the provider key still names the previous
+   * query; its confirmed rows, with their cues, must not lead this one's list.
+   */
+  it('lets no previous query’s confirmed rows lead while the provider is still on its way', async () => {
+    mockRpc.mockImplementation((_fn: string, args: { p_query: string }) =>
+      Promise.resolve({
+        data:
+          args.p_query === 'mad telugu'
+            ? [localRow('madness', 'Madness'), localRow('mad-te', 'MAD')]
+            : [localRow('madness', 'Madness'), localRow('mad-ta', 'MAD')],
+        error: null,
+      }),
+    );
+    mockSearchProvider.mockImplementation((q: string) =>
+      q === 'mad telugu'
+        ? Promise.resolve([{ ...remoteRow('mad-te', 'MAD'), match: { language: 'te' } }])
+        : new Promise(() => {}),
+    );
+    const { result, rerender } = await renderHook<ReturnType<typeof useTitleSearch>, { q: string }>(
+      ({ q }) => useTitleSearch(q),
+      { initialProps: { q: 'mad telugu' } },
+    );
+    await settle();
+    await waitFor(() => expect(result.current.results[0]?.match).toEqual({ language: 'te' }));
+
+    await rerender({ q: 'mad tamil' });
+    // Past the local debounce, short of the provider's.
+    await wait(400);
+    await waitFor(() => expect(result.current.results.map((row) => row.id)).toEqual(['madness', 'mad-ta']));
+    expect(result.current.results.some((row) => row.match?.language === 'te')).toBe(false);
+  });
+
   it('reports a rate limit without throwing away the local results', async () => {
     mockRpc.mockResolvedValue({ data: [localRow('local-1', 'Dune')], error: null });
     mockSearchProvider.mockRejectedValue(new AdapterError('BG429', 'slow down'));
@@ -404,13 +518,15 @@ describe('useTitleSearch reaching past the local catalogue', () => {
     expect(mockSearchProvider.mock.calls).toEqual([['network', 20, 1]]);
   });
 
-  it('spends nothing on the provider when the screen draws no titles', async () => {
+  it('spends nothing on either pass when the screen draws no titles', async () => {
     const { result } = await renderHook(() => useTitleSearch('leonardo', { wide: false }));
     await wait(1000);
 
-    // The local pass still runs: it is a table read, and switching back to All uses it.
-    expect(mockRpc).toHaveBeenCalled();
+    // Neither pass: Users and Cast draw no title (B403Q). Back on All the query is asked for.
+    expect(mockRpc).not.toHaveBeenCalled();
     expect(mockSearchProvider).not.toHaveBeenCalled();
+    // Still not idle, so the chips stay on screen.
+    expect(result.current.idle).toBe(false);
     expect(result.current.providerFailed).toBe(false);
     expect(result.current.providerRateLimited).toBe(false);
   });
@@ -539,5 +655,74 @@ describe('yearOf', () => {
   it('takes the year from a date and nothing from null', () => {
     expect(yearOf('2010-07-08')).toBe(2010);
     expect(yearOf(null)).toBeNull();
+  });
+});
+
+describe('abbreviated title searches', () => {
+  const old = { ...localRow('tv-movie', 'Dr. Strange'), release_date: '1978-09-06' };
+  const unrelated = localRow('strangelove', 'Dr. Strangelove');
+  const film = { ...localRow('film', 'Doctor Strange'), release_date: '2016-10-25' };
+  const sequel = localRow('sequel', 'Doctor Strange in the Multiverse of Madness');
+
+  it.each(['dr strang', 'Dr. Strange', 'dr strange', 'Doctor Strange', 'DR.STRANGE'])(
+    'includes both franchise films in the All preview and keeps the 1978 original for %s',
+    async (input) => {
+      mockRpc.mockImplementation((_, { p_query }) =>
+        Promise.resolve({
+          data: p_query.startsWith('doctor ') ? [sequel, film] : [unrelated, old],
+          error: null,
+        }),
+      );
+      const { result } = await renderHook(() => useTitleSearch(input));
+      await waitFor(() => expect(result.current.results).toHaveLength(4));
+      const ids = result.current.results.map((row) => row.id);
+      expect(ids[0]).toBe('film');
+      expect(ids.slice(0, 3)).toEqual(expect.arrayContaining(['sequel', 'tv-movie']));
+      expect(mockSearchProvider).toHaveBeenCalledTimes(1);
+      expect(mockSearchProvider.mock.calls[0][0]).toMatch(/^doctor strang(e)?$/);
+    },
+  );
+
+  it('requests the full spelling when the local catalogue only has the older movie', async () => {
+    mockRpc.mockResolvedValue({ data: [old], error: null });
+    mockSearchProvider.mockResolvedValue([remoteRow('film', 'Doctor Strange'), sequel]);
+    const { result } = await renderHook(() => useTitleSearch('dr strange'));
+    await waitFor(() => expect(result.current.results).toHaveLength(3));
+    expect(result.current.results[0]?.id).toBe('film');
+    expect(mockSearchProvider).toHaveBeenCalledWith('doctor strange', 20, 1);
+  });
+
+  it('keeps the literal result when only the alternate lookup fails', async () => {
+    mockRpc.mockResolvedValueOnce({ data: [old], error: null });
+    mockRpc.mockResolvedValueOnce({ data: null, error: new Error('offline') });
+    const { result } = await renderHook(() => useTitleSearch('dr strange 1978'));
+    await waitFor(() => expect(result.current.results[0]?.id).toBe('tv-movie'));
+    expect(mockSearchProvider).toHaveBeenCalledWith('dr strange 1978', 20, 1);
+  });
+
+  it('skips both spellings in people-only searches', async () => {
+    await renderHook(() => useTitleSearch('Dr. Strange', { wide: false }));
+    expect(mockRpc).not.toHaveBeenCalled();
+    expect(mockSearchProvider).not.toHaveBeenCalled();
+  });
+
+  it('honors a specific year across short and full spellings', async () => {
+    mockRpc.mockResolvedValue({ data: [film, old], error: null });
+    const { result } = await renderHook(() => useTitleSearch('Doctor Strange (1978)'));
+    await waitFor(() => expect(result.current.results[0]?.id).toBe('tv-movie'));
+    expect(mockSearchProvider).toHaveBeenCalledWith('doctor strange (1978)', 20, 1);
+  });
+
+  it.each([
+    ['Dr. Strangelove', 'doctor strangelove'],
+    ['Mr. Fox', 'mister fox'],
+    ['mrs doubtfire', 'missus doubtfire'],
+    ['st vincent', 'saint vincent'],
+    ['Professor X', 'prof x'],
+  ])('adds a local alternate without changing the provider title for %s', async (input, other) => {
+    await renderHook(() => useTitleSearch(input));
+    expect(mockRpc).toHaveBeenCalledWith('search_titles', { p_query: other, p_limit: 25 });
+    expect(mockSearchProvider).toHaveBeenCalledWith(input.toLowerCase(), 20, 1);
+    expect(mockSearchProvider).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,8 +1,8 @@
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Modal, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { seasonListIsStale, useSeasonEnrichment } from '@/features/title/use-enrichment';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 import { EmptyState, Poster, Text } from '@/ui/components';
 import { posterUri } from '@/lib/images';
 
@@ -28,6 +28,7 @@ export type SeasonPickerProps = {
  * rather than failing with an error the user did nothing to deserve.
  */
 export function SeasonPicker({ series, onClose, onPick }: SeasonPickerProps) {
+  const styles = useStyles();
   const { data: seasons = [], isPending, isError, isFetched } = useSeasons(series?.id ?? null);
 
   // A series found through search has no season rows yet, and this is the first
@@ -56,7 +57,7 @@ export function SeasonPicker({ series, onClose, onPick }: SeasonPickerProps) {
       <SafeAreaView style={styles.sheet} edges={['top', 'bottom', 'left', 'right']}>
         <View style={styles.header}>
           <View style={styles.headerText}>
-            <Text variant="title2" numberOfLines={2}>
+            <Text variant="title2" heading="media" numberOfLines={2}>
               {series.title}
             </Text>
             <Text variant="footnote" tone="tertiary">
@@ -131,7 +132,7 @@ export function SeasonPicker({ series, onClose, onPick }: SeasonPickerProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   sheet: { flex: 1, backgroundColor: theme.surface.base },
   header: {
     flexDirection: 'row',
@@ -151,4 +152,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.layout.gutter,
   },
   rowText: { flex: 1, gap: theme.space[1] },
-});
+}));

@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { StyleSheet, View } from 'react-native';
 
-import { theme } from '../tokens';
+import { theme, createThemedStyles } from '../tokens';
 
 export type BackdropProps = {
   uri?: string | null;
@@ -9,6 +9,7 @@ export type BackdropProps = {
 };
 
 export function Backdrop({ uri, scrim = false }: BackdropProps) {
+  const styles = useStyles();
   if (!uri) return null;
 
   return (
@@ -20,7 +21,7 @@ export function Backdrop({ uri, scrim = false }: BackdropProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   frame: {
     borderRadius: theme.radius.card,
     aspectRatio: theme.layout.aspect.backdrop,
@@ -40,4 +41,4 @@ const styles = StyleSheet.create({
     borderColor: theme.border.hairline,
     borderRadius: theme.radius.card,
   },
-});
+}));

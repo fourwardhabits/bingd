@@ -1,5 +1,6 @@
+import { HONEY } from '@/ui/tokens/wine';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { renderWithProviders } from '@/test-utils/render';
@@ -57,9 +58,23 @@ describe('the expanded list', () => {
 
     await waitFor(() => expect(view.getByText('Heat')).toBeTruthy());
     expect(view.getByLabelText('8.7 out of 10, I liked it')).toBeTruthy();
-    expect(view.getByLabelText('10.0 out of 10, I liked it')).toBeTruthy();
+    const score = view.getByLabelText('10.0 out of 10, I liked it');
+    expect(score).toBeTruthy();
+    if (HONEY) expect(score).toHaveStyle({ borderRadius: 10 });
     expect(view.getByText('#24 in Movies')).toBeTruthy();
     expect(view.getByText('#3 in Movies')).toBeTruthy();
+  });
+
+  it('opens the tapped title and closes the sheet', async () => {
+    mockRpc.mockResolvedValue({ data: titles, error: null });
+    const close = jest.fn();
+    const open = jest.fn();
+    const view = await renderWithProviders(
+      <RankingBatchSheet eventId="event-1" medium="movies" onClose={close} onPressTitle={open} />,
+    );
+    await fireEvent.press(await view.findByText('Heat'));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith('heat');
   });
 
   it('reads the sitting by its event id', async () => {

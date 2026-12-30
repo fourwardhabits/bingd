@@ -12,7 +12,7 @@ import { posterUri } from '@/lib/images';
 import { queryKeys } from '@/lib/query';
 import { compactName, type MediaKind } from '@/lib/titles';
 import { Poster, SearchField, SectionHeader, Sheet, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, useTheme } from '@/ui/tokens';
 
 import { addListItem } from './writes';
 
@@ -308,6 +308,7 @@ function CandidateRow({
   onAdd: () => void;
   onSeasons?: () => void;
 }) {
+  const theme = useTheme();
   const detail = [candidate.year, KIND_LABEL[candidate.kind]].filter(Boolean).join(' · ');
 
   return (

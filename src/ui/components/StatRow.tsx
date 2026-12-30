@@ -1,7 +1,8 @@
 import { Fragment } from 'react';
 import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 
-import { theme } from '../tokens';
+import { createThemedStyles } from '../tokens';
+import { HONEY } from '../tokens/wine';
 import { Text } from './Text';
 
 export type StatItem = {
@@ -36,6 +37,12 @@ export type StatRowProps = {
    * {@link statLabelFit}).
    */
   inCard?: boolean;
+  /**
+   * **Open figures between the page's two rules** (§68 C, the flat profile identity): no
+   * outline and no dividers, larger numbers over quieter labels. The cells, targets, order
+   * and accessible pairs are the framed row's.
+   */
+  bare?: boolean;
 };
 
 /**
@@ -99,74 +106,106 @@ export function statLabelFit(windowWidth: number, fontScale: number) {
   } as const;
 }
 
-export function StatRow({ stats, centered = false, inCard = false }: StatRowProps) {
+export function StatRow({
+  stats,
+  centered = false,
+  inCard = false,
+  bare = false,
+}: StatRowProps) {
+  const styles = useStyles();
   const { width, fontScale } = useWindowDimensions();
   // The same rule for all four labels: one that fits `TV Shows` is the one that fits all.
   const labelFit = statLabelFit(width, fontScale);
 
-  return (
-    <View style={[styles.row, styles.framed, inCard && styles.inCard]}>
-      {stats.map((stat, index) => {
-        const content = (
-          <>
-            <Text variant="headline">{stat.value}</Text>
-            <Text variant="footnote" tone="secondary" {...labelFit}>
-              {stat.label}
-            </Text>
-          </>
-        );
+  // New layout, enlarged text (§65 QA: four columns collided at 320pt × 1.6): two rows of
+  // two, the same cells in the same reading order, each with half the row. The minimal
+  // layout and ordinary text keep one row of four.
+  const grid = HONEY && fontScale >= STAT_LABEL_WRAP_SCALE && stats.length > 2;
 
-        // Grouped either way, or a screen reader reads four bare numbers and then four
-        // words, and the pairing has to be reconstructed by counting. The label comes
-        // first because that is the order the pair makes sense in when heard.
-        const label = `${stat.label}: ${stat.value}`;
+  const renderCell = (stat: StatItem, ruleBefore: boolean) => {
+    const content = (
+      <>
+        <Text variant="headline" style={bare ? [styles.bareValue,HONEY && (stat.label==='Movies'||stat.label==='TV Shows') && styles.mediaCount] : undefined}>
+          {stat.value}
+        </Text>
+        <Text variant={bare ? 'subhead' : 'footnote'} tone="secondary" {...labelFit}>
+          {stat.label}
+        </Text>
+      </>
+    );
 
-        const cell = stat.onPress ? (
-          <Pressable
-            accessible
-            accessibilityRole="button"
-            accessibilityLabel={label}
-            accessibilityHint={stat.hint}
-            onPress={stat.onPress}
-            // The cell is already `rowMinHeight`-ish and stretches to the row, so the
-            // whole tile is the target rather than the two lines of text inside it.
-            style={({ pressed }) => [
-              styles.item,
-              inCard && styles.itemInCard,
-              centered && styles.centered,
-              pressed && styles.pressed,
-            ]}
-          >
-            {content}
-          </Pressable>
-        ) : (
+    // Grouped either way, or a screen reader reads four bare numbers and then four
+    // words, and the pairing has to be reconstructed by counting. The label comes
+    // first because that is the order the pair makes sense in when heard.
+    const label = `${stat.label}: ${stat.value}`;
+
+    const cell = stat.onPress ? (
+      <Pressable
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityHint={stat.hint}
+        onPress={stat.onPress}
+        // The cell is already `rowMinHeight`-ish and stretches to the row, so the
+        // whole tile is the target rather than the two lines of text inside it.
+        style={({ pressed }) => [
+          styles.item,
+          inCard && styles.itemInCard,
+          centered && styles.centered,
+          pressed && styles.pressed,
+        ]}
+      >
+        {content}
+      </Pressable>
+    ) : (
+      <View
+        accessible
+        accessibilityLabel={label}
+        style={[styles.item, inCard && styles.itemInCard, centered && styles.centered]}
+      >
+        {content}
+      </View>
+    );
+
+    // The rule is a sibling *between* two cells rather than a border on either, so
+    // neither tap target gives up its height to it, and nothing is drawn before the
+    // first stat or after the last.
+    return (
+      <Fragment key={stat.label}>
+        {ruleBefore && !bare ? (
           <View
-            accessible
-            accessibilityLabel={label}
-            style={[styles.item, inCard && styles.itemInCard, centered && styles.centered]}
-          >
-            {content}
-          </View>
-        );
+            testID="stat-rule"
+            style={styles.rule}
+            pointerEvents="none"
+            accessible={false}
+            importantForAccessibility="no"
+          />
+        ) : null}
+        {cell}
+      </Fragment>
+    );
+  };
 
-        // The rule is a sibling *between* two cells rather than a border on either, so
-        // neither tap target gives up its height to it, and nothing is drawn before the
-        // first stat or after the last.
-        return (
-          <Fragment key={stat.label}>
-            {index > 0 ? (
-              <View
-                testID="stat-rule"
-                style={styles.rule}
-                pointerEvents="none"
-                accessible={false}
-                importantForAccessibility="no"
-              />
-            ) : null}
-            {cell}
-          </Fragment>
-        );
-      })}
+  if (grid) {
+    const pairs: StatItem[][] = [];
+    for (let at = 0; at < stats.length; at += 2) pairs.push(stats.slice(at, at + 2));
+    return (
+      <View
+        style={[bare ? styles.bare : styles.framed, styles.grid, inCard && styles.inCard]}
+        testID="stat-grid"
+      >
+        {pairs.map((pair, row) => (
+          <View key={row} style={styles.row} testID="stat-grid-row">
+            {pair.map((stat, column) => renderCell(stat, column > 0))}
+          </View>
+        ))}
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.row, bare ? styles.bare : styles.framed, inCard && styles.inCard]}>
+      {stats.map((stat, index) => renderCell(stat, index > 0))}
     </View>
   );
 }
@@ -185,7 +224,7 @@ export function StatRow({ stats, centered = false, inCard = false }: StatRowProp
  * the cell: a full-height border would be the old divided strip again, and would run the
  * whole height of the tap target.
  */
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   /**
    * **Outside a card: a subtle rounded outline around the four** (founder spec §7,
    * 2026-11-13: "a clean outline rather than a heavy coloured background"). The hairline
@@ -211,6 +250,13 @@ const styles = StyleSheet.create({
    * `space[2]`, which, with the cells' 1pt, returns each quarter the width the inset took.
    */
   inCard: { marginHorizontal: theme.layout.gutter, paddingHorizontal: theme.space[1] },
+  bare: { paddingVertical: theme.space[1] },
+  mediaCount:{fontFamily:theme.typography.score.fontFamily,color:theme.semantic.action},
+  bareValue: {
+    fontSize: theme.typography.title2.fontSize,
+    lineHeight: theme.typography.title2.lineHeight,
+  },
+  grid: { paddingVertical: theme.space[1] },
   item: {
     flex: 1,
     alignItems: 'flex-start',
@@ -235,4 +281,4 @@ const styles = StyleSheet.create({
     borderLeftColor: theme.border.hairline,
   },
   pressed: { opacity: 0.6 },
-});
+}));

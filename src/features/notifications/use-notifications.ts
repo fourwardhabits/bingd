@@ -1290,20 +1290,12 @@ export function canRankFromRow(row: Notification): boolean {
   return row.kind === 'watch_tag' && Boolean(row.mediaItemId) && !row.viewerRanked;
 }
 
-/**
- * Marks the whole inbox read.
- *
- * All at once, from one control the reader presses. There is no per-row marking and no
- * mark-on-open: the first would be six taps to clear six rows, and the second is what
- * this replaced — it made `read_at` a column whose value nobody could ever observe as
- * anything but "read".
- */
 export function useMarkNotificationsRead(viewerId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async () => {
-      const { error } = await supabase.rpc('mark_notifications_read');
+    mutationFn: async (ids:string[]) => {
+      const { error } = await supabase.rpc('read_inbox_rows',{p_ids:ids});
       if (error) throw error;
     },
     // `onSettled` rather than `onSuccess`: a mark-read that commits and loses its reply

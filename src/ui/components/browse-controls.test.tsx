@@ -4,6 +4,7 @@ import { StyleSheet, Text as RNText } from 'react-native';
 
 import { renderWithProviders as render } from '@/test-utils/render';
 import { theme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 import { BrowseControlsRow } from './BrowseControlsRow';
 import { FiltersAction } from './ContentToolbar';
@@ -186,11 +187,17 @@ describe('BrowseControlsRow (B6)', () => {
   it('never wraps: one row, the trailing group fixed, the leading side shrinking to nothing', async () => {
     const view = await draw();
     const row = StyleSheet.flatten(view.getByTestId('row').props.style);
-    expect(row).toMatchObject({ flexDirection: 'row', flexWrap: 'nowrap' });
     expect(row.minHeight).toBe(theme.layout.minTapTarget);
-
     const leading = StyleSheet.flatten(view.getByTestId('row-leading').props.style);
-    expect(leading).toMatchObject({ flexShrink: 1, minWidth: 0 });
+    if (HONEY) {
+      // The new layout at this suite's enlarged text (fontScale 2) lets the tools take their
+      // own line instead (§65 QA); BrowseControlsRow.test.tsx covers both sides of it.
+      expect(row).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
+      expect(leading).toMatchObject({ flexShrink: 0, maxWidth: '100%' });
+    } else {
+      expect(row).toMatchObject({ flexDirection: 'row', flexWrap: 'nowrap' });
+      expect(leading).toMatchObject({ flexShrink: 1, minWidth: 0 });
+    }
 
     const trailing = StyleSheet.flatten(view.getByTestId('row-trailing').props.style);
     expect(trailing).toMatchObject({ flexShrink: 0, flexWrap: 'nowrap', flexDirection: 'row' });

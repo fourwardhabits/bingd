@@ -1,9 +1,9 @@
-import { Pressable, StyleSheet, View, type AccessibilityActionEvent } from 'react-native';
+import { Pressable, View, type AccessibilityActionEvent } from 'react-native';
 
 import { TitleRowActions } from '@/features/collection/TitleRowActions';
 import type { Bucket } from '@/features/collection/score';
 import { Poster, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles } from '@/ui/tokens';
 
 import type { ListItem } from './types';
 
@@ -72,6 +72,7 @@ export function ListItemRow({
   accessibilityActions,
   onAccessibilityAction,
 }: ListItemRowProps) {
+  const styles = useStyles();
   const detail = [item.year, KIND_LABEL[item.kind]].filter(Boolean).join(' · ');
   const shown = number ?? item.ordinal;
 
@@ -139,7 +140,7 @@ export function ListItemRow({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -172,4 +173,4 @@ const styles = StyleSheet.create({
   },
   lines: { flex: 1, gap: 2 },
   pressed: { opacity: 0.7 },
-});
+}));

@@ -1,5 +1,5 @@
 import { act, fireEvent, waitFor } from '@testing-library/react-native';
-import { Keyboard, StyleSheet } from 'react-native';
+import { Keyboard, Platform, StyleSheet } from 'react-native';
 
 import { closest, hitRect, parentView, type Host } from '@/test-utils/hit-rect';
 import { renderWithProviders } from '@/test-utils/render';
@@ -259,6 +259,15 @@ describe('Sign in', () => {
     expect(mockAuth.apple).toHaveBeenCalled();
     expect(mockNav.pushed).toEqual([]);
     expect(mockNav.replaced).toEqual([]);
+  });
+
+  it('keeps native Apple errors out of the email field and offers recovery', async () => {
+    mockAuth.apple.mockResolvedValue({ ok: false, message: 'RequestUnknownException.swift:61' });
+    const view = await renderWithProviders(<SignInScreen />);
+    await fireEvent.press(await view.findByText('Continue with Apple'));
+    expect(await view.findByText(/sign you in with Apple/)).toBeTruthy();
+    expect(view.queryByText(/RequestUnknownException/)).toBeNull();
+    expect(view.getByLabelText('Email')).toBeTruthy();
   });
 
   it('says nothing when a provider sheet is dismissed', async () => {
@@ -616,6 +625,10 @@ describe('The code screen', () => {
     const dismiss = jest.spyOn(Keyboard, 'dismiss');
     try {
       const view = await renderWithProviders(<VerifyScreen />);
+      if (Platform.OS === 'android') {
+        expect(view.queryByLabelText('Done. Hides the keyboard')).toBeNull();
+        return;
+      }
       await act(async () => {
         fireEvent.press(view.getByLabelText('Done. Hides the keyboard'));
       });

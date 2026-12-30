@@ -98,3 +98,18 @@ describe('the filter sheet spacing', () => {
     expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ genres: ['Drama'] }));
   });
 });
+
+it('opens one inline facet at a time and retains selections until Apply', async () => {
+  const onApply = jest.fn();
+  const v = await render(<CollectionFilterSheet items={ITEMS} inline value={emptyFilters()} showBuckets onApply={onApply} onClose={jest.fn()} />);
+  expect(v.queryByText('Drama')).toBeNull();
+  await fireEvent.press(v.getByLabelText('Genre, 0 selected'));
+  await fireEvent.press(v.getByText('Drama'));
+  await fireEvent.press(v.getByText('Comedy'));
+  expect(v.getByLabelText('Genre, 2 selected')).toBeTruthy();
+  await fireEvent.press(v.getByLabelText('Decade, 0 selected'));
+  expect(v.queryByText('Drama')).toBeNull();
+  expect(onApply).not.toHaveBeenCalled();
+  await fireEvent.press(v.getByText('Apply'));
+  expect(onApply).toHaveBeenCalledWith({...emptyFilters(),genres:['Drama','Comedy']});
+});

@@ -26,4 +26,24 @@ export {
   space,
   type PosterSize,
 } from './layout';
-export { theme, useTheme, type Theme } from './theme';
+export {
+  createThemedStyles,
+  currentTheme,
+  INITIAL_THEME,
+  LEGACY_SCHEME,
+  setCurrentTheme,
+  theme,
+  ThemeContext,
+  themeNamed,
+  useTheme,
+  wineSurfaceTheme,
+  type Theme,
+} from './theme';
+export {
+  creamAlpha,
+  MASTHEAD,
+  PALETTES,
+  SHELF_WINE,
+  type Palette,
+  type Scheme,
+} from './palettes';

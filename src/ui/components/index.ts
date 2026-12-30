@@ -102,6 +102,7 @@ export {
   SentenceLink,
   type SentenceLinkProps,
 } from './SentenceLink';
+export { PageBackHeader, type PageBackHeaderProps } from './PageBackHeader';
 export {
   Sheet,
   SheetHeader,
@@ -118,12 +119,16 @@ export { DismissFooter, type DismissFooterProps } from './DismissFooter';
 export { SaveButton, type SaveButtonProps } from './SaveButton';
 export { MiniButton } from './MiniButton';
 export { SheetDone } from './SheetDone';
+export { SheetActions, SheetScrollBody } from './SheetScroll';
 export {
   EmptyScoreBadge,
   ScoreBadge,
   type ScoreBadgeProps,
   type ScoreBadgeSize,
 } from './ScoreBadge';
+export { FeedScore } from './FeedScore';
+export { ScorePill } from './ScorePill';
+export { TextAction, type TextActionProps } from './TextAction';
 export { ScorePanel, type ScorePanelProps } from './ScorePanel';
 export { ScoresSection, type ScoresSectionProps } from './ScoresSection';
 export { SearchField, type SearchFieldProps } from './SearchField';

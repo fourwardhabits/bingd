@@ -23,7 +23,9 @@ import {
   Text,
   useSheetExpanded,
 } from '@/ui/components';
-import { fontFamily, theme } from '@/ui/tokens';
+import { softBubble } from '@/ui/components/soft-bubble';
+import { fontFamily, theme, createThemedStyles, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 import { relativeTime } from './activity';
 import { applyMention, mentionFragment, resolveMentions } from './mentions';
@@ -64,6 +66,11 @@ export type CommentThreadProps = {
    * dedicated page is already inside a scroll view and must not nest a second one.
    */
   scroll: 'own' | 'inherited';
+  /**
+   * With `scroll: 'own'`, fill the host's height instead of capping the conversation at
+   * 360pt (P17: the comments page is a full page, not a sheet that opens at its content).
+   */
+  fill?: boolean;
   /**
    * The comment a notification was about, when this conversation was opened from one
    * (`/activity/[id]?comment=` or `?notification=`). Only notification entry sets it.
@@ -183,10 +190,13 @@ export function CommentThread({
   watched,
   onPressPerson,
   scroll,
+  fill = false,
   focusCommentId = null,
   onFocusOffset,
   keepDraft = false,
 }: CommentThreadProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   const comments = useComments(eventId, viewerId);
   const sheetExpanded = useSheetExpanded();
   const { add, edit, remove, react, busy, reacting } = useCommentWrites(viewerId);
@@ -526,9 +536,36 @@ export function CommentThread({
     if (focusCommentId && focusFound) focusScroll.current();
   }, [focusCommentId, focusFound]);
 
+  // The composer is outside this ScrollView. Recalculate against the actual
+  // resized viewport on keyboard entry, without adding a second keyboard inset.
+  const viewport=useRef({height:0,offset:0});
+  const heights=useRef(new Map<string,number>());
+  const replyId=replyingTo?.id;
+  const revealTarget=()=>{
+    if(!replyId||scroll!=='own')return;
+    const root=threadOf(allThreads,replyId)?.root.id;
+    if(!root)return;
+    const {threads,replies,rows}=layout.current;
+    const offset=threads.get(root);
+    if(offset===undefined)return;
+    const child=replyId!==root;
+    if(child&&(!rows.has(replyId)||!replies.has(root)))return;
+    const top=offset+(child?replies.get(root)!+rows.get(replyId)!:0);
+    const bottom=top+(child?heights.current.get(replyId)??88:replies.get(root)??heights.current.get(root)??88);
+    const view=viewport.current;
+    if(view.height<=0)return;
+    if(top<view.offset || bottom+8>view.offset+view.height){
+      list.current?.scrollTo({y:Math.max(0,Math.min(top, bottom+8-view.height>view.offset?bottom+8-view.height:top)),animated:true});
+    }
+  };
+  const showTarget=useRef(revealTarget);
+  useLayoutEffect(()=>{showTarget.current=revealTarget});
+  useEffect(()=>{ if(replyId) showTarget.current() },[replyId]);
   const measured =
     (key: 'threads' | 'replies' | 'rows', id: string) => (event: LayoutChangeEvent) => {
       layout.current[key].set(id, event.nativeEvent.layout.y);
+      if(key!=='replies')heights.current.set(id,event.nativeEvent.layout.height);
+      if(id===replyId)revealTarget();
       tryFocusScroll();
     };
   const measuredContainer = (event: LayoutChangeEvent) => {
@@ -830,6 +867,8 @@ export function CommentThread({
       authorId: comment.authorId,
       watched,
     }),
+    // This reader and this comment, so a reveal is remembered for exactly that (B1225).
+    identity: { viewerId, kind: 'comment' as const, id: comment.id },
     title,
     mine: comment.authorId === viewerId,
     onPressAuthor: () => onPressPerson(comment.authorUsername),
@@ -973,9 +1012,12 @@ export function CommentThread({
          */
         <ScrollView
           ref={list}
+          onScroll={event=>{viewport.current.offset=event.nativeEvent.contentOffset.y}}
+          scrollEventThrottle={32}
+          onLayout={event=>{viewport.current.height=event.nativeEvent.layout.height;revealTarget()}}
           // Grown with the sheet when it is swiped up (`Sheet` `draggable`): the cap is
           // for the sheet's content height, not for a sheet the reader asked to be tall.
-          style={[styles.list, sheetExpanded && styles.listExpanded]}
+          style={[styles.list, (sheetExpanded || fill) && styles.listExpanded]}
           contentContainerStyle={styles.listContent}
           keyboardShouldPersistTaps="handled"
         >
@@ -1250,9 +1292,12 @@ function CommentRow({
   onEdit,
   onDelete,
   onReport,
+  identity,
 }: {
   comment: Comment;
   masked: boolean;
+  /** Who is reading which comment, for the remembered reveal (B1225). */
+  identity?: { viewerId?: string | null; kind: 'comment'; id?: string | null };
   title: string | null;
   mine: boolean;
   isReply?: boolean;
@@ -1274,6 +1319,7 @@ function CommentRow({
   onDelete: () => void;
   onReport: () => void;
 }) {
+  const styles = useStyles();
   /**
    * A retracted comment, which is a place in the conversation and not a comment.
    *
@@ -1316,33 +1362,41 @@ function CommentRow({
       </Pressable>
 
       <View style={styles.rowCopy}>
-        <View style={styles.rowHead}>
-          {/* The name is the link, as it is in the activity sentence above. */}
-          <Text variant="footnote" style={styles.author} onPress={onPressAuthor}>
-            {comment.authorName}
-          </Text>
-          <Text variant="caption" tone="tertiary">
-            {relativeTime(comment.createdAt)}
-            {comment.editedAt ? ' · edited' : ''}
-          </Text>
-        </View>
+        {/* The new layout puts who, when and what in the soft bubble reviews share; the
+            actions stay under it, outside. */}
+        <View
+          style={HONEY ? styles.bubble : styles.bubbleOff}
+          testID={HONEY ? `comment-bubble-${comment.id}` : undefined}
+        >
+          <View style={styles.rowHead}>
+            {/* The name is the link, as it is in the activity sentence above. */}
+            <Text variant="footnote" style={styles.author} onPress={onPressAuthor}>
+              {comment.authorName}
+            </Text>
+            <Text variant="caption" tone="tertiary">
+              {relativeTime(comment.createdAt)}
+              {comment.editedAt ? ' · edited' : ''}
+            </Text>
+          </View>
 
-        {/* The only place a comment body is rendered, and it goes through the same
+          {/* The only place a comment body is rendered, and it goes through the same
             component every other piece of someone's writing does. */}
-        <SpoilerNote
-          text={comment.body ?? ''}
-          hasSpoilers={comment.hasSpoilers}
-          masked={masked}
-          titleForLabel={title}
-          // The ledger, not a re-parse of the body: `activity_comments` has already
-          // decided who this comment names and which of them this reader may be shown.
-          // A handle that is not in here — a stranger, somebody blocked, anybody at all
-          // on a tombstone — stays ordinary text, which is the safe direction.
-          mentions={comment.mentions}
-          onPressMention={onPressMention}
-          // The one surface where this text is not a review.
-          noun="comment"
-        />
+          <SpoilerNote
+            text={comment.body ?? ''}
+            hasSpoilers={comment.hasSpoilers}
+            masked={masked}
+            identity={identity}
+            titleForLabel={title}
+            // The ledger, not a re-parse of the body: `activity_comments` has already
+            // decided who this comment names and which of them this reader may be shown.
+            // A handle that is not in here — a stranger, somebody blocked, anybody at all
+            // on a tombstone — stays ordinary text, which is the safe direction.
+            mentions={comment.mentions}
+            onPressMention={onPressMention}
+            // The one surface where this text is not a review.
+            noun="comment"
+          />
+        </View>
 
         {/* Above the actions and inside the row, which is where `ActivityRow` puts it:
             positioned against its own parent, so it travels with the row when the thread
@@ -1451,7 +1505,7 @@ const slop = (theme.layout.minTapTarget - theme.typography.caption.lineHeight) /
 /** The same floor for the indicator's ✕, which is an icon rather than a line of text. */
 const dismissSlop = (theme.layout.minTapTarget - theme.layout.icon.sm) / 2;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   /**
    * **`flexShrink`, and it is the whole of the sheet's keyboard bug** (founder, Android).
    *
@@ -1467,7 +1521,7 @@ const styles = StyleSheet.create({
    */
   list: { flexShrink: 1, maxHeight: 360 },
   listExpanded: { flexGrow: 1, maxHeight: '100%' },
-  listContent: { paddingBottom: theme.space[3] },
+  listContent: { paddingBottom: 2 },
   flow: { paddingBottom: theme.space[2] },
   pad: { paddingHorizontal: theme.layout.gutter, paddingVertical: theme.space[3] },
   row: {
@@ -1504,6 +1558,10 @@ const styles = StyleSheet.create({
   marked: { backgroundColor: theme.surface.sunken },
   tombstone: { paddingVertical: theme.space[2] },
   rowCopy: { flex: 1, gap: theme.space[1] },
+  bubble: { ...softBubble(theme), gap: theme.space[1] },
+
+  // The minimal layout: the same children in a plain column, spaced as before.
+  bubbleOff: { gap: theme.space[1] },
   rowHead: { flexDirection: 'row', alignItems: 'center', gap: theme.space[2] },
   author: { fontFamily: fontFamily.sansSemibold, color: theme.text.primary },
   actions: {
@@ -1552,4 +1610,4 @@ const styles = StyleSheet.create({
     minHeight: theme.layout.minTapTarget,
   },
   pressed: { opacity: 0.7 },
-});
+}));

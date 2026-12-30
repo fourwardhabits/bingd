@@ -9,6 +9,8 @@ export type FeedHeadingProps = {
    * ACTIVITY, whose first post sits a fixed distance under it. Type is unchanged.
    */
   tight?: boolean;
+  /** §68 site v9: a fine rule after the heading, new layout only. */
+  rule?: boolean;
 };
 
 /**
@@ -41,8 +43,16 @@ export const FEED_HEADING_MAX_SCALE = theme.typography.display.maxFontSizeMultip
  * heading wraps at a word instead. RECENT ACTIVITY is the same type in a secondary place —
  * under the shelf and its rule, opposite no control — and only its spacing differs.
  */
-export function FeedHeading({ title, tight = false }: FeedHeadingProps) {
+export function FeedHeading({ title, tight = false, rule = false }: FeedHeadingProps) {
   return (
-    <SectionHeader title={title} size="large" maxScale={FEED_HEADING_MAX_SCALE} tight={tight} />
+    <SectionHeader
+      title={title}
+      size="large"
+      maxScale={FEED_HEADING_MAX_SCALE}
+      tight={tight}
+      rule={rule}
+      // §68 A2: sentence-case DM Serif in the new layout; the minimal layout keeps its label.
+      editorial
+    />
   );
 }

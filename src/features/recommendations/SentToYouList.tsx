@@ -1,11 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { posterUri } from '@/lib/images';
 import { compactName } from '@/lib/titles';
 import { Sheet, SheetRow, Text, TitleRow } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
 
 import { isUnread, relativeTime, type SentRecommendation } from './use-sent-to-you';
 
@@ -44,6 +44,8 @@ export function SentToYouList({
   onToggleSave,
   onRemove,
 }: SentToYouListProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   /** The row whose ⋯ menu is open, or null. One menu, mounted only while open. */
   const [menuFor, setMenuFor] = useState<SentRecommendation | null>(null);
   const menuName = menuFor ? (compactName(menuFor) ?? menuFor.title) : '';
@@ -184,7 +186,7 @@ function metadataFor(row: SentRecommendation): string | null {
   return parts.length ? parts.join(' · ') : null;
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   wrap: { position: 'relative' },
   unopened: { backgroundColor: theme.surface.raised },
   trailing: { flexDirection: 'row', alignItems: 'center', gap: theme.space[2] },
@@ -212,4 +214,4 @@ const styles = StyleSheet.create({
   // this, and a visible "New" badge on every row would compete with the sender's name
   // for the one line that matters.
   srOnly: { position: 'absolute', width: 1, height: 1, opacity: 0, left: -1, top: -1 },
-});
+}));

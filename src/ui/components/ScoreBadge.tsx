@@ -1,8 +1,10 @@
-import { PixelRatio, Pressable, StyleSheet, View } from 'react-native';
+import { editorial } from '@/ui/tokens/color';
+import { PixelRatio, Pressable, View } from 'react-native';
 
 import { BUCKET_LABEL, formatScore, type Bucket } from '@/features/collection/score';
 
-import { theme } from '../tokens';
+import { theme, createThemedStyles } from '../tokens';
+import { HONEY } from '../tokens/wine';
 import { Text } from './Text';
 
 export type ScoreBadgeSize = 'md' | 'sm' | 'lg' | 'detail';
@@ -49,6 +51,7 @@ export type ScoreBadgeSize = 'md' | 'sm' | 'lg' | 'detail';
 export type ScoreBadgeVariant = 'filled' | 'outlined';
 
 export type ScoreBadgeProps = {
+  seasonAverage?: boolean;
   /** Omit for a title that is logged but not yet compared. */
   score?: number | null;
   /**
@@ -77,6 +80,11 @@ export type ScoreBadgeProps = {
    * reporting rather than offering — so those are untouched.
    */
   onPress?: () => void;
+  /**
+   * The number drawn while a newly earned score counts up (§65.2 #05). What is spoken is
+   * always `score`, so a screen reader hears the result, never a value on the way to it.
+   */
+  shown?: number;
 };
 
 /**
@@ -101,22 +109,26 @@ export type ScoreBadgeProps = {
  * Parchment on Maroon is 7.4:1.
  */
 export function ScoreBadge({
+  seasonAverage = false,
   score,
   bucket,
   size = 'md',
   variant = 'filled',
   onPress,
+  shown,
 }: ScoreBadgeProps) {
-  const { diameter, fontSize } = metrics(size);
+  const styles = useStyles();
+  const { diameter, width, fontSize } = metrics(size);
 
   if (score == null) {
-    return <UnrankedBadge diameter={diameter} onPress={onPress} />;
+    return <UnrankedBadge width={width} diameter={diameter} onPress={onPress} />;
   }
 
   const value = formatScore(score);
   // "8.7" alone is a bare number in a list of film titles. The unit is what makes it
   // mean anything read aloud.
-  const spoken = bucket ? `${value} out of 10, ${BUCKET_LABEL[bucket]}` : `${value} out of 10`;
+  const spoken = seasonAverage?'Your season average, '+value+' out of 10':bucket ? `${value} out of 10, ${BUCKET_LABEL[bucket]}` : `${value} out of 10`;
+  const drawn = shown === undefined ? value : formatScore(shown);
 
   /**
    * The circle carries the accessible name itself rather than being wrapped in a node
@@ -133,21 +145,32 @@ export function ScoreBadge({
       // The score says what it is; the hint says what pressing it does. Without this a
       // screen reader announces a number that happens to be a button.
       accessibilityHint={onPress ? 'Opens your log, where you can rank it again' : undefined}
-      style={[styles.circle, VARIANT_RING[variant], { width: diameter, height: diameter }]}
+      style={[
+        styles.circle,
+        variantRing(styles)[variant],
+        { width, height: diameter },
+        HONEY && seasonAverage && {backgroundColor:editorial.seasonPaper,borderWidth:1,borderColor:editorial.seasonInk},
+      ]}
     >
       <Text
         variant="score"
         numberOfLines={1}
         style={[
-          VARIANT_INK[variant],
+          variantInk(styles)[variant],
+          HONEY && seasonAverage && {color:editorial.seasonInk},
           { fontSize, lineHeight: Math.round(fontSize * 1.15) },
+          // P17: the face's own ascent and descent centre its digits (Lilita One's ink
+          // centre is 0.350em above the baseline, its line box's 0.3515em), so Android's
+          // extra font padding would only push them off centre.
+          HONEY && FACE_CENTRED,
         ]}
         // The circle already grew with the font scale, so the number must not
         // grow again on top of it or the ratio the sizing depends on is lost.
         allowFontScaling={false}
       >
-        {value}
+        {drawn}
       </Text>
+      {HONEY&&seasonAverage&&<Text variant="caption" allowFontScaling={false} style={{fontSize:8,lineHeight:9,letterSpacing:0,color:editorial.seasonInk}}>SN AVG</Text>}
     </View>
   );
 
@@ -171,9 +194,10 @@ export function ScoreBadge({
  * yet, and none of those say that (PRD §26.4). A dashed ring reads as an empty
  * slot, and the word makes it an invitation.
  */
-function UnrankedBadge({ diameter, onPress }: { diameter: number; onPress?: () => void }) {
+function UnrankedBadge({ width, diameter, onPress }: { width: number; diameter: number; onPress?: () => void }) {
+  const styles = useStyles();
   const content = (
-    <View style={[styles.circle, styles.unranked, { width: diameter, height: diameter }]}>
+    <View style={[styles.circle, styles.unranked, { width, height: diameter }]}>
       <Text variant="caption" tone="tertiary" allowFontScaling={false}>
         Rank
       </Text>
@@ -246,7 +270,8 @@ export function EmptyScoreBadge({
    */
   muted?: boolean;
 }) {
-  const { diameter } = metrics(size);
+  const styles = useStyles();
+  const { diameter, width } = metrics(size);
 
   return (
     <View
@@ -256,7 +281,7 @@ export function EmptyScoreBadge({
       style={[
         styles.circle,
         dashed ? styles.unranked : muted ? styles.muted : styles.empty,
-        { width: diameter, height: diameter },
+        { width, height: diameter },
       ]}
     />
   );
@@ -273,7 +298,14 @@ export function EmptyScoreBadge({
  * in tabular figures precisely so a column of badges holds still, and a `10.0` in
  * smaller type than the `8.7` above it would undo that at the one place it matters.
  */
-const WIDEST_SCORE_EMS = 3 * 0.6 + 0.28;
+const WIDEST_SCORE_EMS = HONEY
+  ? // P17, Lilita One's own advances: `1` 0.406, `0` 0.639, `.` 0.229. It has no tabular
+    // figures, so `10.0` (1.913em) is measured rather than assumed, with 0.027em to spare
+    // so the 48pt `detail` circle still frames it inside the chord at the text's edges.
+    0.406 + 0.639 + 0.229 + 0.639 + 0.027
+  : 3 * 0.6 + 0.28;
+
+const FACE_CENTRED = { includeFontPadding: false, textAlignVertical: 'center' } as const;
 
 /**
  * The fraction of the diameter a horizontal string may occupy inside a circle.
@@ -287,6 +319,12 @@ const TEXT_SHARE = 0.8;
 
 /** Beyond this, the badge would start pushing rows around rather than reading better. */
 const MAX_FONT_SCALE = 1.3;
+
+// Keep every badge and its placeholder aligned, including 10.0 at large text sizes.
+export function scoreBadgeWidth(height: number) {
+  return HONEY ? Math.round(height * 1.35) : height;
+}
+export const scoreBadgeRadius = HONEY ? 10 : theme.radius.full;
 
 const BASE: Record<ScoreBadgeSize, number> = theme.layout.scoreBadge;
 
@@ -302,16 +340,17 @@ function metrics(size: ScoreBadgeSize) {
   const diameter = Math.round(BASE[size] * scale);
   return {
     diameter,
-    fontSize: Math.floor((diameter * TEXT_SHARE) / WIDEST_SCORE_EMS),
+    width: scoreBadgeWidth(diameter),
+    fontSize: HONEY ? Math.round(diameter * 0.51) : Math.floor((diameter * TEXT_SHARE) / WIDEST_SCORE_EMS),
   };
 }
 
 /** Exported for the test that asserts every score from 0.0 to 10.0 fits. */
 export const scoreBadgeMetrics = metrics;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   circle: {
-    borderRadius: theme.radius.full,
+    borderRadius: scoreBadgeRadius,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -353,7 +392,7 @@ const styles = StyleSheet.create({
    */
   muted: { backgroundColor: theme.semantic.scoreEmpty },
   pressed: { opacity: 0.7 },
-});
+}));
 
 /**
  * The ring and fill for each variant, and the ink that goes in it.
@@ -362,12 +401,18 @@ const styles = StyleSheet.create({
  * outlined ring with Parchment ink is Parchment on Paper, which is invisible. Keeping
  * them adjacent is what makes that mistake visible to the next reader of this file.
  */
-const VARIANT_RING: Record<ScoreBadgeVariant, object> = {
-  filled: styles.filled,
-  outlined: styles.outlined,
-};
+const variantRing = (sheet: {
+  filled: object;
+  outlined: object;
+}): Record<ScoreBadgeVariant, object> => ({
+  filled: sheet.filled,
+  outlined: sheet.outlined,
+});
 
-const VARIANT_INK: Record<ScoreBadgeVariant, object> = {
-  filled: styles.ink,
-  outlined: styles.outlinedInk,
-};
+const variantInk = (sheet: {
+  ink: object;
+  outlinedInk: object;
+}): Record<ScoreBadgeVariant, object> => ({
+  filled: sheet.ink,
+  outlined: sheet.outlinedInk,
+});

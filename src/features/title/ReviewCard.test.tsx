@@ -4,7 +4,10 @@ import { join } from 'path';
 import { StyleSheet } from 'react-native';
 
 import { renderWithProviders } from '@/test-utils/render';
+import { softBubble } from '@/ui/components/soft-bubble';
+import { brand } from '@/ui/tokens/color';
 import { theme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 import {
   ReviewCard,
@@ -253,6 +256,19 @@ describe('the surface (F1)', () => {
   it('is the recommendation card’s neutral raised surface with a hairline, never Parchment', async () => {
     const view = await draw({ review: theirs(), testID: 'card' });
     const style = flat(view.getByTestId('card'));
+    if (HONEY) {
+      // §65.2 #07, BI3: the soft bubble comments wear, raised as a card with the card radius
+      // every review surface shares; still never Parchment.
+      expect(style).toMatchObject({
+        ...softBubble(theme),
+        borderRadius: theme.radius.card,
+        backgroundColor: theme.surface.raised,
+        paddingVertical: theme.space[3],
+      });
+      expect(style.borderWidth).toBeUndefined();
+      expect(style.backgroundColor).not.toBe(brand.parchment);
+      return;
+    }
     expect(style.backgroundColor).toBe(theme.surface.raised);
     expect(style.borderColor).toBe(theme.border.hairline);
     expect(style.borderRadius).toBe(theme.radius.control);

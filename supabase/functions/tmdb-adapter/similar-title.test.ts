@@ -172,3 +172,86 @@ Deno.test('B401: an id any leg marks adult is excluded from every leg, whichever
   assert(!ids(a).includes(x.id), 'ordinary first, flagged later');
   assert(!ids(b).includes(x.id), 'flagged first, ordinary later');
 });
+
+// ---------------------------------------------------------------------------
+// IQA round 1 (2026-12-19): the unrelated tier, unknown genres, and the provider reads.
+// ---------------------------------------------------------------------------
+
+/** A small deterministic PRNG, so the property test below is the same test every run. */
+function prng(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+Deno.test('the documented contract: an unrelated candidate never outranks a related one', () => {
+  // The counterexample the penalty alone allowed: unrelated, first in both provider lists
+  // and in the source's language, against a related film last in one list.
+  const unrelated = e(9_710_001, [ACTION], 'te');
+  const related = e(9_710_002, [COMEDY, ROMANCE, 10751, 10402], 'en'); // overlap 1/5
+  const filler = Array.from({ length: 18 }, (_, i) => e(9_710_100 + i, [DRAMA], 'en'));
+  const out = blendSimilar(source, {
+    ...empty,
+    recommendations: [unrelated, ...filler, related],
+    similar: [unrelated],
+  });
+  assert(rankOf(out, related.id) >= 0, 'the related film is in the list');
+  assert(rankOf(out, related.id) < rankOf(out, unrelated.id), 'related beats unrelated');
+  assert(out.find((row) => row.id === unrelated.id)!.why.unrelated, 'still present, marked');
+
+  // And as a property, over 300 seeded random pools.
+  const genrePool = [COMEDY, DRAMA, ROMANCE, CRIME, THRILLER, ACTION, 14, 27, 878];
+  const langs = ['te', 'en', 'hi', 'ko'];
+  for (let seed = 1; seed <= 300; seed += 1) {
+    const rand = prng(seed);
+    const pick = <T>(xs: T[]) => xs[Math.floor(rand() * xs.length)];
+    const entry = (i: number) =>
+      e(
+        9_720_000 + seed * 100 + i,
+        Array.from({ length: 1 + Math.floor(rand() * 3) }, () => pick(genrePool)),
+        pick(langs),
+      );
+    const pool = Array.from({ length: 40 }, (_, i) => entry(i));
+    const slice = () => pool.filter(() => rand() < 0.35);
+    const got = blendSimilar(source, {
+      recommendations: slice(),
+      similar: slice(),
+      keywordGlobal: slice(),
+      keywordLanguage: slice(),
+      genreLanguage: slice(),
+    });
+    // On this lineage `BLEND.retain` runs after the tier and may hold TMDB's own first nine
+    // back into the first nine, marked `why.held`. Those placements are the retain rule's,
+    // so the tier is checked over every row the blend placed by its score.
+    const scored = got.filter((row) => !row.why.held);
+    const firstUnrelated = scored.findIndex((row) => row.why.unrelated);
+    if (firstUnrelated >= 0) {
+      assert(
+        scored.slice(firstUnrelated).every((row) => row.why.unrelated),
+        `seed ${seed}: a related candidate sits below an unrelated one`,
+      );
+    }
+  }
+});
+
+Deno.test('unknown genres are not "unrelated": a source or candidate with no genre ids', () => {
+  // A source TMDB sent without genres: nothing can be proven unrelated, so the provider's
+  // own order survives instead of every entry being demoted below the keyword legs.
+  const bare = { id: 9_730_000, genreIds: [], originalLanguage: 'te' };
+  const recs = Array.from({ length: 5 }, (_, i) => e(9_730_100 + i, [ACTION], 'en'));
+  const out = blendSimilar(bare, { ...empty, recommendations: recs });
+  assertEquals(ids(out), ids(recs));
+  assert(out.every((row) => !row.why.unrelated));
+
+  // A candidate without genre ids is unknown, not unrelated.
+  const unknown = { id: 9_730_200, original_language: 'en' } as BlendEntry;
+  const got = blendSimilar(source, { ...empty, recommendations: [unknown, e(9_730_201, [ACTION], 'en')] });
+  assertEquals(got.find((row) => row.id === unknown.id)!.why.unrelated, false);
+  assertEquals(got.find((row) => row.id === 9_730_201)!.why.unrelated, true);
+  assert(rankOf(got, unknown.id) < rankOf(got, 9_730_201));
+});

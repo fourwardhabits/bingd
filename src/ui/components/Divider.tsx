@@ -1,6 +1,6 @@
 import { StyleSheet, View } from 'react-native';
 
-import { theme } from '../tokens';
+import { createThemedStyles } from '../tokens';
 import { Text } from './Text';
 
 export type DividerProps = {
@@ -16,6 +16,7 @@ export type DividerProps = {
 };
 
 export function Divider({ label }: DividerProps) {
+  const styles = useStyles();
   if (!label) return <View style={styles.rule} />;
 
   return (
@@ -31,7 +32,7 @@ export function Divider({ label }: DividerProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   rule: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: theme.border.hairline,
@@ -48,4 +49,4 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
     backgroundColor: theme.border.hairline,
   },
-});
+}));

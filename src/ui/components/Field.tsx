@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { forwardRef, useId, useImperativeHandle, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View, type TextInputProps } from 'react-native';
 
-import { inputText, theme } from '../tokens';
+import { inputText, createThemedStyles, useTheme } from '../tokens';
 import { useEnsureVisible } from './KeyboardScreen';
 import { Text } from './Text';
 
@@ -21,6 +21,8 @@ export const Field = forwardRef<TextInput, FieldProps>(function Field(
   { label, hint, error, onFocus, ...rest },
   ref,
 ) {
+  const theme = useTheme();
+  const styles = useStyles();
   const id = useId();
   const description = error ?? hint;
 
@@ -126,7 +128,7 @@ export const Field = forwardRef<TextInput, FieldProps>(function Field(
   );
 });
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   wrapper: { gap: theme.space[1] },
   row: { justifyContent: 'center' },
   // Room for the eye, so a long password never runs under it.
@@ -155,4 +157,4 @@ const styles = StyleSheet.create({
   // first line of the bio would touch the border.
   inputMultiline: { paddingVertical: theme.space[2], textAlignVertical: 'top' },
   inputError: { borderColor: theme.semantic.danger },
-});
+}));

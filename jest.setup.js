@@ -187,3 +187,17 @@ beforeEach(() => {
   globalThis.__modalShows.pending.length = 0;
   globalThis.__modalShows.refused = 0;
 });
+
+/**
+ * **§25's release notes are absent from suites that are not about them.**
+ *
+ * The Feed draws What's new over itself, once, for a returning account in the new layout,
+ * and every Feed suite here signs in a returning account with an empty preference store.
+ * Those suites are about the Feed, so the sheet is not drawn there. The suites that test it
+ * (`whats-new/WhatsNew.test.tsx`, and the Feed's own mount in `FeedMode.test.tsx`)
+ * `jest.unmock` this module. Everything else in it, first-run setup's marker included, is real.
+ */
+jest.mock('@/features/whats-new/WhatsNewSheet', () => ({
+  ...jest.requireActual('@/features/whats-new/WhatsNewSheet'),
+  WhatsNewSheet: () => null,
+}));

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 import { useStableBottomInset } from '@/ui/components/use-stable-bottom-inset';
 
 /**
@@ -35,6 +35,7 @@ import { useStableBottomInset } from '@/ui/components/use-stable-bottom-inset';
  * screen or with a large system font the content above scrolls and the CTA stays put.
  */
 export function OnboardingFooter({ children }: { children: ReactNode }) {
+  const styles = useStyles();
   const bottomInset = useStableBottomInset();
 
   return (
@@ -47,7 +48,7 @@ export function OnboardingFooter({ children }: { children: ReactNode }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   footer: {
     paddingHorizontal: theme.layout.gutter,
     paddingTop: theme.space[3],
@@ -55,4 +56,4 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.border.hairline,
   },
-});
+}));

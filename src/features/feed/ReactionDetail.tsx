@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Avatar, Sheet, SkeletonRow, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 
 import { REACTIONS, type ReactionKind, type ReactionSummary } from './use-reactions';
 
@@ -34,6 +34,7 @@ export type ReactionDetailProps = {
  * follow still resolves to the same access-safe page it always did.
  */
 export function ReactionDetail({ summary, loading, onClose, onPressPerson }: ReactionDetailProps) {
+  const styles = useStyles();
   const [filter, setFilter] = useState<ReactionKind | null>(null);
 
   if (!summary) {
@@ -123,6 +124,7 @@ function FilterChip({
   selected: boolean;
   onPress: () => void;
 }) {
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="tab"
@@ -170,7 +172,7 @@ const CHIP_SLOP = {
   right: theme.space[1],
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   filters: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -203,4 +205,4 @@ const styles = StyleSheet.create({
   residual: { paddingHorizontal: theme.layout.gutter, paddingTop: theme.space[2] },
   loading: { paddingHorizontal: theme.layout.gutter, paddingBottom: theme.space[3] },
   pressed: { opacity: 0.7 },
-});
+}));

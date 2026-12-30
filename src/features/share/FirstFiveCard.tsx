@@ -1,9 +1,9 @@
 import { forwardRef } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 
 import { formatScore } from '@/features/collection/score';
 import { Text } from '@/ui/components';
-import { fontFamily, theme } from '@/ui/tokens';
+import { fontFamily, createThemedStyles } from '@/ui/tokens';
 
 import type { FirstFiveRow } from './first-five';
 
@@ -42,6 +42,7 @@ export const FirstFiveCard = forwardRef<View, FirstFiveCardProps>(function First
   { rows, username },
   ref,
 ) {
+  const styles = useStyles();
   return (
     <View ref={ref} collapsable={false} style={styles.card} testID="first-five-card">
       <View style={styles.body}>
@@ -96,7 +97,7 @@ export const FirstFiveCard = forwardRef<View, FirstFiveCardProps>(function First
   );
 });
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   card: {
     width: FIRST_FIVE_CARD_SIZE.width,
     height: FIRST_FIVE_CARD_SIZE.height,
@@ -159,4 +160,4 @@ const styles = StyleSheet.create({
     color: theme.text.inverse,
   },
   answer: { color: theme.text.inverse },
-});
+}));

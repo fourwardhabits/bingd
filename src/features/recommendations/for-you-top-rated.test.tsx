@@ -1,4 +1,5 @@
 import { fireEvent, waitFor, within } from '@testing-library/react-native';
+import { showFacet } from '@/test-utils/filter-facets';
 
 import { prefStore } from '@/test-utils/prefs-store';
 import { renderWithProviders } from '@/test-utils/render';
@@ -463,8 +464,11 @@ describe('a filter that matches nothing on the pages loaded so far', () => {
     await waitFor(() => expect(view.getByLabelText('Film p-0, 2014')).toBeTruthy());
 
     await fireEvent.press(view.getByRole('button', { name: 'Filters' }));
+
+    await showFacet(view, 'Genre');
     await waitFor(() => expect(view.getByText('Comedy')).toBeTruthy());
     await fireEvent.press(view.getByText('Comedy'));
+    await showFacet(view, 'Decade');
     await fireEvent.press(view.getByText('1990s'));
     await fireEvent.press(view.getByText('Apply'));
 
@@ -491,8 +495,11 @@ describe('a filter that matches nothing on the pages loaded so far', () => {
     await waitFor(() => expect(view.getByLabelText('The Only Drama, 2014')).toBeTruthy());
 
     await fireEvent.press(view.getByRole('button', { name: 'Filters' }));
+
+    await showFacet(view, 'Genre');
     await waitFor(() => expect(view.getByText('Comedy')).toBeTruthy());
     await fireEvent.press(view.getByText('Comedy'));
+    await showFacet(view, 'Decade');
     await fireEvent.press(view.getByText('2010s'));
     await fireEvent.press(view.getByText('Apply'));
 
@@ -547,6 +554,7 @@ describe('keep looking on a deeply scrolled wall', () => {
     // Comedy alone matches three, so the wall renders and can be scrolled — and the
     // auto-advance spends its ten pages getting there.
     await fireEvent.press(view.getByRole('button', { name: 'Filters' }));
+    await showFacet(view, 'Genre');
     await waitFor(() => expect(view.getByText('Comedy')).toBeTruthy());
     await fireEvent.press(view.getByText('Comedy'));
     await fireEvent.press(view.getByText('Apply'));
@@ -571,6 +579,7 @@ describe('keep looking on a deeply scrolled wall', () => {
     // Now a filter combination nothing loaded satisfies, which resets the budget to ten
     // while the wall sits far deeper than that.
     await fireEvent.press(view.getByTestId('for-you-filters'));
+    await showFacet(view, 'Decade');
     await waitFor(() => expect(view.getByText('1990s')).toBeTruthy());
     await fireEvent.press(view.getByText('1990s'));
     await fireEvent.press(view.getByText('Apply'));

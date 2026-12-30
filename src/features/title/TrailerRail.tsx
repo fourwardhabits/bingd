@@ -119,7 +119,7 @@ export function TrailerRail({
               ) : null}
               {uri ? (
                 <View style={styles.play} pointerEvents="none">
-                  <Ionicons name="play" size={theme.layout.icon.md} color={theme.semantic.action} />
+                  <Ionicons name="play" size={theme.layout.icon.md} color={brand.maroon} />
                 </View>
               ) : null}
             </View>

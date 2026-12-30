@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { bandSizes, scoreFor } from '@/features/collection/score';
 import {
@@ -435,6 +435,33 @@ async function cachedSimilar(ids: readonly string[]): Promise<Map<string, string
   return byAnchor;
 }
 
+/**
+ * **The slate's two public reads, started as soon as their own inputs exist** (P17-4).
+ *
+ * The trending lists depend on the medium alone, and the cached `similar` lists of the liked
+ * band on the rankings alone; both are catalogue facts, the same for every reader. They were
+ * started only once every gate of the slate had settled (watched, the collection, the engine,
+ * the dismissed titles), so a cold wall waited for the slowest of those before its first
+ * catalogue read even left. Now each is a query of its own, started beside the rankings and
+ * never subscribed to (no render of its own), and the slate's queryFn asks the same cache for
+ * it: the read in flight, or the one just landed, rather than a second request.
+ *
+ * **Once each.** Only the first slate run for a medium, and for a set of ids, takes the early
+ * read; a refetch, a Refresh or a retry reads afresh exactly as before, so a list another
+ * reader's fill wrote since is seen (review m1), and the request count is the old one.
+ *
+ * Keyed by what they are and nothing about the reader, so no account can see another's data
+ * through them; no new request is made that the slate did not already make.
+ */
+/**
+ * How long an early read may stand in for the slate's own: the first-load window and no
+ * more, so a slate drawn later (another mount, a stale wall) reads both lists fresh.
+ */
+const EARLY_READ_STALE = 60_000;
+const trendingKey = (medium: Medium) => ['for-you-trending', medium] as const;
+const similarKey = (ids: readonly string[]) => ['for-you-similar-cached', ids.join(',')] as const;
+const readTrending = (medium: Medium) => Promise.all(TRENDING_FOR[medium].map(trendingFallback));
+
 async function trendingFallback(listKey: string): Promise<string[]> {
   const { data, error } = await supabase
     .from('provider_list_cache')
@@ -453,6 +480,8 @@ type CandidateRow = {
   title: string;
   release_date: string | null;
   poster_path: string | null;
+  /** On the `media_items` read; `catalogue_candidates` does not return it. */
+  backdrop_path?: string | null;
   kind: 'movie' | 'series' | 'season';
   genres: string[] | null;
   original_language: string | null;
@@ -496,7 +525,9 @@ async function candidatesFor(ids: readonly string[], medium: Medium): Promise<Ca
 
   const { data, error } = await supabase
     .from('media_items')
-    .select('id, title, release_date, poster_path, kind, genres, original_language, popularity')
+    .select(
+      'id, title, release_date, poster_path, backdrop_path, kind, genres, original_language, popularity',
+    )
     .in('id', ids as string[])
     // The medium the viewer is looking at. A movie anchor's list is nearly all
     // films, but TMDB will put a show in it, and a film on the TV wall reads as a bug.
@@ -614,6 +645,9 @@ function candidateFrom(row: CandidateRow): Candidate {
     title: row.title,
     year: row.release_date ? Number(row.release_date.slice(0, 4)) : null,
     posterPath: row.poster_path,
+    // The same row's landscape still, for the lead's art only (never scored). Null where
+    // the source did not read it (`catalogue_candidates`), not a guess.
+    backdropPath: row.backdrop_path ?? null,
     kind: row.kind === 'series' ? 'series' : 'movie',
     // Product genres, and this one is load-bearing rather than cosmetic: the taste
     // vector is built from the reader's ranked entries, which come through
@@ -870,21 +904,55 @@ export function useForYou(
   // The liked band only. Which of it anchors this launch is decided in the queryFn
   // (`selectAnchors`), because the selection prefers titles whose lists are already cached
   // and only the query can know that.
-  const liked = ranked.data
-    ? likedFrom(
-        medium === 'tv' ? [...ranked.data, ...(shows.data ?? [])] : ranked.data,
-        medium,
-        filters,
-      )
-    : [];
+  // Query data is immutable. Reuse the derived inputs on focus and page changes.
+  const liked = useMemo(
+    () =>
+      ranked.data
+        ? likedFrom(
+            medium === 'tv' ? [...ranked.data, ...(shows.data ?? [])] : ranked.data,
+            medium,
+            filters,
+          )
+        : [],
+    [ranked.data, medium, shows.data, filters],
+  );
   const likedCount = liked.length;
+  // The read bound of the liked band (see `readIds` in the queryFn): the same ids, and so
+  // the same cached read, that the slate asks for first.
+  const earlyReadIds = useMemo(
+    () => liked.slice(0, CACHED_READ_LIMIT).map((anchor) => anchor.mediaItemId),
+    [liked],
+  );
+  // Started beside the rankings, never subscribed to: see `trendingKey` (P17-4).
+  /** Which early reads a slate run has already taken: each serves one run only. */
+  const earlyTaken = useRef(new Set<string>());
+  useQuery({
+    queryKey: trendingKey(medium),
+    queryFn: () => readTrending(medium),
+    enabled: Boolean(userId),
+    staleTime: EARLY_READ_STALE,
+    retry: false,
+    notifyOnChangeProps: [],
+  });
+  useQuery({
+    queryKey: similarKey(earlyReadIds),
+    queryFn: () => cachedSimilar(earlyReadIds),
+    enabled:
+      Boolean(userId) && ranked.isSuccess && (medium !== 'tv' || !shows.isPending) && earlyReadIds.length > 0,
+    staleTime: EARLY_READ_STALE,
+    retry: false,
+    notifyOnChangeProps: [],
+  });
   /** Fixed per process: a cold launch draws new anchors; a render, refetch or Refresh does not. */
   const anchorSeed = recommendationAnchorSeed();
   /** The shows already met, for the TV wall. Empty on Movies, where ids already match. */
-  const metSeries =
-    medium === 'tv'
-      ? seriesAlreadyMet(logged.data?.entries, seasons.data, shows.data)
-      : new Set<string>();
+  const metSeries = useMemo(
+    () =>
+      medium === 'tv'
+        ? seriesAlreadyMet(logged.data?.entries, seasons.data, shows.data)
+        : new Set<string>(),
+    [medium, logged.data?.entries, seasons.data, shows.data],
+  );
 
   /**
    * Everything the *viewer* controls that changes this slate, as one string.
@@ -920,8 +988,11 @@ export function useForYou(
    * comfortably inside them. Nothing the person using the app can do falls in that gap.
    */
   const inputs = [
-    rankingFingerprint(movies.data ?? [], seasons.data ?? [], shows.data ?? []),
-    setFingerprint(watched.data ?? []),
+    useMemo(
+      () => rankingFingerprint(movies.data ?? [], seasons.data ?? [], shows.data ?? []),
+      [movies.data, seasons.data, shows.data],
+    ),
+    useMemo(() => setFingerprint(watched.data ?? []), [watched.data]),
     /**
      * **This launch's anchor seed** (2026-09-13). The rankings above no longer decide the
      * anchors on their own — the seed does too — so a key without it could serve a slate
@@ -931,7 +1002,7 @@ export function useForYou(
     String(anchorSeed),
     // And, on TV, the shows already met: `logged` refetches on its own clock, and a key
     // that did not carry it could cache half an hour of a show the reader just logged.
-    setFingerprint(metSeries),
+    useMemo(() => setFingerprint(metSeries), [metSeries]),
   ].join('|');
 
   /**
@@ -1044,7 +1115,7 @@ export function useForYou(
       },
       [drawSeed, arrangementStart, shownAt, refreshedAway, dismissed.data, exposure.data, pages],
     ),
-    queryFn: async (): Promise<ForYouScoring> => {
+    queryFn: async ({ client }): Promise<ForYouScoring> => {
       // Films, seasons and whole shows, each scored against its own pool's bands, and the
       // rows of one series sharing one unit of influence (`seriesUnitWeights`).
       const pools = {
@@ -1102,7 +1173,16 @@ export function useForYou(
        * anyway. Which list is *used* is decided below exactly as before, so an anchored
        * TV wall still gets no popularity padding.
        */
-      const trendingReads = Promise.all(TRENDING_FOR[medium].map(trendingFallback));
+      // The early query's read, once (P17-4); every later run reads afresh, as before.
+      const trendingEarly = `trending:${medium}`;
+      const trendingReads = earlyTaken.current.has(trendingEarly)
+        ? readTrending(medium)
+        : client.fetchQuery({
+            queryKey: trendingKey(medium),
+            queryFn: () => readTrending(medium),
+            staleTime: EARLY_READ_STALE,
+          });
+      earlyTaken.current.add(trendingEarly);
       // Under V2 the follow graph is not a candidate source: following alone has no effect.
       // The allowlist-only `v2_metadata_social` prototype asks on the Films wall (`SOCIAL_SOURCE`).
       const socialRead = asksSocial(engine, medium)
@@ -1115,7 +1195,18 @@ export function useForYou(
         engine === 'v2_hybrid'
           ? collaborativeCandidates(medium)
           : Promise.resolve(new Map<string, Collaborative>());
-      let lists = await cachedSimilar(readIds);
+      // The early read of the same ids, once (P17-4); a refetch reads afresh, as before.
+      const similarEarly = `similar:${readIds.join(',')}`;
+      const similarRead =
+        readIds.length === 0 || earlyTaken.current.has(similarEarly)
+          ? cachedSimilar(readIds)
+          : client.fetchQuery({
+              queryKey: similarKey(readIds),
+              queryFn: () => cachedSimilar(readIds),
+              staleTime: EARLY_READ_STALE,
+            });
+      earlyTaken.current.add(similarEarly);
+      let lists = await similarRead;
       const selectionKey = [
         userId,
         anchorSeed,

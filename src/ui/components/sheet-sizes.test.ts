@@ -16,8 +16,14 @@ const STANDARD = [
   'src/features/recommendations/GroupPicksSheet.tsx',
   'src/features/title/FollowingRatingsSheet.tsx',
   'src/features/recommendations/RecommendersSheet.tsx',
-  'src/features/goals/GoalTitlesSheet.tsx',
 ];
+
+/**
+ * The standard sheet with its pinned Close in the original layout, and a full page under
+ * the compact back bar in the new one (P17-5): the size and the Close are the fallback's
+ * alone, and the page draws neither.
+ */
+const STANDARD_OR_PAGE = ['src/features/goals/GoalTitlesSheet.tsx'];
 
 /**
  * Confirmations, menus, inline editors, the log and ranking flows, Report and small
@@ -146,6 +152,20 @@ describe('sheet sizes', () => {
     }
     expect(read(path)).toMatch(/DismissFooter/);
   });
+
+  it.each(STANDARD_OR_PAGE)(
+    '%s is the standard size with a pinned Close, or a full page in the new layout',
+    (path) => {
+      const tags = sheetTags(read(path));
+      expect(tags.length).toBeGreaterThan(0);
+      for (const tag of tags) {
+        expect(tag).toMatch(/size=\{HONEY \? undefined : 'standard'\}/);
+        expect(tag).toMatch(/fullPage=\{HONEY\}/);
+        expect(tag).toMatch(/footer=\{HONEY \? undefined : <DismissFooter/);
+      }
+      expect(read(path)).toMatch(/<PageBackHeader/);
+    },
+  );
 
   it.each(CONTENT)('%s keeps its content-sized sheet', (path) => {
     const tags = sheetTags(read(path));

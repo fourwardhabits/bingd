@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { StyleSheet, View } from 'react-native';
 
-import { theme } from '../tokens';
+import { theme, createThemedStyles } from '../tokens';
 import { posterHasShadow, posterRadius, type PosterSize } from '../tokens';
 import { Text } from './Text';
 
@@ -29,6 +29,7 @@ export type PosterProps = {
  * title-page hero is the app's one full-bleed surface and it is not a Poster.
  */
 export function Poster({ uri, title, size = 'sm', width, blurhash, priority }: PosterProps) {
+  const styles = useStyles();
   const { height } = theme.poster[size];
   const responsive = typeof width === 'number' || width === 'fill';
   const frameWidth = width === 'fill' ? '100%' : width ?? theme.poster[size].width;
@@ -90,6 +91,7 @@ function MissingArtwork({
   size: PosterSize;
   radius: number;
 }) {
+  const styles = useStyles();
   const initials = title
     .split(/\s+/)
     .slice(0, 2)
@@ -117,7 +119,7 @@ function MissingArtwork({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   frame: {
     backgroundColor: theme.surface.sunken,
     overflow: 'visible',
@@ -151,4 +153,4 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.border.hairline,
   },
-});
+}));

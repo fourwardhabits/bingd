@@ -103,7 +103,7 @@ export function CelebrationBackdrop({ grid }: CelebrationBackdropProps) {
             // `posterUri` returns null for an empty path, and `celebrationGrid` has
             // already excluded those — `?? undefined` is what says so to the type
             // rather than a second filter that could disagree with the first.
-            source={{ uri: posterUri(poster.posterPath, 'card') ?? undefined }}
+            source={{ uri: posterUri(poster.posterPath, 'row') ?? undefined }}
             style={{ width: cell, height: cellHeight }}
             contentFit="cover"
             // No transition. Twenty posters fading in at slightly different times is a

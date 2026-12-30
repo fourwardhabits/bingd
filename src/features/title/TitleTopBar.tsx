@@ -3,7 +3,8 @@ import { Animated, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text } from '@/ui/components';
-import { inkAlpha, theme } from '@/ui/tokens';
+import { brand, inkAlpha, createThemedStyles, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 /**
  * The bar height above the status bar, per platform.
@@ -35,6 +36,31 @@ export const NAV_BAR_HEIGHT = Platform.select({ android: 56, default: 44 }) as n
  * shadow the eye does not name.
  */
 const DISC = inkAlpha(0.28);
+
+/**
+ * **The artwork chrome in the new layout** (§65, measured defect C15).
+ *
+ * The Parchment glyph on the faint Ink disc above measured 1.68:1 on white artwork where
+ * the hero's top scrim is at its 0.06 stop, 2.25:1 at its 0.22 stop, and lower again
+ * pressed, because the press faded the whole control to 0.7. And its two-glyph crossfade
+ * has a midpoint where a half Parchment and a half Ink glyph sit on a half-arrived ground,
+ * which on dark artwork is where the icon goes.
+ *
+ * So the new layout draws **one glyph in the page's own text colour on a disc of the
+ * page's own colour** (`fade`: Paper in Light, Wine in Dark since §68):
+ *
+ * - On artwork the disc carries the contrast, whatever the picture: at 0.75 the worst
+ *   case over white, black and grey art, every top-scrim stop of both heroes, every point
+ *   of the scroll and pressed is 5.3:1 (TitleChromeContrast.test.tsx).
+ * - **Nothing crossfades.** The disc is the colour of the ground that arrives under it, so
+ *   it does not need to fade; it disappears into the header as the header arrives, and
+ *   the glyph never changes colour.
+ * - **Pressed darkens the disc and dims the glyph a little** instead of fading the
+ *   control, so a press raises the disc's contrast.
+ * - The 44pt control, the transparent bar and the artwork are unchanged; only the
+ *   32pt disc sits on the picture, as before. The minimal layout keeps the original.
+ */
+export const ARTWORK_CHROME = { disc: 0.75, discPressed: 0.9, glyphPressed: 0.8 } as const;
 
 export type TitleTopBarProps = {
   /**
@@ -119,6 +145,7 @@ export function TitleTopBar({
   title,
   subtitle,
 }: TitleTopBarProps) {
+  const styles = useStyles();
   const insets = useSafeAreaInsets();
   // The light treatment is the inverse of the dark one, so one value drives both and
   // there is no moment where neither is drawn.
@@ -209,6 +236,23 @@ function BarButton({
   onArtwork: Animated.AnimatedInterpolation<number> | Animated.AnimatedSubtraction<number>;
   testID: string;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
+  if (HONEY) {
+    // One glyph on a disc of the page's colour, held through the scroll (ARTWORK_CHROME).
+    return (
+      <Pressable
+        testID={testID}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        onPress={onPress}
+        hitSlop={theme.space[2]}
+        style={styles.control}
+      >
+        {({ pressed }) => <ArtworkChromeGlyph icon={icon} pressed={pressed} testID={testID} />}
+      </Pressable>
+    );
+  }
   return (
     <Pressable
       testID={testID}
@@ -222,7 +266,7 @@ function BarButton({
         {/* The disc and the light glyph fade together, because they are one treatment:
             a Parchment icon needs the disc and an Ink one on Paper must not have it. */}
         <View style={styles.disc}>
-          <Ionicons name={icon} size={theme.layout.icon.md} color={theme.text.inverse} />
+          <Ionicons name={icon} size={theme.layout.icon.md} color={brand.parchment} />
         </View>
       </Animated.View>
       <Animated.View style={[styles.glyph, { opacity: progress }]}>
@@ -232,7 +276,38 @@ function BarButton({
   );
 }
 
-const styles = StyleSheet.create({
+/** The new layout's disc and glyph, pressed or not (ARTWORK_CHROME). */
+export function ArtworkChromeGlyph({
+  icon,
+  pressed,
+  testID,
+}: {
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  pressed: boolean;
+  testID: string;
+}) {
+  const theme = useTheme();
+  const styles = useStyles();
+  return (
+    <>
+      <View style={styles.glyph} pointerEvents="none">
+        <View
+          style={[styles.pageDisc, pressed && styles.pageDiscPressed]}
+          testID={`${testID}-disc`}
+        />
+      </View>
+      <View
+        style={[styles.glyph, pressed && styles.pageGlyphPressed]}
+        pointerEvents="none"
+        testID={`${testID}-glyph`}
+      >
+        <Ionicons name={icon} size={theme.layout.icon.md} color={theme.text.primary} />
+      </View>
+    </>
+  );
+}
+
+const useStyles = createThemedStyles((theme) => ({
   bar: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2 },
   ground: {
     position: 'absolute',
@@ -271,6 +346,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: DISC,
   },
+  // The new layout's disc: the same 32pt, in the page's own colour (ARTWORK_CHROME).
+  pageDisc: {
+    width: 32,
+    height: 32,
+    borderRadius: theme.radius.full,
+    backgroundColor: theme.fade(ARTWORK_CHROME.disc),
+  },
+  pageDiscPressed: { backgroundColor: theme.fade(ARTWORK_CHROME.discPressed) },
+  pageGlyphPressed: { opacity: ARTWORK_CHROME.glyphPressed },
   // Both copies occupy the same box, so the crossfade does not move the glyph by a pixel.
   glyph: {
     position: 'absolute',
@@ -283,4 +367,4 @@ const styles = StyleSheet.create({
   },
   titleBlock: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   pressed: { opacity: 0.7 },
-});
+}));

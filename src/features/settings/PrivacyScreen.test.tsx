@@ -45,6 +45,8 @@ jest.mock('@/lib/supabase', () => ({
       const chain: Record<string, unknown> = {
         select: () => chain,
         eq: () => chain,
+        is: () => chain,
+        maybeSingle: async()=>({data:{token:'exampletoken'},error:null}),
         single: async () => {
           if (mockAccount.gate) await mockAccount.gate;
           return { data: { visibility: mockAccount.visibility }, error: null };
@@ -95,6 +97,11 @@ const open = async () => {
 };
 
 describe('what the privacy screen promises', () => {
+  it('keeps existing invitation links off the privacy screen',async()=>{
+    const view=await open();
+    expect(view.queryByText(/bingd.app\/i\//)).toBeNull();
+    expect(view.queryByText('Copy link')).toBeNull();
+  });
   it('never claims a private account is hidden from search', async () => {
     mockAccount.visibility = 'private';
     const view = await open();
@@ -121,7 +128,7 @@ describe('what the privacy screen promises', () => {
     const view = await open();
 
     await waitFor(() =>
-      expect(view.getByText(/ranked titles, watchlist, reviews and activity/)).toBeTruthy(),
+      expect(view.getByText(/scores, watchlist, reviews and activity/)).toBeTruthy(),
     );
   });
 
@@ -134,9 +141,9 @@ describe('what the privacy screen promises', () => {
     const view = await open();
 
     await waitFor(() =>
-      expect(view.getByText(/Anyone on bingd can see your ranked titles/)).toBeTruthy(),
+      expect(view.getByText(/Anyone on bingd can follow you/)).toBeTruthy(),
     );
-    expect(view.queryByText(/can still find you by name or @handle/)).toBeNull();
+    expect(view.getByText(/can still find you by name or @handle/)).toBeTruthy();
   });
 
   it('promises watch dates and unshared notes on both settings', async () => {
@@ -157,13 +164,13 @@ describe('what the privacy screen promises', () => {
    * the public setting to somebody who is private for as long as the query takes. The
    * switch already refuses to guess; the copy has to refuse too.
    */
-  it('describes neither setting until it knows which one is on', async () => {
+  it('leaves the live state unknown while explaining both options', async () => {
     // Held open for the whole test, so "still loading" is a state this creates rather
     // than one it hopes the scheduler leaves it in. See `mockAccount.gate`.
     mockAccount.gate = new Promise<void>(() => {});
     const view = await renderWithProviders(<PrivacyScreen />);
 
-    expect(view.queryByText(/Anyone on bingd can see your ranked titles/)).toBeNull();
-    expect(view.queryByText(/can still find you by name or @handle/)).toBeNull();
+    expect(view.getByText(/Checking your setting/)).toBeTruthy();
+    expect(view.getByText(/can still find you by name or @handle/)).toBeTruthy();
   });
 });

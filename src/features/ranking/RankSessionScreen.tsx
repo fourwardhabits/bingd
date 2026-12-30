@@ -1,8 +1,7 @@
-import { Ionicons } from '@expo/vector-icons';
 import * as Crypto from 'expo-crypto';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { useCurrentProfile } from '@/features/auth';
 import { invalidateAfterCollectionChange } from '@/features/collection/invalidate';
@@ -22,7 +21,6 @@ import {
   rankingBacklog,
   type BacklogTarget,
 } from './backlog';
-import { refineCandidates } from './refine';
 import { RefineScreen } from './RefineScreen';
 import {
   RankedSummary,
@@ -30,6 +28,7 @@ import {
   SessionHeader,
   type RankedSummaryTitle,
 } from './RankedSummary';
+import { useCountUpLedger } from './count-up';
 import { Comparison as ComparisonView, SkipTitleLink } from './RankingSheet';
 import { outcomeUnknown, rankAnswer, rankBack, rankSkip, type SessionStep } from './session';
 import { seedPivotCard } from './pivot-card';
@@ -82,8 +81,7 @@ export function askPosterWidth({
  *   refine   titles already ranked whose evidence is thin (`RefineScreen`, T5).
  *
  * Both run the same comparison view over the same `rank_*` calls; there is no second
- * ranking algorithm. A backlog sitting that empties the queue may offer Refine — only on
- * an explicit tap, and only when the server says the batch is worth it.
+ * ranking algorithm. Refinement remains a separate action in Collection.
  */
 export function RankSessionScreen({
   medium,
@@ -94,11 +92,10 @@ export function RankSessionScreen({
   start: RankSessionSource;
   onExit: () => void;
 }) {
-  const [source, setSource] = useState<RankSessionSource>(start);
-  return source === 'refine' ? (
+  return start === 'refine' ? (
     <RefineScreen medium={medium} onExit={onExit} />
   ) : (
-    <BacklogSession medium={medium} onExit={onExit} onRefine={() => setSource('refine')} />
+    <BacklogSession medium={medium} onExit={onExit} />
   );
 }
 
@@ -117,8 +114,8 @@ type Phase =
    * at that moment, which decides whether the foot offers Keep ranking or the caught-up
    * transition — a sitting ended early must not claim the backlog is finished.
    */
-  | { kind: 'summary'; remaining: boolean; offerRefine: boolean }
-  | { kind: 'caughtUp'; offerRefine: boolean }
+  | { kind: 'summary'; remaining: boolean }
+  | { kind: 'caughtUp' }
   | { kind: 'failed'; target: BacklogTarget | null; message: string; changed: boolean };
 
 /**
@@ -137,11 +134,9 @@ type Phase =
 function BacklogSession({
   medium,
   onExit,
-  onRefine,
 }: {
   medium: RankingCategory;
   onExit: () => void;
-  onRefine: () => void;
 }) {
   const profile = useCurrentProfile();
   const queryClient = useQueryClient();
@@ -211,21 +206,10 @@ function BacklogSession({
     [analyticsMedium, profile.id, queryClient, sitting],
   );
 
-  const caughtUp = useCallback(async () => {
-    let offerRefine = false;
-    try {
-      const refine = await refineCandidates(medium, { limit: 1 });
-      offerRefine = refine.status === 'ready' && refine.cta.show;
-    } catch {
-      offerRefine = false;
-    }
-    /**
-     * A reader who placed nothing gets the plain caught-up screen: a summary of zero
-     * titles is a page that says "you did nothing", which is worse than the sentence.
-     */
-    if (placedRef.current > 0) setPhase({ kind: 'summary', remaining: false, offerRefine });
-    else setPhase({ kind: 'caughtUp', offerRefine });
-  }, [medium]);
+  const caughtUp = useCallback(() => {
+    if (placedRef.current > 0) setPhase({ kind: 'summary', remaining: false });
+    else setPhase({ kind: 'caughtUp' });
+  }, []);
 
   const loadNext = useCallback(async () => {
     setPhase({ kind: 'loading' });
@@ -424,22 +408,13 @@ function BacklogSession({
       return;
     }
     let remaining = true;
-    let offerRefine = false;
     try {
       const left = await rankingBacklog(medium, { limit: 1, skip: skipped.current });
       remaining = left.status === 'ready' && left.targets.length > 0;
     } catch {
       remaining = true;
     }
-    if (!remaining) {
-      try {
-        const refine = await refineCandidates(medium, { limit: 1 });
-        offerRefine = refine.status === 'ready' && refine.cta.show;
-      } catch {
-        offerRefine = false;
-      }
-    }
-    setPhase({ kind: 'summary', remaining, offerRefine });
+    setPhase({ kind: 'summary', remaining });
   };
 
   const target =
@@ -449,6 +424,8 @@ function BacklogSession({
 
   // The summary's numbers, from a read made after this sitting's last placement — not
   // the position and score each placement returned, which later ones shift.
+  // What has already counted up in this sitting (count-up.ts), so a score counts once.
+  const countUp = useCountUpLedger();
   const standing = useSettledStanding({
     userId: profile.id,
     medium,
@@ -601,6 +578,7 @@ function BacklogSession({
       ) : phase.kind === 'summary' ? (
         <RankedSummary
           heading={rankedHeading(ranked.length, 'ranked')}
+          countUp={countUp}
           titles={standing.titles}
           standing={standing.state}
           onRetry={standing.retry}
@@ -612,15 +590,6 @@ function BacklogSession({
                 /* The same queue, not a new one: `loadNext` reads the server again with
                    this sitting's skips still applied, so nothing is dealt twice. */
                 <Button label="Keep ranking" kind="secondary" onPress={() => void loadNext()} />
-              ) : phase.offerRefine ? (
-                <Button
-                  label="Refine a few rankings"
-                  kind="secondary"
-                  onPress={() => {
-                    endSitting('caught_up');
-                    onRefine();
-                  }}
-                />
               ) : null}
             </>
           }
@@ -630,23 +599,7 @@ function BacklogSession({
           <Text variant="title2" style={styles.centre}>
             You’re caught up.
           </Text>
-          {phase.offerRefine ? (
-            <>
-              <Text variant="body" tone="secondary" style={styles.centre}>
-                Refine a few rankings?
-              </Text>
-              <Button
-                label="Keep going"
-                onPress={() => {
-                  endSitting('caught_up');
-                  onRefine();
-                }}
-              />
-              <Button label="Done" kind="secondary" onPress={() => done('caught_up')} />
-            </>
-          ) : (
-            <Button label="Done" onPress={() => done('caught_up')} />
-          )}
+          <Button label="Done" onPress={() => done('caught_up')} />
         </Centred>
       ) : (
         <Centred>

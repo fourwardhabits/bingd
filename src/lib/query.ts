@@ -91,6 +91,11 @@ export const queryKeys = {
   // Cast search, which also spends a provider request and is keyed on the same normalised
   // query for the same reason. Its own branch so it can never be mistaken for title rows.
   castSearch: (query: string) => ['search', 'cast', query] as const,
+  // Search's discovery shelves (§65.2 #03). Catalogue rules are the same for everyone, so
+  // they are keyed by the shelf alone; On Repeat reads the viewer's own watches and is keyed
+  // by the account, for the reason `goals` records.
+  searchCategory: (categoryId: string, userId: string | null) =>
+    ['search', 'category', categoryId, userId ?? 'catalogue'] as const,
   seasons: (seriesId: string) => ['seasons', seriesId] as const,
   profile: (username: string) => ['profile', username] as const,
   // The four counts the own-profile header draws. Named here rather than left inline in
@@ -100,6 +105,10 @@ export const queryKeys = {
   // the watched collection (20260917001600), so `invalidateAfterCollectionChange` and
   // `invalidateAfterImport` invalidate it.
   profileStats: (userId: string) => ['profile-stats', userId] as const,
+  // The cover a profile's owner chose (§65.2 #04). Keyed by the subject, read through
+  // public_profiles, so the viewer's own visibility decides; a separate key so an older
+  // backend without the column fails this read alone.
+  profileCover: (userId: string) => ['profile-cover', userId] as const,
   // Targets and progress for one year. Keyed by the account for the reason `logState`
   // records above — a goal is own-read only, so an entry holding one must not be
   // reachable from a second account signed in on the same device.

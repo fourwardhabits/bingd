@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet } from 'react-native';
 
-import { theme } from '../tokens';
+import { theme, createThemedStyles, useTheme } from '../tokens';
 import { Text } from './Text';
 
 export type ToggleChipProps = {
@@ -47,6 +47,8 @@ export function ToggleChip({
   accessibilityLabel,
   verticalSlop = VERTICAL_SLOP,
 }: ToggleChipProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="checkbox"
@@ -72,7 +74,7 @@ export function ToggleChip({
 const VERTICAL_INSET = (theme.layout.minTapTarget - theme.layout.control.chipHeight) / 2;
 const VERTICAL_SLOP = { top: VERTICAL_INSET, bottom: VERTICAL_INSET };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -89,4 +91,4 @@ const styles = StyleSheet.create({
     borderColor: theme.semantic.action,
   },
   pressed: { opacity: 0.7 },
-});
+}));

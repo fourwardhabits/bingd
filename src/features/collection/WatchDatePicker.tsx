@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
 import { Text } from '@/ui/components';
 
 import {
@@ -47,6 +47,8 @@ export type WatchDatePickerProps = {
  * catching up on things they watched weeks ago.
  */
 export function WatchDatePicker({ value, anchor, onChange, onClear }: WatchDatePickerProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   const now = today();
   const [month, setMonth] = useState(value ?? anchor);
   const [gridOpen, setGridOpen] = useState(false);
@@ -172,6 +174,7 @@ function QuickChip({
   selected: boolean;
   onPress: () => void;
 }) {
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="button"
@@ -197,6 +200,7 @@ function Day({
   disabled: boolean;
   onPress: () => void;
 }) {
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="button"
@@ -218,7 +222,7 @@ function Day({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   container: { gap: theme.space[3], paddingHorizontal: theme.layout.gutter },
   // Wraps, since 2026-08-24. Three chips fit one line on a 375pt screen and four do
   // not, and a row that overflows silently clips whichever choice happens to be last.
@@ -248,4 +252,4 @@ const styles = StyleSheet.create({
   cell: { width: `${100 / 7}%`, textAlign: 'center' },
   day: { height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: theme.radius.control },
   daySelected: { backgroundColor: theme.semantic.action },
-});
+}));

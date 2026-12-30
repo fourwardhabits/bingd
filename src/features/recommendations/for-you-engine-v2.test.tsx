@@ -29,6 +29,8 @@ let mockRpcResults: Record<string, unknown> = {};
 /** RPCs that fail, as a server that predates them or an outage would. */
 let mockRpcErrors = new Set<string>();
 const mockRpcCalls: { name: string; args: unknown }[] = [];
+/** The columns each table read asked for (§68: the lead's still rides the same read). */
+const mockSelects: { table: string; columns: string }[] = [];
 
 jest.mock('@/lib/supabase', () => ({
   supabase: {
@@ -47,6 +49,10 @@ jest.mock('@/lib/supabase', () => ({
       for (const method of ['select', 'gt', 'gte', 'lte', 'order', 'limit']) {
         chain[method] = () => chain;
       }
+      chain.select = (columns: string = '*') => {
+        mockSelects.push({ table, columns });
+        return chain;
+      };
       chain.in = (column: string, values: unknown[]) => {
         filters.push((row) => !(column in row) || values.includes(row[column]));
         return chain;
@@ -129,6 +135,7 @@ beforeEach(() => {
   mockRpcResults = {};
   mockRpcErrors = new Set();
   mockRpcCalls.length = 0;
+  mockSelects.length = 0;
   resetRecommendationSession();
   resetImpressions();
 });
@@ -306,5 +313,61 @@ describe('Engine V2 on the For You wall', () => {
     await waitFor(() => expect(result.current.data?.engine).toBe('v2_hybrid'));
     expect(result.current.data?.collaborativeIds).toEqual([]);
     expect(result.current.data?.items.length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * **The lead's still rides the candidates' own read** (§68 checkpoint 3 review, §16). The
+ * `media_items` read that gives each candidate its poster now asks for `backdrop_path` too,
+ * so Recommended's lead can draw a 16:9 still without a request per title. The catalogue
+ * RPC returns no still (its columns are fixed server-side), so its titles carry none and the
+ * lead falls back to the centred poster. Never scored: the wall's titles and order are the
+ * same with stills and without.
+ */
+describe('the lead art on the candidates', () => {
+  const withStills = () =>
+    english.map((row, index) => ({
+      ...row,
+      backdrop_path: index % 2 === 0 ? `/${row.id}-still.jpg` : null,
+    }));
+
+  it('carries each title’s still from the same read as its poster, none from the catalogue', async () => {
+    setup('v2_metadata');
+    mockTables.media_items = withStills();
+    const { result } = await render();
+    await waitFor(() => expect(result.current.data?.engine).toBe('v2_metadata'));
+    const data = result.current.data!;
+
+    const reads = mockSelects.filter((read) => read.table === 'media_items');
+    const details = reads.filter((read) => read.columns.includes('poster_path'));
+    expect(details.length).toBeGreaterThan(0);
+    for (const read of details) expect(read.columns).toContain('backdrop_path');
+
+    const stills = new Map(withStills().map((row) => [row.id, row.backdrop_path]));
+    for (const item of data.scored) {
+      if (item.language === 'en') expect(item.backdropPath).toBe(stills.get(item.mediaItemId));
+      // A catalogue row: no still is read for it, so none is claimed.
+      else expect(item.backdropPath).toBeNull();
+    }
+    expect(data.items.some((item) => item.backdropPath)).toBe(true);
+  });
+
+  it('leaves the wall’s titles and order as they are without stills', async () => {
+    // One seed for both draws, so the only difference between them is the stills.
+    resetRecommendationSession(4242);
+    setup('v2_metadata');
+    const plain = await render();
+    await waitFor(() => expect(plain.result.current.data?.engine).toBe('v2_metadata'));
+    const order = plain.result.current.data!.items.map((item) => item.mediaItemId);
+    await plain.unmount();
+
+    resetRecommendationSession(4242);
+    resetImpressions();
+    mockRpcCalls.length = 0;
+    setup('v2_metadata');
+    mockTables.media_items = withStills();
+    const lit = await render();
+    await waitFor(() => expect(lit.result.current.data?.engine).toBe('v2_metadata'));
+    expect(lit.result.current.data!.items.map((item) => item.mediaItemId)).toEqual(order);
   });
 });

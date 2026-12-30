@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
+import { View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets, type Edge } from 'react-native-safe-area-context';
 
-import { theme } from '../tokens';
+import { theme, createThemedStyles } from '../tokens';
+import { HONEY } from '../tokens/wine';
+import { MastheadCap } from './MastheadCap';
 import { useStableBottomInset } from './use-stable-bottom-inset';
 
 const DEFAULT_EDGES: readonly Edge[] = ['top', 'left', 'right'];
@@ -28,6 +30,12 @@ export type ScreenProps = {
    * of the display, and a top inset would leave a Paper band above it.
    */
   edges?: readonly Edge[];
+  /**
+   * **A screen under the deep masthead** (§68, new layout): the top safe area takes the
+   * masthead's colour and light status bar content, so the app header below it reaches the
+   * top of the display. Ignored by the minimal layout and by a screen with no top edge.
+   */
+  masthead?: boolean;
 };
 
 export function Screen({
@@ -35,9 +43,17 @@ export function Screen({
   airy = false,
   includeBottomInset = false,
   edges = DEFAULT_EDGES,
+  masthead = false,
 }: ScreenProps) {
+  const styles = useStyles();
+  const insets = useSafeAreaInsets();
+  const cap = HONEY && masthead && edges.includes('top');
   return (
-    <SafeAreaView style={styles.safe} edges={edges}>
+    <SafeAreaView
+      style={styles.safe}
+      edges={cap ? edges.filter((edge) => edge !== 'top') : edges}
+    >
+      {cap ? <MastheadCap height={insets.top} /> : null}
       {/**
        * **The keyboard subscription belongs to the screens that spend it, and no others.**
        *
@@ -75,6 +91,7 @@ export function Screen({
  * caller.
  */
 function ClearedBottom({ airy, children }: { airy: boolean; children: ReactNode }) {
+  const styles = useStyles();
   const bottomInset = useStableBottomInset();
 
   return (
@@ -90,7 +107,7 @@ function ClearedBottom({ airy, children }: { airy: boolean; children: ReactNode 
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   safe: { flex: 1, backgroundColor: theme.surface.base },
   content: { flex: 1 },
   flush: { paddingBottom: 0 },
@@ -99,4 +116,4 @@ const styles = StyleSheet.create({
     gap: theme.space[8],
     paddingHorizontal: theme.layout.gutter,
   },
-});
+}));

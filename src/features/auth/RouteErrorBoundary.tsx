@@ -1,9 +1,9 @@
 import { Component, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 
 import { errorLineFor, recordRenderError } from '@/lib/render-errors';
 import { Button, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles } from '@/ui/tokens';
 
 /**
  * The boundary this app did not have.
@@ -115,32 +115,43 @@ export class RouteErrorBoundary extends Component<Props, State> {
 
   override render() {
     if (!this.state.error) return this.props.children;
-
-    const line = errorLineFor(this.state.error);
-
     return (
-      <View style={styles.fill}>
-        <Text variant="title1" style={styles.centred}>
-          Something went wrong
-        </Text>
-        <Text variant="body" tone="secondary" style={styles.centred}>
-          Your films are safe. This screen stopped, not your account.
-        </Text>
-        {/* Beta and below. It is the difference between a report that says "the title
-            page crashed" and one that names the exception, and it costs a stranger's
-            build nothing because they never see it. */}
-        {line ? (
-          <Text testID="boundary-error" variant="caption" tone="tertiary" style={styles.centred}>
-            {line}
-          </Text>
-        ) : null}
-        <Button label="Try again" onPress={() => this.setState({ error: null })} />
-      </View>
+      <BoundaryFallback
+        line={errorLineFor(this.state.error)}
+        onRetry={() => this.setState({ error: null })}
+      />
     );
   }
 }
 
-const styles = StyleSheet.create({
+/**
+ * The fallback drawn as a function component so it reads the current appearance: a class
+ * cannot call `useStyles()` (§65.3). Same text, same controls, same test ids.
+ */
+function BoundaryFallback({ line, onRetry }: { line: string | null; onRetry: () => void }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.fill}>
+      <Text variant="title1" style={styles.centred}>
+        Something went wrong
+      </Text>
+      <Text variant="body" tone="secondary" style={styles.centred}>
+        Your films are safe. This screen stopped, not your account.
+      </Text>
+      {/* Beta and below. It is the difference between a report that says "the title
+            page crashed" and one that names the exception, and it costs a stranger's
+            build nothing because they never see it. */}
+      {line ? (
+        <Text testID="boundary-error" variant="caption" tone="tertiary" style={styles.centred}>
+          {line}
+        </Text>
+      ) : null}
+      <Button label="Try again" onPress={onRetry} />
+    </View>
+  );
+}
+
+const useStyles = createThemedStyles((theme) => ({
   fill: {
     flex: 1,
     alignItems: 'center',
@@ -150,4 +161,4 @@ const styles = StyleSheet.create({
     gap: theme.space[3],
   },
   centred: { textAlign: 'center' },
-});
+}));

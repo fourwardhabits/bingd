@@ -1,3 +1,5 @@
+import { useQuery } from '@tanstack/react-query';
+import { celebrationPostersQuery, needsAwardFacts } from '@/features/awards/celebration-source';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
@@ -13,7 +15,8 @@ import { AWARD_TRACKS } from '@/features/awards/tracks';
 import { useAwardUnlocks } from '@/features/awards/use-award-unlocks';
 import { useAwards } from '@/features/awards/use-awards';
 import { useStreakTitles } from '@/features/streaks/use-streak-titles';
-import { Button, Screen, Text } from '@/ui/components';
+import { seasonContributors } from '@/features/awards/season-contributors';
+import { Button, Screen, Sheet, Text } from '@/ui/components';
 import { theme } from '@/ui/tokens';
 
 /** One page of the celebration flow. */
@@ -95,14 +98,20 @@ export default function AwardCelebrationScreen() {
    * titles its own breakdown counts. Unavailable, still loading, or failed all mean the
    * same thing here: no wall. The card is the message and does not need one.
    */
-  const facts = useAwards(profile.id, profile.id);
+  const full = needsAwardFacts(pages.flatMap(item => item.kind === 'award' ? [item.awardKey] : []));
+  const facts = useAwards(profile.id, profile.id, { enabled: full });
+  const posters = useQuery({
+    ...celebrationPostersQuery(profile.id),
+    enabled: !full && pages.length > 0 && Boolean(profile.id),
+  });
+  const collection = full ? facts.data?.facts.watched : posters.data;
   /**
    * The ledger, for one field: when each tier was crossed. Not identity — the URL
    * carries that — and not permission. It narrows the poster candidates to titles the
    * reader already had when the award was earned, so a wall opened from a notification
    * next month is still the collection as it was.
    */
-  const unlocks = useAwardUnlocks(profile.id);
+  const unlocks = useAwardUnlocks(profile.id, { enabled: pages.some(item => item.kind === 'award') });
   /** Everything ranked inside the streak's own weeks. Idle unless a streak page exists. */
   const streakWeeks = pages.find(
     (item): item is Extract<Page, { kind: 'streak' }> => item.kind === 'streak',
@@ -117,13 +126,14 @@ export default function AwardCelebrationScreen() {
     const item = pages[inspecting];
     if (!item || item.kind !== 'award') return null;
     const track = AWARD_TRACKS.find((candidate) => candidate.key === item.awardKey);
-    const progress = facts.data.awards.find((a) => a.trackKey === item.awardKey);
+    const progress = facts.data?.awards.find((a) => a.trackKey === item.awardKey);
     if (!track || !progress) return null;
     return { award: progress, breakdown: breakdownFor(track, facts.data.facts, progress) };
   }, [inspecting, facts.data, pages]);
 
-  const gridFor = (item: Page) => {
-    if (!facts.data) return null;
+  const grid = useMemo(() => {
+    const item = current;
+    if (!item || !collection) return null;
     if (item.kind === 'streak') {
       /**
        * A streak's wall is everything ranked inside its weeks — all fifteen titles of a
@@ -132,13 +142,13 @@ export default function AwardCelebrationScreen() {
        */
       return celebrationGrid({
         contributing: streakTitles.data ?? [],
-        collection: facts.data.facts.watched,
+        collection,
         awardKey: 'weekly-streak',
         tierKey: String(item.weeks),
       });
     }
     const track = AWARD_TRACKS.find((candidate) => candidate.key === item.awardKey);
-    const progress = facts.data.awards.find((a) => a.trackKey === item.awardKey);
+    const progress = facts.data?.awards.find((a) => a.trackKey === item.awardKey);
     /**
      * The award's own contributing titles, where it has any. `breakdownFor` is the same
      * call the metric is measured from, so a poster on this wall is a title that
@@ -147,13 +157,13 @@ export default function AwardCelebrationScreen() {
      * collection.
      */
     const contributing =
-      track && progress
+      track && progress && facts.data
         ? breakdownFor(track, facts.data.facts, progress).sections.flatMap((s) => s.rows)
         : [];
 
     return celebrationGrid({
       contributing,
-      collection: facts.data.facts.watched,
+      collection,
       awardKey: item.awardKey,
       tierKey: item.tierKey,
       asOf:
@@ -161,9 +171,7 @@ export default function AwardCelebrationScreen() {
           (row) => row.awardKey === item.awardKey && row.tierKey === item.tierKey,
         )?.earnedAt ?? null,
     });
-  };
-
-  const grid = current ? gridFor(current) : null;
+  }, [current, collection, facts.data, streakTitles.data, unlocks.data]);
   const last = page >= pages.length - 1;
   /**
    * Whether See titles has anything behind it.
@@ -172,6 +180,8 @@ export default function AwardCelebrationScreen() {
    * invite award's breakdown is people, and a button promising titles over a list of
    * names is the kind of small dishonesty that costs trust in the number beside it.
    */
+  const shows = current?.kind === 'award' && current.awardKey === 'season-ticket'
+    ? seasonContributors(facts.data?.facts.watched ?? []) : [];
   const hasTitles =
     current?.kind === 'streak'
       ? (streakTitles.data?.length ?? 0) > 0
@@ -203,33 +213,7 @@ export default function AwardCelebrationScreen() {
     <Screen edges={['left', 'right']}>
       {grid && grid.posters.length ? <CelebrationBackdrop grid={grid} /> : null}
       <View style={styles.body}>
-        {pages.length > 1 ? (
-          <ScrollView
-            horizontal
-            pagingEnabled
-            showsHorizontalScrollIndicator={false}
-            // Read off the offset rather than tracked per card: one number, and it is the
-            // same number whether the reader swiped or flicked past two.
-            onMomentumScrollEnd={(event) =>
-              setPage(Math.round(event.nativeEvent.contentOffset.x / width))
-            }
-            style={styles.pager}
-          >
-            {pages.map((item, index) => (
-              <View
-                key={item.kind === 'award' ? `${item.awardKey}:${item.tierKey}` : 'streak'}
-                style={[styles.page, { width }]}
-              >
-                {item.kind === 'award' ? (
-                  <CelebrationCard awardKey={item.awardKey} tierKey={item.tierKey} />
-                ) : (
-                  <StreakCelebrationCard weeks={item.weeks} />
-                )}
-                {index === 0 ? null : null}
-              </View>
-            ))}
-          </ScrollView>
-        ) : (
+        <ScrollView key={page} style={styles.pager} contentContainerStyle={{paddingVertical:12}}>
           <View style={[styles.page, { width }]}>
             {current.kind === 'award' ? (
               <CelebrationCard awardKey={current.awardKey} tierKey={current.tierKey} />
@@ -237,7 +221,7 @@ export default function AwardCelebrationScreen() {
               <StreakCelebrationCard weeks={current.weeks} />
             )}
           </View>
-        )}
+        </ScrollView>
 
         {/* Only when there is more than one. A "1 of 1" under a single card is the
             interface counting to one out loud. */}
@@ -253,11 +237,10 @@ export default function AwardCelebrationScreen() {
          * exploration, and a filled button pointing away from the moment would be the
          * app hurrying somebody past their own achievement.
          *
-         * Next rather than Done while there is another page, so a reader with two
-         * awards and a streak is never told the flow has ended before it has.
+         * Done advances only the card that owns this tap.
          */}
         <View style={styles.actions}>
-          {hasTitles ? (
+          {hasTitles || shows.length ? (
             <View style={styles.half}>
               <Button
                 label="See titles"
@@ -269,9 +252,9 @@ export default function AwardCelebrationScreen() {
           ) : null}
           <View style={styles.half}>
             <Button
-              label={last ? 'Done' : 'Next'}
+              label='Done'
               fit
-              onPress={() => (last ? router.back() : setPage((current) => current + 1))}
+              onPress={() => (last ? router.back() : setPage(page + 1))}
             />
           </View>
         </View>
@@ -279,6 +262,18 @@ export default function AwardCelebrationScreen() {
 
       {/* The canonical contributing-title list — the same sheet the Awards shelf opens,
           not a second one built for this screen. */}
+      {shows.length && inspecting === page ? (
+        <Sheet visible onClose={() => setInspecting(null)} label="Shows that counted">
+          <ScrollView contentContainerStyle={{ padding: 20, gap: 16 }}>
+            <Text variant="title2">Shows that counted</Text>
+            {shows.map(show => <View key={show.id}>
+              <Text variant="headline">{show.name}</Text>
+              <Text tone="secondary">Seasons {show.numbers.join(', ')}</Text>
+            </View>)}
+            <Button label="Close" onPress={() => setInspecting(null)} />
+          </ScrollView>
+        </Sheet>
+      ) : null}
       {openBreakdown ? (
         <AwardBreakdownSheet
           award={openBreakdown.award}

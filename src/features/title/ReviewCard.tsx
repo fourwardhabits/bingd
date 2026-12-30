@@ -2,7 +2,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Avatar, EditAction, ScoreBadge, SpoilerNote, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { softBubble } from '@/ui/components/soft-bubble';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 /**
  * One review, as every review surface draws it (FU1113-F, 2026-11-14).
@@ -26,6 +28,11 @@ export type ReviewCardReview = {
   viewerHelpful: boolean;
   /** The reader wrote it: Edit instead of Helpful, and never masked. */
   isOwn: boolean;
+  /**
+   * The review and its reader, so a reveal is remembered for them on every surface that
+   * draws it (B1225). Never used on your own, which is never masked.
+   */
+  identity?: { viewerId?: string | null; kind: 'review'; id?: string | null } | null;
 };
 
 export type ReviewCardProps = {
@@ -157,6 +164,8 @@ export function ReviewCard({
   bodyAccessibilityLabel,
   bodyAccessibilityHint,
 }: ReviewCardProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   const count = helpfulCountCopy(review.helpfulCount);
   const report = review.isOwn ? undefined : onReport;
   const slot = reviewScoreSlot(score);
@@ -180,7 +189,7 @@ export function ReviewCard({
     <>
       {avatar ? <Avatar size="sm" uri={avatar.uri} name={avatar.name} /> : null}
       <View style={styles.whoCopy}>
-        <Text variant="callout" numberOfLines={1}>
+        <Text variant={HONEY ? "headline" : "callout"} numberOfLines={1}>
           {review.username}
         </Text>
         {review.date ? (
@@ -198,6 +207,7 @@ export function ReviewCard({
       hasSpoilers={review.spoilers}
       // Never masked: it is the reader's own writing. Its spoiler claim still shows.
       masked={review.isOwn ? false : masked}
+      identity={review.isOwn ? null : review.identity}
       numberOfLines={collapsedLines}
       titleForLabel={noun}
     />
@@ -301,6 +311,8 @@ function HelpfulToggle({
   author: string;
   onToggle: () => void;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="button"
@@ -343,17 +355,20 @@ function HelpfulToggle({
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    gap: theme.space[2],
-    paddingHorizontal: theme.space[3],
-    paddingVertical: theme.space[3],
-    borderRadius: theme.radius.control,
-    backgroundColor: theme.surface.raised,
-    borderWidth: StyleSheet.hairlineWidth * 2,
-    borderColor: theme.border.hairline,
-    ...theme.elevation.e1,
-  },
+const useStyles = createThemedStyles((theme) => ({
+  card: HONEY
+    ? // The soft bubble comments share (§65.2 #07): no outline, no shadow.
+      { ...softBubble(theme), borderRadius: theme.radius.card, backgroundColor: theme.surface.raised, gap: theme.space[3], paddingVertical: theme.space[3] }
+    : {
+        gap: theme.space[2],
+        paddingHorizontal: theme.space[3],
+        paddingVertical: theme.space[3],
+        borderRadius: theme.radius.control,
+        backgroundColor: theme.surface.raised,
+        borderWidth: StyleSheet.hairlineWidth * 2,
+        borderColor: theme.border.hairline,
+        ...theme.elevation.e1,
+      },
   // Top-aligned: who and when sit level with the circle, and the header is as tall as
   // the column on the right, so the text below starts under both.
   head: { flexDirection: 'row', alignItems: 'flex-start', gap: theme.space[2] },
@@ -383,4 +398,4 @@ const styles = StyleSheet.create({
   foot: { flexDirection: 'row', alignItems: 'center', gap: theme.space[2] },
   count: { flex: 1 },
   pressed: { opacity: 0.7 },
-});
+}));

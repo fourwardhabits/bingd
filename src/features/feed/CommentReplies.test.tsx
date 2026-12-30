@@ -2,7 +2,9 @@ import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
 import { Alert, StyleSheet, TextInput, type ViewStyle } from 'react-native';
 
 import { renderWithProviders } from '@/test-utils/render';
+import { softBubble } from '@/ui/components/soft-bubble';
 import { theme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 import { CommentSheet } from './CommentSheet';
 import { CommentThread, FOCUS_HIGHLIGHT_MS, forgetHeldDrafts } from './CommentThread';
@@ -489,8 +491,27 @@ describe.each(SURFACES)('on $name', ({ render }) => {
     expect(row().backgroundColor).toBeUndefined();
     await fireEvent.press(view.getByLabelText('Reply to Anna'));
     expect(row().backgroundColor).toBe(theme.surface.sunken);
+    if (HONEY) {
+      const bubble = StyleSheet.flatten(view.getByTestId('comment-bubble-c1').props.style);
+      expect(bubble).toMatchObject(softBubble(theme));
+      expect(bubble.borderWidth ?? 0).toBe(0);
+    }
     await fireEvent.press(view.getByLabelText('Cancel reply to Anna'));
     expect(row().backgroundColor).toBeUndefined();
+  });
+
+  it('draws the comment in the soft bubble reviews share (new layout), and plainly in minimal', async () => {
+    const view = await render();
+    const bubble = view.queryByTestId('comment-bubble-c1');
+    if (!HONEY) {
+      expect(bubble).toBeNull();
+      return;
+    }
+    const style = StyleSheet.flatten(bubble!.props.style) as ViewStyle;
+    expect(style).toMatchObject(softBubble(theme));
+    // Who, when and what are inside it; the actions are not.
+    expect(within(bubble!).getByText('Anna')).toBeTruthy();
+    expect(within(bubble!).queryByLabelText('Reply to Anna')).toBeNull();
   });
 
   /**

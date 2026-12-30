@@ -1,8 +1,11 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { editorial } from '@/ui/tokens/color';
+import { useState } from 'react';
+import { useWindowDimensions, Pressable, StyleSheet, View } from 'react-native';
 
 import { BUCKET_LABEL } from '@/features/collection/score';
 
-import { fontFamily, theme } from '../tokens';
+import { bucket as BUCKET_FILL, fontFamily, theme, createThemedStyles, useTheme } from '../tokens';
+import { HONEY } from '../tokens/wine';
 import { Text } from './Text';
 
 /**
@@ -14,14 +17,18 @@ import { Text } from './Text';
  * `BUCKET_LABEL` so that rewording the scale is one edit rather than three.
  */
 export const BUCKETS = [
-  { id: 'loved', label: BUCKET_LABEL.loved, color: theme.bucket.loved },
-  { id: 'fine', label: BUCKET_LABEL.fine, color: theme.bucket.fine },
-  { id: 'notForMe', label: BUCKET_LABEL.not_for_me, color: theme.bucket.notForMe },
+  // The rating colours themselves, which every palette shares: a rating means the same in
+  // Light, Dark and Paper (§65.3), so this table can be built once.
+  { id: 'loved', label: BUCKET_LABEL.loved, color: BUCKET_FILL.loved },
+  { id: 'fine', label: BUCKET_LABEL.fine, color: BUCKET_FILL.fine },
+  { id: 'notForMe', label: BUCKET_LABEL.not_for_me, color: BUCKET_FILL.notForMe },
 ] as const;
 
 export type BucketId = (typeof BUCKETS)[number]['id'];
 
 type BucketChipProps = {
+  size: number;
+  stacked: boolean;
   bucket: (typeof BUCKETS)[number];
   selected: boolean;
   onPress: () => void;
@@ -49,6 +56,7 @@ export type ChipProps = {
 };
 
 export function Chip({ label, selected = false, onPress }: ChipProps) {
+  const styles = useStyles();
   const content = (
     <Text variant="callout" tone={selected ? 'primary' : 'secondary'}>
       {label}
@@ -79,7 +87,49 @@ export function Chip({ label, selected = false, onPress }: ChipProps) {
  * Choosing a bucket never starts comparisons on its own — that is a separate
  * deliberate action (PRD §11).
  */
-function BucketChip({ bucket, selected, onPress }: BucketChipProps) {
+function BucketChip({ size, stacked, bucket, selected, onPress }: BucketChipProps) {
+  const theme = useTheme();
+  const styles = useStyles();
+  if (HONEY) {
+    const fill = bucket.id === "loved" ? theme.semantic.action : bucket.id === "fine" ? editorial.fineFill : editorial.dislikedFill;
+    const ground = theme.text.primary;
+    return (
+      <Pressable
+        accessibilityRole="radio"
+        accessibilityState={{ selected }}
+        accessibilityLabel={bucket.label}
+        onPress={onPress}
+        style={({ pressed }) => [
+          styles.tile, stacked && {flex:0, minHeight:52},
+          {
+            backgroundColor: fill,
+            borderColor: selected ? ground : fill,
+          },
+          pressed && styles.tilePressed,
+        ]}
+        testID={`bucket-tile-${bucket.id}`}
+      >
+        {selected ? (
+          <Text
+            variant="footnote"
+            style={{ color: theme.bucketInk.loved }}
+            accessibilityElementsHidden
+            importantForAccessibility="no"
+          >
+            ✓
+          </Text>
+        ) : null}
+        <Text
+          variant="headline"
+          numberOfLines={1}
+          style={[styles.tileLabel, {fontSize:size}, {color:bucket.id==='fine'?editorial.fineInk:bucket.id==='loved'?theme.bucketInk.loved:editorial.dislikedInk}]}
+          testID={`bucket-label-${bucket.id}`}
+        >
+          {bucket.label}
+        </Text>
+      </Pressable>
+    );
+  }
   return (
     <Pressable
       accessibilityRole="radio"
@@ -95,7 +145,15 @@ function BucketChip({ bucket, selected, onPress }: BucketChipProps) {
           // Unchosen, the circle holds a faint wash of its own colour (post-QA sprint 2,
           // 2026-11-05), so the three read as three meanings before one is picked
           // rather than as three empty rings. Chosen, it fills, as it always did.
-          { borderColor: bucket.color, backgroundColor: tintOf(bucket.color) },
+          {
+            // Honey: Loved's Maroon ring all but vanishes on Wine, so it is cream in both states.
+            // Loved's Maroon disappears on a dark page; cream rings it there (§65.3).
+            borderColor:
+              HONEY && theme.scheme === 'dark' && bucket.id === 'loved'
+                ? theme.text.primary
+                : bucket.color,
+            backgroundColor: tintOf(bucket.color),
+          },
           selected && { backgroundColor: bucket.color },
         ]}
         testID={`bucket-circle-${bucket.id}`}
@@ -104,6 +162,7 @@ function BucketChip({ bucket, selected, onPress }: BucketChipProps) {
           <Text
             variant="headline"
             tone={bucket.id === 'loved' ? 'inverse' : 'onFill'}
+            style={{ color: theme.bucketInk[bucket.id] }}
             accessibilityElementsHidden
           >
             ✓
@@ -145,9 +204,18 @@ export function BucketChoices({
   accessibilityLabel,
   testID,
 }: BucketChoicesProps) {
+  const styles = useStyles();
+  const {width, fontScale} = useWindowDimensions();
+  const [measured, setMeasured] = useState(0);
+  const available = measured || width-2*theme.layout.gutter;
+  // Reserve the same width for the longest label across all three choices.
+  const fit = Math.floor(((available-2*theme.space[3])/3-10)/(6.35*Math.max(1,fontScale)));
+  const stacked = HONEY && fit < 13;
+  const size = stacked ? 16 : Math.min(17,Math.max(13,fit));
   return (
     <View
-      style={styles.choices}
+      onLayout={e=>setMeasured(e.nativeEvent.layout.width)}
+      style={[styles.choices,stacked && {flexDirection:'column'}]}
       accessibilityRole="radiogroup"
       accessibilityLabel={accessibilityLabel}
       testID={testID}
@@ -155,7 +223,7 @@ export function BucketChoices({
       {BUCKETS.map((bucket) => (
         <BucketChip
           key={bucket.id}
-          bucket={bucket}
+          size={size} stacked={stacked} bucket={bucket}
           selected={selected === bucket.id}
           onPress={() => onSelect(bucket.id)}
         />
@@ -171,7 +239,10 @@ export function tintOf(hex: string): string | undefined {
   return /^#[0-9a-f]{6}$/i.test(hex) ? `${hex}1F` : undefined;
 }
 
-const styles = StyleSheet.create({
+/** A palette hex at a two-digit alpha; anything else is left as it is. */
+const alphaOf = (hex: string, alpha: string) => (/^#[0-9a-f]{6}$/i.test(hex) ? `${hex}${alpha}` : hex);
+
+const useStyles = createThemedStyles((theme) => ({
   chip: {
     minHeight: theme.layout.control.chipHeight,
     borderRadius: theme.radius.control,
@@ -207,4 +278,17 @@ const styles = StyleSheet.create({
    * than colliding with its neighbour.
    */
   choices: { flexDirection: 'row', gap: theme.space[3] },
-});
+  tile: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    minHeight: 76,
+    paddingVertical: theme.space[3],
+    paddingHorizontal: 4,
+    borderRadius: theme.radius.card,
+    borderWidth: StyleSheet.hairlineWidth * 2,
+  },
+  tilePressed: { opacity: 0.75 },
+  tileLabel: { textAlign: 'center', color: theme.text.primary },
+}));

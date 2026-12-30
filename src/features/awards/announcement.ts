@@ -1,3 +1,5 @@
+import { HONEY } from '@/ui/tokens/wine';
+import { lookup, metals, milestone } from './v2/model';
 import { AWARD_TRACKS, type AwardTrack } from './tracks';
 
 /**
@@ -91,6 +93,30 @@ export function awardAnnouncement(
    */
   fallback = 'a new Award',
 ): AwardAnnouncement {
+  const current = HONEY && lookup(award.key);
+  if (current) {
+    const index = current.tierKeys.indexOf(award.tierKey);
+    // Earlier announcements captured the family name. New ones snapshot the
+    // earned tier itself. Keep the original criterion on historical posts.
+    const previous =
+      current.previousTargets &&
+      award.name === current.name &&
+      award.name !== current.titles[index];
+    if (index >= 0)
+      return {
+        title: current.titles[index] + ' ' + metals[index + 1],
+        achievement: milestone(
+          previous
+            ? {
+                ...current,
+                targets: current.previousTargets!,
+                goalLabels: current.previousGoalLabels ?? current.goalLabels,
+              }
+            : current,
+          index,
+        ),
+      };
+  }
   const track = TRACKS.get(award.key);
   if (!track) {
     return { title: award.name ?? fallback, achievement: null };

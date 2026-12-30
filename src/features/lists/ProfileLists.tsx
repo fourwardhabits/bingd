@@ -77,6 +77,7 @@ export function ProfileLists({
       <SectionHeader
         title="Lists"
         size={headingSize}
+        editorial
         actionLabel={isOwner ? 'Manage' : showSeeAll ? 'See all' : undefined}
         actionAccessibilityLabel={isOwner ? 'Manage your lists' : 'See all lists'}
         onPressAction={isOwner ? onManage : showSeeAll ? onSeeAll : undefined}

@@ -52,7 +52,7 @@ import { raceContext } from './_shared.mjs';
  *   is a new row — which is only possible because the revocation took the old one out of
  *   a permanent partial unique index with it.
  *
- * Season Snacker (bronze at fifteen logged seasons) carries the crossings: it is the
+ * Season Snacker (bronze at five logged seasons) carries the crossings: it is the
  * cheapest collection metric not entangled with ranking positions, and every write here
  * goes through the REAL triggers — a bare insert into `user_media` fires
  * `award_on_user_media` and a bare delete fires the deferred `award_off_user_media`.
@@ -61,6 +61,9 @@ export default function suite() {
   const rc = raceContext();
   const { ctx } = rc;
 
+  // Keep the crossing tied to the published Pilot Pal threshold. Read up to one
+  // beyond it so the re-earning check can distinguish two successful additions.
+  const bronze = 5;
   describe('award revocation races', () => {
     before(() => rc.open());
     after(() => rc.close());
@@ -118,8 +121,8 @@ export default function suite() {
             and payload ->> 'award' = 'season-snacker'`,
         [who],
       );
-      const [count] = await db.rows(`select _award_metric($1, 'season-snacker', 15)::int as m`, [
-        who,
+      const [count] = await db.rows(`select _award_metric($1, 'season-snacker', $2)::int as m`, [
+        who, bronze + 1,
       ]);
       return {
         unlocks,
@@ -147,7 +150,7 @@ export default function suite() {
     it('R1: the second removal waits on the account’s award lock', async () => {
       const { db, fx } = ctx;
       const earner = await fx.createUser();
-      const seasons = await giveSeasons(earner, 15);
+      const seasons = await giveSeasons(earner, bronze);
       assert.deepEqual((await state(earner)).unlocks, { total: 1, announced: 1 }, 'CONTROL');
 
       const first = await db.session('first-removal');
@@ -186,7 +189,7 @@ export default function suite() {
       }
 
       const now = await state(earner);
-      assert.equal(now.metric, 13);
+      assert.equal(now.metric, bronze - 2);
       assert.deepEqual(now.unlocks, { total: 0, announced: 0 }, 'R1: revoked once');
       assert.deepEqual(now.posts, [], 'R1: no orphan feed post');
       assert.deepEqual(now.inbox, [], 'R1: no orphan congratulations');
@@ -195,7 +198,7 @@ export default function suite() {
     it('R2: two bare concurrent removals revoke once and leave nothing behind', async () => {
       const { db, fx } = ctx;
       const earner = await fx.createUser();
-      const seasons = await giveSeasons(earner, 15);
+      const seasons = await giveSeasons(earner, bronze);
       assert.deepEqual((await state(earner)).unlocks, { total: 1, announced: 1 }, 'CONTROL');
 
       const t1 = await db.session('one');
@@ -208,7 +211,7 @@ export default function suite() {
       }
 
       const now = await state(earner);
-      assert.equal(now.metric, 13);
+      assert.equal(now.metric, bronze - 2);
       assert.deepEqual(now.unlocks, { total: 0, announced: 0 }, 'R2: the tier is gone');
       assert.deepEqual(now.posts, [], 'R2: and no orphan feed post survives it');
       assert.deepEqual(now.inbox, [], 'R2: and no orphan congratulations');
@@ -217,7 +220,7 @@ export default function suite() {
     it('R3: a removal racing an addition duplicates nothing, and converges to one', async () => {
       const { db, fx } = ctx;
       const earner = await fx.createUser();
-      const seasons = await giveSeasons(earner, 15);
+      const seasons = await giveSeasons(earner, bronze);
       const replacement = await season();
 
       const t1 = await db.session('remover');
@@ -233,7 +236,7 @@ export default function suite() {
       // legitimate — the tier stood, or it was revoked by the window the header states —
       // and NEITHER may leave a duplicate or an announcement without an unlock.
       const mid = await state(earner);
-      assert.equal(mid.metric, 15, 'R3: the collection is the size it started');
+      assert.equal(mid.metric, bronze, 'R3: the collection is the size it started');
       assert.ok(mid.unlocks.total <= 1, 'R3: never two ledger rows');
       assert.ok(mid.posts.length <= 1, 'R3: never two feed posts');
       assert.ok(mid.inbox.length <= 1, 'R3: never two congratulations');
@@ -256,22 +259,22 @@ export default function suite() {
     it('R4: revoking and re-earning end in exactly one attainment, with a new announcement', async () => {
       const { db, fx } = ctx;
       const earner = await fx.createUser();
-      const seasons = await giveSeasons(earner, 15);
+      const seasons = await giveSeasons(earner, bronze);
       const original = (await state(earner)).posts[0];
       const extra = [await season(), await season()];
 
       // One removal, so the account sits ONE below the line. Both re-additions then
       // cross it independently — which is the state two devices race from, and the
       // only one where a duplicate announcement is even possible. (Two removals and
-      // two additions would leave each adder seeing fourteen and neither crossing,
+      // two additions would leave each adder seeing four and neither crossing,
       // which is the ordinary detector behaviour and says nothing about revocation.)
       await db.sql(`delete from user_media where user_id = $1 and media_item_id = $2`, [
         earner,
         seasons[0],
       ]);
       const mid = await state(earner);
-      assert.equal(mid.metric, 14);
-      assert.deepEqual(mid.unlocks, { total: 0, announced: 0 }, 'R4: revoked at fourteen');
+      assert.equal(mid.metric, bronze - 1);
+      assert.deepEqual(mid.unlocks, { total: 0, announced: 0 }, 'R4: revoked at four');
       assert.deepEqual(mid.posts, []);
 
       const t1 = await db.session('c');
@@ -284,7 +287,7 @@ export default function suite() {
       }
 
       const now = await state(earner);
-      assert.equal(now.metric, 16, 'R4: both additions landed');
+      assert.equal(now.metric, bronze + 1, 'R4: both additions landed');
       assert.deepEqual(
         now.unlocks,
         { total: 1, announced: 1 },

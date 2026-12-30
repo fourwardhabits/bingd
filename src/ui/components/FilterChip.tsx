@@ -3,7 +3,7 @@ import { Animated, Pressable, StyleSheet } from 'react-native';
 
 import { hapticSelection } from '../haptics';
 import { usePressScale } from '../press';
-import { theme } from '../tokens';
+import { createThemedStyles, useTheme } from '../tokens';
 import { Text } from './Text';
 
 export type FilterChipProps = {
@@ -54,6 +54,8 @@ export function FilterChip({
   accessibilityLabel,
   onPress,
 }: FilterChipProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   // Maroon for both, and the two are still told apart by the ring and the fill `on`
   // adds — see `emphasis`. Computed once so the glyph and the word cannot disagree.
   const action = selected || emphasis === 'social';
@@ -108,7 +110,7 @@ export function FilterChip({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -131,4 +133,4 @@ const styles = StyleSheet.create({
    */
   social: { borderColor: theme.semantic.actionSubtle },
   pressed: { opacity: 0.7 },
-});
+}));

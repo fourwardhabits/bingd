@@ -1,9 +1,12 @@
+import { editorial } from '@/ui/tokens/color';
 import { render } from '@testing-library/react-native';
 import { StyleSheet, type TextStyle } from 'react-native';
 
 import { theme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 import { FEED_HEADING_MAX_SCALE, FeedHeading } from './FeedHeading';
+import { drawnFile } from '@/test-utils/font-files';
 
 /**
  * **The Feed tab's one heading** (header consistency, founder spec 2026-11-22): TRENDING NOW,
@@ -16,7 +19,8 @@ describe('FeedHeading', () => {
 
   const treatment = async (title: string, tight = false) => {
     const view = await render(<FeedHeading title={title} tight={tight} />);
-    const text = view.getByText(title.toUpperCase());
+    // §68 A2: sentence case in the new layout, the uppercase label in the minimal one.
+    const text = view.getByText(HONEY ? title : title.toUpperCase());
     const style = StyleSheet.flatten(text.props.style) as TextStyle;
     return {
       header: view.getByLabelText(title).props.accessibilityRole,
@@ -33,15 +37,17 @@ describe('FeedHeading', () => {
   };
 
   it('draws every heading on the tab in one treatment', async () => {
-    const token = theme.typography.sectionHeading;
+    // New layout (§68 A2): sentence-case DM Serif Display 22/28 in the page's primary ink.
+    // Minimal layout: the 13pt uppercase Maroon label, unchanged.
+    const token = HONEY ? theme.typography.title2 : theme.typography.sectionHeading;
     const expected = {
       header: 'header',
       fontSize: token.fontSize,
       lineHeight: token.lineHeight,
       fontFamily: token.fontFamily,
-      letterSpacing: token.letterSpacing,
-      textTransform: 'uppercase',
-      color: theme.semantic.action,
+      letterSpacing: 'letterSpacing' in token ? token.letterSpacing : undefined,
+      textTransform: HONEY ? 'none' : 'uppercase',
+      color: HONEY ? editorial.ink : theme.semantic.action,
       maxFontSizeMultiplier: FEED_HEADING_MAX_SCALE,
       adjustsFontSizeToFit: undefined,
       numberOfLines: undefined,
@@ -84,12 +90,7 @@ describe('FeedHeading, measured from the font', () => {
   const fs = require('fs') as typeof import('fs');
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const path = require('path') as typeof import('path');
-  const font = fs.readFileSync(
-    path.join(
-      process.cwd(),
-      'node_modules/@expo-google-fonts/inter/600SemiBold/Inter_600SemiBold.ttf',
-    ),
-  );
+  const font = fs.readFileSync(path.join(process.cwd(), drawnFile('sansSemibold')));
 
   const ems = (() => {
     const u16 = (o: number) => font.readUInt16BE(o);
@@ -146,7 +147,10 @@ describe('FeedHeading, measured from the font', () => {
       expect(widthAt(word, FEED_HEADING_MAX_SCALE)).toBeLessThanOrEqual(besideToggle(320));
     }
     // 160.2 at the 15pt heading this replaced; the 13pt section heading leaves 25pt spare.
-    expect(widthAt('LEADERBOARD', FEED_HEADING_MAX_SCALE)).toBeCloseTo(137.4, 1);
+    // Figtree (the new layout's face) draws it narrower than Inter's 137.4, never wider.
+    if (HONEY)
+      expect(widthAt('LEADERBOARD', FEED_HEADING_MAX_SCALE)).toBeLessThanOrEqual(137.4);
+    else expect(widthAt('LEADERBOARD', FEED_HEADING_MAX_SCALE)).toBeCloseTo(137.4, 1);
     // And the ceiling is what makes it so: at 200% the one-word heading would break.
     expect(widthAt('LEADERBOARD', 2)).toBeGreaterThan(besideToggle(320));
   });

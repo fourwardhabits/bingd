@@ -1858,6 +1858,9 @@ end; $$;
   for (const [fn, sig, arg, family] of [
     ['rank_group_note', '(uuid, uuid)', 'v_me', 'ranking_story'],
     ['_post_watchlist_activity', '(uuid, uuid)', 'p_actor', 'watchlist_story'],
+    // A save also acquires the shared key inside the December restore helper.
+    // Model the split for the entire save path in this disposable database.
+    ['_watchlist_restore_save', '(uuid, uuid)', 'p_actor', 'watchlist_story'],
   ]) {
     const [{ def }] = await db.rows(`select pg_get_functiondef($1::regprocedure) as def`, [
       `${fn}${sig}`,

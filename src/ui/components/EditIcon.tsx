@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { theme } from '../tokens';
+import { theme, useTheme } from '../tokens';
 import { Text } from './Text';
 
 /**
@@ -20,6 +20,7 @@ export type EditIconProps = {
 };
 
 export function EditIcon({ size = 'sm', color = theme.semantic.action, testID }: EditIconProps) {
+  const theme = useTheme();
   return (
     <Ionicons
       name={EDIT_ICON_NAME}

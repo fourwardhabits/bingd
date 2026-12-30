@@ -97,6 +97,9 @@ function legacyClientSources() {
 const SHIPPED = [
   { what: 'iOS 1.0.0 (7), App Store', commit: 'ba14bd06d8ae3db7ff1e6d62f70a66d2badd3d01' },
   { what: 'Android 1.0.1 (12), Play', commit: '6d2f8455458afabc42d1cfd0a0bd68f5bd2ae343' },
+  // Store binaries 63694c3 changed only app.config.ts from this main ancestor.
+  // Test their identical app/ and src/ trees even in a main-only CI checkout.
+  { what: 'iOS and Android 1.1.0 (15)', commit: '9d9683ad6036e1ccf81eeff4676a56062e818aa8' },
 ];
 
 /**

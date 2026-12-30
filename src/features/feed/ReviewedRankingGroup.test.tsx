@@ -1,6 +1,11 @@
-import { render, waitFor, within } from '@testing-library/react-native';
+import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
 
+import {
+  forgetSpoilerReveals,
+  setSpoilerRevealStorageForTests,
+} from '@/features/collection/spoiler-reveals';
 import { PosterRail } from '@/ui/components/PosterWall';
+import { SpoilerNote } from '@/ui/components/SpoilerNote';
 import { renderWithProviders } from '@/test-utils/render';
 
 import { batchReviews, RankingBatchSheet } from './RankingBatchSheet';
@@ -123,7 +128,7 @@ describe("the group's sheet", () => {
     expect(view.queryByText('Omni-Man did it.')).toBeNull();
   });
 
-  it('shows a spoiler review to a reader who has seen that exact title', async () => {
+  it('masks a spoiler review even for a reader who has seen that exact title', async () => {
     mockWatched = new Set(['invincible']);
     answer([
       {
@@ -142,7 +147,8 @@ describe("the group's sheet", () => {
         onClose={() => {}}
       />,
     );
-    await waitFor(() => expect(view.getByText('Omni-Man did it.')).toBeTruthy());
+    await waitFor(() => expect(view.getByText('Contains spoilers')).toBeTruthy());
+    expect(view.queryByText('Omni-Man did it.')).toBeNull();
   });
 
   it('asks for no reviews without an author, as before', async () => {
@@ -201,5 +207,82 @@ describe('the rail', () => {
       .map((tile) => String(tile.props.accessibilityLabel))) {
       expect(label).not.toMatch(/review/i);
     }
+  });
+});
+
+/**
+ * **A reveal in the group's sheet is that review's own** (B1225 WX2).
+ *
+ * `public_notes` answers each review's id, and the sheet's note carries it with the reader,
+ * as every other surface does. A reveal here is then kept for that reader and that review:
+ * open again after a remount and on another surface that draws it, and masked for any other
+ * account on the device.
+ */
+describe('revealing a review in the group’s sheet', () => {
+  const spoiler = [
+    {
+      id: 'note-invincible',
+      user_id: 'author',
+      media_item_id: 'invincible',
+      note: 'Omni-Man did it.',
+      has_spoilers: true,
+    },
+  ];
+  const sheet = (viewerId: string) => (
+    <RankingBatchSheet
+      eventId="group-1"
+      medium="movies"
+      actorId="author"
+      viewerId={viewerId}
+      onClose={() => {}}
+    />
+  );
+  const SHOW = 'Contains spoilers for Invincible. Show the review.';
+
+  beforeEach(() => {
+    setSpoilerRevealStorageForTests(null);
+    forgetSpoilerReveals();
+  });
+  afterEach(() => {
+    forgetSpoilerReveals();
+    setSpoilerRevealStorageForTests(undefined);
+  });
+
+  it('carries each review’s own id through', async () => {
+    mockRpc.mockResolvedValue({ data: spoiler, error: null });
+    const reviews = await batchReviews('author', ['invincible']);
+    expect(reviews.get('invincible')).toEqual({
+      id: 'note-invincible',
+      text: 'Omni-Man did it.',
+      hasSpoilers: true,
+    });
+  });
+
+  it('stays open for that reader after a remount and elsewhere, and only for them', async () => {
+    answer(spoiler);
+    const first = await renderWithProviders(sheet('reader'));
+    await fireEvent.press(await waitFor(() => first.getByLabelText(SHOW)));
+    await waitFor(() => expect(first.getByText('Omni-Man did it.')).toBeTruthy());
+    await first.unmount();
+
+    const again = await renderWithProviders(sheet('reader'));
+    await waitFor(() => expect(again.getByText('Omni-Man did it.')).toBeTruthy());
+    expect(again.queryByLabelText(SHOW)).toBeNull();
+    await again.unmount();
+
+    const elsewhere = await renderWithProviders(
+      <SpoilerNote
+        text="Omni-Man did it."
+        hasSpoilers
+        masked
+        identity={{ viewerId: 'reader', kind: 'review', id: 'note-invincible' }}
+      />,
+    );
+    expect(elsewhere.getByText('Omni-Man did it.')).toBeTruthy();
+    await elsewhere.unmount();
+
+    const other = await renderWithProviders(sheet('someone-else'));
+    await waitFor(() => expect(other.getByLabelText(SHOW)).toBeTruthy());
+    expect(other.queryByText('Omni-Man did it.')).toBeNull();
   });
 });

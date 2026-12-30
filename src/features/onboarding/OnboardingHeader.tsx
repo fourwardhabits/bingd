@@ -1,6 +1,6 @@
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 
-import { theme } from '@/ui/tokens';
+import { createThemedStyles } from '@/ui/tokens';
 import { BrandLockup } from '@/ui/components';
 
 /**
@@ -129,6 +129,7 @@ export type OnboardingHeaderProps = {
 };
 
 export function OnboardingHeader({ step }: OnboardingHeaderProps) {
+  const styles = useStyles();
   const filled = segmentsFilled(step);
   return (
     <View>
@@ -163,7 +164,7 @@ export function OnboardingHeader({ step }: OnboardingHeaderProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   segments: {
     flexDirection: 'row',
     gap: theme.space[1],
@@ -173,4 +174,4 @@ const styles = StyleSheet.create({
   filled: { backgroundColor: theme.semantic.score },
   empty: { backgroundColor: theme.border.hairline },
   brand: { alignItems: 'center', paddingVertical: theme.space[3] },
-});
+}));

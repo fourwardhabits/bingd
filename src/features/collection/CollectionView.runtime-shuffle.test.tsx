@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { fireEvent, waitFor, within } from '@testing-library/react-native';
+import { showFacet } from '@/test-utils/filter-facets';
 import { useState } from 'react';
 import { AccessibilityInfo, StyleSheet, Text } from 'react-native';
 
@@ -95,6 +96,10 @@ const drawn = (view: View) => {
 
 const openSheet = async (view: View) => {
   await fireEvent.press(view.getByTestId('collection-filter-sort', BEHIND));
+  // P17: the inline panel opens with its sections closed; Sort is the 44pt row at its head.
+  if (process.env.EXPO_PUBLIC_BINGD_HONEY === '1') {
+    await fireEvent.press(await waitFor(() => view.getByTestId('inline-sort-row')));
+  }
   await waitFor(() => expect(view.getByTestId('collection-sort-section')).toBeTruthy());
 };
 
@@ -435,7 +440,12 @@ describe.each(['poster', 'list'] as const)('in %s view', (mode) => {
       });
       await openSheet(view);
       // A draft change, never applied.
+      await showFacet(view, 'Genre');
       await fireEvent.press(view.getByRole('checkbox', { name: /^Comedy/ }));
+      // P17: one section open at a time, so Sort is opened again; the draft stays.
+      if (process.env.EXPO_PUBLIC_BINGD_HONEY === '1') {
+        await fireEvent.press(view.getByTestId('inline-sort-row'));
+      }
       await fireEvent.press(sortRadio(view, 'Shuffle'));
       expect(seen.at(-1)?.filters.genres).toEqual(['Drama']);
       await view.unmount();

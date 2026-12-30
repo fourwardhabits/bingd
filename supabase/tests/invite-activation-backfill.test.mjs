@@ -264,8 +264,8 @@ describe('the invite activation backfill', () => {
 
   it('B4: the award trigger fires on the backfilled UPDATE, and announces', async () => {
     /**
-     * Three invitees for one inviter, all past the bar, all activated by one statement.
-     * Bronze is three, so the trigger's last firing crosses it — and what it does then is
+     * Five invitees for one inviter, all past the bar, all activated by one statement.
+     * Bronze is five, so the trigger's last firing crosses it — and what it does then is
      * the founder-facing consequence of running this: a ledger row, a **public** feed post
      * (`invite-instigator` is a social track), a congratulations notification, and
      * `announced = true`.
@@ -280,7 +280,7 @@ describe('the invite activation backfill', () => {
     const inviter = await newUser('bf_award_inviter');
     const token = await mintLink(inviter);
 
-    for (const name of ['bf_award_a', 'bf_award_b', 'bf_award_c']) {
+    for (const name of ['bf_award_a', 'bf_award_b', 'bf_award_c', 'bf_award_d', 'bf_award_e']) {
       const invitee = await newUser(name);
       await redeem(invitee, token);
       await rankTitles(invitee, 5);
@@ -289,7 +289,7 @@ describe('the invite activation backfill', () => {
 
     await setBar(5);
     const written = await runBackfill();
-    assert.equal(written.length, 3);
+    assert.equal(written.length, 5);
 
     const unlocks = (
       await t.sql(
@@ -301,9 +301,9 @@ describe('the invite activation backfill', () => {
     assert.deepEqual(
       unlocks.map((u) => u.tier_key),
       ['bronze'],
-      'three invitees reaches bronze and no further',
+      'five invitees reach bronze and no further',
     );
-    assert.equal(Number(unlocks[0].value_at_unlock), 3, 'frozen at the crossing count');
+    assert.equal(Number(unlocks[0].value_at_unlock), 5, 'frozen at the crossing count');
     assert.equal(unlocks[0].announced, true, 'the announcer ran; announced is not left false');
 
     const posts = (
@@ -345,7 +345,7 @@ describe('the invite activation backfill', () => {
     const posts = (
       await t.sql(
         `select count(*)::int as n from feed_events
-          where actor_id = $1 and type = 'award_earned'`,
+          where actor_id = $1 and type = 'award_earned' and payload ->> 'award' = 'invite-instigator'`,
         [inviter],
       )
     ).rows[0].n;

@@ -1,4 +1,5 @@
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import {ReviewPreview} from '@/features/profile/ReviewPreview';
+import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -19,10 +20,7 @@ import { AwardsSheet } from '@/features/awards/AwardsSheet';
 import { ProfileAwards } from '@/features/awards/ProfileAwards';
 import { useLoggedCollection } from '@/features/collection/use-collection';
 import { shouldMask, useWatched } from '@/features/collection/use-watched';
-import {
-  activityMetadata,
-  activitySentence,
-} from '@/features/feed/activity';
+import { activityMetadata, activitySentence, watchLabel } from '@/features/feed/activity';
 import { CommentSheet } from '@/features/feed/CommentSheet';
 import { useCommentCounts } from '@/features/feed/use-comments';
 import { feedItems, useActorActivity, type FeedItem } from '@/features/feed/use-feed';
@@ -33,7 +31,10 @@ import { ReportSheet } from '@/features/moderation/ReportSheet';
 import { FollowControl } from '@/features/profile/FollowControl';
 import { FollowListSheet } from '@/features/profile/FollowListSheet';
 import { RankedTitlesSheet } from '@/features/profile/RankedTitlesSheet';
+import { AVATAR_MEET, ProfileCover } from '@/features/profile/ProfileCover';
 import { ProfileIdentity } from '@/features/profile/ProfileIdentity';
+import { useCoverCandidates } from '@/features/profile/use-cover-candidates';
+import { useProfileCover } from '@/features/profile/use-profile-cover';
 import { ProfileActions } from '@/features/profile/ProfileActions';
 import { ProfileMenu } from '@/features/profile/ProfileMenu';
 import { ProfileLists } from '@/features/lists/ProfileLists';
@@ -62,9 +63,11 @@ import {
   SectionHeader,
   SpoilerNote,
   Text,
+  TextAction,
   TitleRow,
 } from '@/ui/components';
 import { theme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 /**
  * Somebody else's profile — `https://bingd.app/u/<username>`.
@@ -92,6 +95,7 @@ export default function PublicProfileScreen() {
   }>();
   const viewer = useCurrentProfile();
   const router = useRouter();
+  const navigation = useNavigation();
   const [commentsFor, setCommentsFor] = useState<string | null>(null);
   /** The grouped ranking post whose titles are open, if any (20261020000100). */
   const [watchlistGroupFor, setWatchlistGroupFor] = useState<string | null>(null);
@@ -113,18 +117,32 @@ export default function PublicProfileScreen() {
   // dynamic route, and an initial-state-only read would leave a second award tap
   // updating the param and opening nothing. The effect opens per fresh arrival and
   // clears the param, so a closed sheet stays closed until the next arrival sets
-  // it again. The sheet itself waits for `profile.data`, so an early open simply
-  // paints when the profile resolves.
-  const [awardsOpen, setAwardsOpen] = useState(awardsParam === '1');
+  // it again.
+  //
+  // **A request, held for the handle it was made on** (L1k). It opens the sheet only over
+  // a profile this viewer can read (`profile.data`), and the sheet reads that profile's id
+  // only. It used to mount whatever the read came to, so a private account (an identity
+  // and no profile), an account the viewer blocked, and a missing handle all drew bingd
+  // Awards, the private one reading that account's award facts by its identity id. While
+  // the profile is loading the request waits; once the read has settled without a
+  // readable profile, or the route has moved to another handle, it is dropped. Spent
+  // either way: a refusal does not come back after an Unblock or a refetch.
+  const [awardsFor, setAwardsFor] = useState<string | null>(
+    awardsParam === '1' ? (username ?? null) : null,
+  );
+  const setAwardsOpen = (open: boolean) => setAwardsFor(open ? (username ?? null) : null);
   useEffect(() => {
     if (awardsParam === '1') {
       // URL-driven, consumed on arrival — the profile tab's exact pattern and
       // the same rule carve-out (see its comment).
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setAwardsOpen(true);
-      router.setParams({ awards: undefined });
+      setAwardsFor(username ?? null);
+      // This screen's own setParams, not the router's: a launch at /u/anna?awards=1 mounts
+      // this route before the root navigator is ready, and `router.setParams` threw there
+      // (C16; PublicAwardsLinkRouter.test.tsx). The tabs do the same (L1h).
+      navigation.setParams({ awards: undefined } as never);
     }
-  }, [awardsParam, router]);
+  }, [awardsParam, navigation, username]);
   // Which review's reason sheet is open, by `user_media.id`.
   const [reportingReview, setReportingReview] = useState<string | null>(null);
   /** Which of the two people lists is open, if either. One sheet, so one piece of state. */
@@ -155,6 +173,11 @@ export default function PublicProfileScreen() {
   const notes = useProfileNotes(profile.data?.id ?? null);
   const watched = useWatched(viewer.id);
   const activity = useActorActivity(profile.data?.id ?? null);
+  // §65.2 #04, new layout only. Both reads are keyed to `profile.data`, which exists only
+  // when `can_view_profile` let this viewer read the account: a private account they may
+  // not read draws the neutral backdrop and asks for nothing.
+  const coverCandidates = useCoverCandidates(profile.data?.id ?? null, HONEY);
+  const cover = useProfileCover(HONEY ? (profile.data?.id ?? null) : null, coverCandidates);
   const relationships = useRelationships(subjectId ? [subjectId] : [], viewer.id);
 
   /**
@@ -177,6 +200,17 @@ export default function PublicProfileScreen() {
   const { unblock, busy: unblocking } = useSocialWrites(viewer.id, 'profile');
 
   const isSelf = profile.data?.id === viewer.id;
+
+  /** The profile the sheet may open over: read, and for the handle the route names now. */
+  const awardsSubject = awardsFor !== null && awardsFor === username ? profile.data : undefined;
+  const awardsSettled = !profile.isPending && !(identity.isPending && !profile.data);
+  if (
+    awardsFor !== null &&
+    (awardsFor !== username || (awardsSettled && !profile.data))
+  ) {
+    setAwardsFor(null);
+  }
+  const awardsOpen = Boolean(awardsSubject);
 
   /**
    * Who the header's menu is about, which is **not** always `subjectId`.
@@ -247,6 +281,8 @@ export default function PublicProfileScreen() {
    * offers the retry instead.
    */
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    // The new layout shows five rows mid-page and pages on the full activity screen.
+    if (HONEY) return;
     if (!activity.hasNextPage || activity.isFetchingNextPage || activity.isError) return;
     if (isNearEnd(event)) void activity.fetchNextPage();
   };
@@ -307,6 +343,100 @@ export default function PublicProfileScreen() {
       );
     }
   };
+
+  const openFullActivity = () =>
+    router.push({
+      pathname: '/activity/by/[userId]',
+      params: { userId: subjectId, name: profile.data?.name ?? '' },
+    });
+  /** Recent activity: the whole paged list in the minimal layout, five rows in the new one. */
+  const activitySection = (
+    <>
+    {recent.length ? (
+      <View style={styles.section} testID="profile-recent-activity">
+        <SectionHeader
+          title="Recent activity"
+          size="large"
+          editorial
+          // New layout: five rows here, the rest one tap away (§65.2 #04).
+          actionLabel={HONEY ? 'See all' : undefined}
+          actionAccessibilityLabel="See all activity"
+          onPressAction={HONEY ? openFullActivity : undefined}
+        />
+        {/* The rows a row's step apart; the first follows the heading's row directly. */}
+        <View style={styles.rows}>
+          {(HONEY ? recent.slice(0, RECENT_ROWS) : recent).map((event) => {
+            return (
+              <ActivityRow
+                key={event.id}
+                // §68 C: every row here is this person's; no face on the poster.
+                scoped
+                actorName={event.actorName}
+                actorAvatarUri={event.actorAvatarUri}
+                verb={sentenceOf(event).verb}
+                tail={sentenceOf(event).tail}
+                /* "ranked Sheroes and 2 more" (20261023000100); a session reads "ranked
+                 Kaiju No. 8 + 15 more" (20261130000900). One rule, `activitySentence`. */
+                tailAction={sentenceOf(event).tailAction}
+                companions={event.companions}
+                title={event.title}
+                year={event.year}
+                // §68 C: the viewing's own number, from the same read as its frozen score
+                // (`feed_watch_scores`): "2nd watch · 2025". A first viewing says nothing, as
+                // in the Feed. New layout only; the minimal layout's rows are unchanged.
+                watchLabel={HONEY ? watchLabel(event.watchNumber) : null}
+                posterUri={posterUri(event.posterPath)}
+                // The same leading artwork the feed draws, from the same resolver —
+                // an award row leads with its badge here too, rather than with the
+                // initial of its name. See `ActivityLead`.
+                lead={activityLead(event)}
+                metadata={activityMetadata({
+                  kind: event.kind,
+                  genres: event.genres,
+                  certification: event.certification,
+                  runtimeMinutes: event.runtimeMinutes,
+                  episodeCount: event.episodeCount,
+                })}
+                score={event.score}
+                bucket={event.bucket}
+                note={event.note?.text ?? null}
+                noteHasSpoilers={event.note?.hasSpoilers ?? false}
+                noteMasked={shouldMask({
+                  hasSpoilers: event.note?.hasSpoilers ?? false,
+                  mediaItemId: event.mediaItemId,
+                  viewerId: viewer.id,
+                  authorId: event.actorId,
+                  watched: watched.data,
+                })}
+                noteIdentity={{ viewerId: viewer.id, kind: 'review', id: event.noteId }}
+                timeLabel={new Date(event.activityAt).toLocaleDateString()}
+                onPressTitle={() =>
+                  event.mediaItemId && router.push(`/title/${event.mediaItemId}`)
+                }
+                onPressComments={() => setCommentsFor(event.id)}
+                commentCount={commentCounts.data?.get(event.id) ?? 0}
+              />
+            );
+          })}
+          {/* A later page failing keeps the rows that arrived. This section has no
+              first-page error state at all — it is drawn only when `recent.length`
+              is non-zero — so the footer is the only thing here that can say a page
+              did not load, and it says it about that page rather than about the
+              history above it. */}
+          {HONEY ? null : (
+            <ActivityPageFooter
+              isFetchingNextPage={activity.isFetchingNextPage}
+              isError={activity.isError}
+              hasNextPage={activity.hasNextPage}
+              count={recent.length}
+              onRetry={() => void activity.fetchNextPage()}
+            />
+          )}
+        </View>
+      </View>
+    ) : null}
+    </>
+  );
 
   return (
     <Screen includeBottomInset edges={[]}>
@@ -385,15 +515,33 @@ export default function PublicProfileScreen() {
          * which is where the rule belongs.
          */
         <ScrollView contentContainerStyle={styles.content}>
+          {/* Neutral, with no read behind it: a locked profile shows no cover at all. */}
+          {HONEY ? <ProfileCover cover={{ uri: null, source: 'none' }} /> : null}
           <ProfileIdentity
             // The owner's card, so a locked profile looks like the same screen (founder,
             // release pass, 2026-11-07). Follow is centred in it, at the card's size.
-            card
+            card={!HONEY}
+            flat={HONEY}
+            avatarMeet={HONEY ? AVATAR_MEET : undefined}
+            aside={
+              HONEY ? (
+                <FollowControl
+                  userId={identity.data.id}
+                  name={identity.data.name}
+                  viewerId={viewer.id}
+                  relationship={relationships.data?.get(identity.data.id)}
+                  isSelf={false}
+                  surface="profile"
+                  size="compact"
+                />
+              ) : undefined
+            }
             name={identity.data.name}
             username={identity.data.username}
             bio={null}
             avatarUri={identity.data.avatarUri}
             controls={
+              HONEY ? undefined : (
               <View style={styles.centredControl}>
                 <FollowControl
                   userId={identity.data.id}
@@ -405,6 +553,7 @@ export default function PublicProfileScreen() {
                   size="compact"
                 />
               </View>
+              )
             }
           />
           <EmptyState
@@ -434,11 +583,28 @@ export default function PublicProfileScreen() {
               that what they see here is what other people see on them. What differs is
               `controls` and `badge`, which is exactly the set of things that depend on
               who is looking. */}
+          {HONEY ? <ProfileCover cover={cover} /> : null}
           <ProfileIdentity
             // The owner's card on somebody else's profile too (founder, release pass,
             // 2026-11-07): identity, bio, links, centred stats and the centred actions on
             // one raised surface. Nothing owner-only comes with it.
-            card
+            card={!HONEY}
+            flat={HONEY}
+            avatarMeet={HONEY ? AVATAR_MEET : undefined}
+            // §68 C: the one act the page is for sits where the owner's Edit profile does.
+            aside={
+              HONEY && !isSelf ? (
+                <FollowControl
+                  userId={subjectId}
+                  name={profile.data.name}
+                  viewerId={viewer.id}
+                  relationship={relationships.data?.get(subjectId)}
+                  isSelf={isSelf}
+                  surface="profile"
+                  size="compact"
+                />
+              ) : undefined
+            }
             name={profile.data.name}
             username={profile.data.username}
             bio={profile.data.bio}
@@ -528,6 +694,15 @@ export default function PublicProfileScreen() {
                * Follow keeps the fill and Share keeps the outline, which is the row's
                * own rule: one filled control, spent on the act the page is for.
                */
+              HONEY ? (
+                <View style={styles.textActions} testID="profile-actions-text">
+                  <TextAction
+                    label="Share profile"
+                    onPress={() => void shareProfile()}
+                    testID="profile-share"
+                  />
+                </View>
+              ) : (
               <ProfileActions
                 compact
                 onShare={() => void shareProfile()}
@@ -554,6 +729,7 @@ export default function PublicProfileScreen() {
                   )
                 }
               />
+              )
             }
           />
 
@@ -598,6 +774,10 @@ export default function PublicProfileScreen() {
             onSeeAll={(next) => setTitleList(next)}
           />
 
+          {/* §65.2 #04 order in the new layout: Top ranked → Recent activity (five) →
+              Watchlist → Lists → Reviews. The minimal layout keeps activity last. */}
+          {HONEY ? activitySection : null}
+
           {/* Same position as the own profile, deliberately: the founder pass that made
               these two screens share ProfileIdentity and TopRanked exists so a reader can
               tell that what they see on somebody else is what others see on them. */}
@@ -640,10 +820,9 @@ export default function PublicProfileScreen() {
                   publish — the same rows the title page lists under a tab called
                   Reviews, through the same predicate. Calling them Notes here was the
                   sharpest of the three names one object had. */}
-              <SectionHeader title="Reviews" size="large" />
-              {notes.data.map((entry) => (
-                <View key={`${entry.mediaItemId}-${entry.updatedAt}`} style={styles.note}>
-                  <TitleRow
+              <ReviewPreview entries={notes.data}>{(entry,leave) => (
+                <View key={entry.id} style={styles.note}>
+                  <TitleRow boldTitle
                     title={
                       compactName({
                         kind: entry.kind,
@@ -652,14 +831,16 @@ export default function PublicProfileScreen() {
                       }) ?? entry.title
                     }
                     posterUri={posterUri(entry.posterPath)}
-                    onPress={() => router.push(`/title/${entry.mediaItemId}`)}
+                    // Which watch a review was written at, when there is more than one (B403R).
+                    secondary={watchLabel(entry.watchNumber) ?? undefined}
+                    onPress={() => leave(()=>router.push(`/title/${entry.mediaItemId}`))}
                   />
                   <View style={styles.noteBody}>
                     <SpoilerNote
                       text={entry.note}
                       hasSpoilers={entry.hasSpoilers}
-                      // Against this viewer's watched set and this exact media
-                      // item: having seen Season 1 does not unmask Season 2.
+                      // Every other author's spoiler is a tap, whatever this viewer
+                      // has watched (B1225); the tap is remembered for this review.
                       masked={shouldMask({
                         hasSpoilers: entry.hasSpoilers,
                         mediaItemId: entry.mediaItemId,
@@ -667,6 +848,7 @@ export default function PublicProfileScreen() {
                         authorId: subjectId,
                         watched: watched.data,
                       })}
+                      identity={{ viewerId: viewer.id, kind: 'review', id: entry.id }}
                       numberOfLines={4}
                       titleForLabel={entry.title}
                     />
@@ -687,9 +869,14 @@ export default function PublicProfileScreen() {
                     {!isSelf ? (
                       <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel={`Report this review of ${entry.title}`}
+                        accessibilityLabel={[
+                          `Report this review of ${entry.title}`,
+                          watchLabel(entry.watchNumber),
+                        ]
+                          .filter(Boolean)
+                          .join(', ')}
                         accessibilityHint="Tells whoever runs bingd about this review"
-                        onPress={() => setReportingReview(entry.id)}
+                        onPress={() => leave(()=>setReportingReview(entry.id))}
                         hitSlop={
                           (theme.layout.minTapTarget - theme.typography.caption.lineHeight) / 2
                         }
@@ -701,76 +888,11 @@ export default function PublicProfileScreen() {
                     ) : null}
                   </View>
                 </View>
-              ))}
+              )}</ReviewPreview>
             </View>
           ) : null}
 
-          {recent.length ? (
-            <View style={styles.section}>
-              <SectionHeader title="Recent activity" size="large" />
-              {/* The rows a row's step apart; the first follows the heading's row directly. */}
-              <View style={styles.rows}>
-                {recent.map((event) => {
-                  return (
-                    <ActivityRow
-                      key={event.id}
-                      actorName={event.actorName}
-                      actorAvatarUri={event.actorAvatarUri}
-                      verb={sentenceOf(event).verb}
-                      tail={sentenceOf(event).tail}
-                      /* "ranked Sheroes and 2 more" (20261023000100); a session reads "ranked
-                       Kaiju No. 8 + 15 more" (20261130000900). One rule, `activitySentence`. */
-                      tailAction={sentenceOf(event).tailAction}
-                      companions={event.companions}
-                      title={event.title}
-                      year={event.year}
-                      posterUri={posterUri(event.posterPath)}
-                      // The same leading artwork the feed draws, from the same resolver —
-                      // an award row leads with its badge here too, rather than with the
-                      // initial of its name. See `ActivityLead`.
-                      lead={activityLead(event)}
-                      metadata={activityMetadata({
-                        kind: event.kind,
-                        genres: event.genres,
-                        certification: event.certification,
-                        runtimeMinutes: event.runtimeMinutes,
-                        episodeCount: event.episodeCount,
-                      })}
-                      score={event.score}
-                      bucket={event.bucket}
-                      note={event.note?.text ?? null}
-                      noteHasSpoilers={event.note?.hasSpoilers ?? false}
-                      noteMasked={shouldMask({
-                        hasSpoilers: event.note?.hasSpoilers ?? false,
-                        mediaItemId: event.mediaItemId,
-                        viewerId: viewer.id,
-                        authorId: event.actorId,
-                        watched: watched.data,
-                      })}
-                      timeLabel={new Date(event.activityAt).toLocaleDateString()}
-                      onPressTitle={() =>
-                        event.mediaItemId && router.push(`/title/${event.mediaItemId}`)
-                      }
-                      onPressComments={() => setCommentsFor(event.id)}
-                      commentCount={commentCounts.data?.get(event.id) ?? 0}
-                    />
-                  );
-                })}
-                {/* A later page failing keeps the rows that arrived. This section has no
-                    first-page error state at all — it is drawn only when `recent.length`
-                    is non-zero — so the footer is the only thing here that can say a page
-                    did not load, and it says it about that page rather than about the
-                    history above it. */}
-                <ActivityPageFooter
-                  isFetchingNextPage={activity.isFetchingNextPage}
-                  isError={activity.isError}
-                  hasNextPage={activity.hasNextPage}
-                  count={recent.length}
-                  onRetry={() => void activity.fetchNextPage()}
-                />
-              </View>
-            </View>
-          ) : null}
+          {HONEY ? null : activitySection}
         </ScrollView>
       )}
 
@@ -784,7 +906,7 @@ export default function PublicProfileScreen() {
       {awardsOpen ? (
         <AwardsSheet
           viewerId={viewer.id}
-          userId={subjectId}
+          userId={awardsSubject?.id ?? ''}
           onPressTitle={(id) => {
             setAwardsOpen(false);
             router.push(`/title/${id}`);
@@ -813,6 +935,7 @@ export default function PublicProfileScreen() {
           medium={rankingBatchFor.medium as 'movies' | 'tv_seasons'}
           actorId={rankingBatchFor.actorId}
           viewerId={viewer.id}
+          onPressTitle={(id) => router.push(`/title/${id}`)}
           onClose={() => setRankingBatchFor(null)}
         />
       ) : null}
@@ -884,9 +1007,13 @@ export default function PublicProfileScreen() {
   );
 }
 
+/** How many recent rows the new layout shows before See all (§65.2 #04). */
+const RECENT_ROWS = 5;
+
 const styles = StyleSheet.create({
   // Follow, alone on a locked profile's card, centred like the readable profile's pair.
   centredControl: { flexDirection: 'row', justifyContent: 'center' },
+  textActions: { flexDirection: 'row', justifyContent: 'center' },
   content: { paddingBottom: theme.space[10] },
   // Taste Match had a style here — centred under the photo, two tight lines — and needs
   // none now that it is one line inside the identity column, which `ProfileIdentity`

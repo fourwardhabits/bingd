@@ -28,7 +28,7 @@ export default function MyListsScreen() {
   const { entry } = useLocalSearchParams<{ entry?: string }>();
 
   return (
-    <Screen includeBottomInset>
+    <Screen includeBottomInset masthead>
       <MyLists
         entry={ENTRIES.includes(entry as MyListsEntry) ? (entry as MyListsEntry) : 'collection'}
       />

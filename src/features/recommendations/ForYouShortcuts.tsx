@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/ui/components';
 import { LABEL_EM_PER_CHAR } from '@/ui/components/ActionPair';
 import { hapticSelection } from '@/ui/haptics';
-import { fontFamily, theme } from '@/ui/tokens';
+import { fontFamily, theme, createThemedStyles, useTheme } from '@/ui/tokens';
 
 /**
  * For You's two feature entry points, **Sent to You and Find for a Group** (founder, nav
@@ -157,6 +157,8 @@ export function shortcutsLayout(
 }
 
 export function ForYouShortcuts({ shortcuts }: { shortcuts: readonly ForYouShortcut[] }) {
+  const theme = useTheme();
+  const styles = useStyles();
   const { fontScale, width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { stacked, padding } = shortcutsLayout(
@@ -238,7 +240,7 @@ const SLOP_TOP = theme.space[1];
 const SLOP_BOTTOM = theme.layout.minTapTarget - HEIGHT - SLOP_TOP;
 const HIT_SLOP = { top: SLOP_TOP, bottom: SLOP_BOTTOM };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   row: {
     flexDirection: 'row',
     gap: theme.space[2],
@@ -275,4 +277,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pressed: { opacity: 0.7 },
-});
+}));

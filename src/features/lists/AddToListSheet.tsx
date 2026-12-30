@@ -8,7 +8,7 @@ import { newOperationId } from '@/features/collection/writes';
 import { queryKeys } from '@/lib/query';
 import type { MediaKind } from '@/lib/titles';
 import { Sheet, SkeletonRow, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
 
 import { ChipDot, VisibilityChip } from './ListChips';
 import { ListCover } from './ListCover';
@@ -75,6 +75,8 @@ export function AddToListSheet({
   onClose,
   onOpenList,
 }: AddToListSheetProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   const queryClient = useQueryClient();
   const lists = useMyListsForTitle(mediaItemId);
   const [creating, setCreating] = useState(false);
@@ -243,6 +245,7 @@ export function AddToListSheet({
           </View>
         ) : (
           <FlatList
+            extraData={theme}
             data={rows}
             keyExtractor={(row) => row.id}
             style={styles.rows}
@@ -302,6 +305,8 @@ function MembershipRow({
   busy: boolean;
   onPress: () => void;
 }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="checkbox"
@@ -350,7 +355,7 @@ function MembershipRow({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   sheet: { paddingBottom: theme.space[3], maxHeight: '100%' },
   heading: { paddingHorizontal: theme.layout.gutter, paddingTop: theme.space[3] },
   newList: {
@@ -391,4 +396,4 @@ const styles = StyleSheet.create({
   },
   toastText: { flex: 1 },
   pressed: { opacity: 0.7 },
-});
+}));

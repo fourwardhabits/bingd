@@ -1,7 +1,7 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { Avatar, CompanionNames, SentenceLink, Text } from '@/ui/components';
-import { fontFamily, theme } from '@/ui/tokens';
+import { fontFamily, theme, createThemedStyles } from '@/ui/tokens';
 
 import type { TailAction } from './activity';
 
@@ -89,6 +89,12 @@ export type FeedHeadlineProps = {
   tail: string | null;
   /** `12m ago · 2nd watch · PG-13 · 148m`. */
   subline: string;
+  /**
+   * Whether the subline may take a second line rather than end in an ellipsis. Only when
+   * the byline already has the card's whole width (U4 review: 320 at 1.6x text cut
+   * "8d ago · 2nd watch" to "8d ago · …"). Otherwise it fits one line, as before.
+   */
+  sublineWraps?: boolean;
   /** The reader's font scale, for the avatar's cap-height offset (`avatarCapOffset`). */
   fontScale?: number;
 };
@@ -123,8 +129,10 @@ export function FeedHeadline({
   tailAction,
   tail,
   subline,
+  sublineWraps = false,
   fontScale = 1,
 }: FeedHeadlineProps) {
+  const styles = useStyles();
   const showsCompanions = companions.length > 0 && !grouped;
   const linkPhrase = tailAction ? `${tailAction.connector} ${tailAction.label}` : null;
   const plainCount = !tailAction && tail ? splitCountTail(tail) : null;
@@ -206,7 +214,12 @@ export function FeedHeadline({
               : null}
         </Text>
         {subline ? (
-          <Text variant="caption" tone="tertiary" numberOfLines={1}>
+          <Text
+            variant="caption"
+            tone="tertiary"
+            numberOfLines={sublineWraps ? undefined : 1}
+            testID="feed-card-subline"
+          >
             {subline}
           </Text>
         ) : null}
@@ -215,7 +228,7 @@ export function FeedHeadline({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   /**
    * Top-aligned (refined card feed, 2026-11-22), whatever the sentence's length; the avatar
    * then drops to the first line's cap height (`avatarCapOffset`).
@@ -225,4 +238,4 @@ const styles = StyleSheet.create({
   entity: { fontFamily: fontFamily.sansSemibold, color: theme.text.primary },
   year: { fontFamily: fontFamily.sans },
   pressed: { opacity: 0.7 },
-});
+}));

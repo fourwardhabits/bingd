@@ -1,3 +1,5 @@
+import {PageBackHeader} from '@/ui/components';
+import {HONEY} from '@/ui/tokens/wine';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -13,7 +15,7 @@ import {
   SkeletonRow,
   Text,
 } from '@/ui/components';
-import { fontFamily, theme } from '@/ui/tokens';
+import { fontFamily, theme, useTheme } from '@/ui/tokens';
 
 import { FollowControl } from './FollowControl';
 import { useRelationships } from './use-social';
@@ -120,7 +122,7 @@ export function FollowListSheet({
   if (!kind) return null;
 
   return (
-    <Sheet
+    <Sheet fullPage={HONEY}
       visible
       onClose={close}
       label={TITLE[kind]}
@@ -131,8 +133,9 @@ export function FollowListSheet({
        * tertiary Close is gone: a dismiss-only sheet closes from the standard quiet footer,
        * which stays put while the list scrolls above it and never covers its last row.
        */
-      footer={<DismissFooter onPress={close} />}
+      footer={HONEY?undefined:<DismissFooter onPress={close} />}
     >
+      {HONEY && <PageBackHeader title="" backLabel="Back to profile" onBack={close}/>}
       <SheetHeader title={TITLE[kind]}>
         <View style={styles.search}>
           <SearchField
@@ -243,6 +246,7 @@ function PersonRow({
   relationship: Parameters<typeof FollowControl>[0]['relationship'];
   onPressIdentity: () => void;
 }) {
+  const theme = useTheme();
   return (
     <View style={styles.row}>
       <Pressable

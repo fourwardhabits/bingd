@@ -2,6 +2,7 @@ import { fireEvent, waitFor, within } from '@testing-library/react-native';
 
 import { rankingOf } from '@/test-utils/ranked-standing';
 import { renderWithProviders } from '@/test-utils/render';
+import { HONEY } from '@/ui/tokens/wine';
 
 import { RankSessionScreen } from './RankSessionScreen';
 import { RefineScreen } from './RefineScreen';
@@ -120,6 +121,25 @@ const rowText = (view: Awaited<ReturnType<typeof renderWithProviders>>) =>
       .join(' · '),
   );
 
+const withoutScore = (row: string) => row.replace(/ · \d+\.\d$/, '');
+
+/**
+ * The summary rows, exactly. In the new layout a newly earned score counts up from 0.0
+ * (count-up.ts), so the titles and positions are checked as first drawn, and the scores
+ * once they land. The minimal layout draws its scores at once and is checked at once.
+ */
+const expectRows = async (
+  view: Awaited<ReturnType<typeof renderWithProviders>>,
+  expected: string[],
+) => {
+  if (!HONEY) {
+    expect(rowText(view)).toEqual(expected);
+    return;
+  }
+  expect(rowText(view).map(withoutScore)).toEqual(expected.map(withoutScore));
+  await waitFor(() => expect(rowText(view)).toEqual(expected), { timeout: 3000 });
+};
+
 /** Answers "How was it?" with I liked it for the title on screen. */
 async function likeIt(view: Awaited<ReturnType<typeof renderWithProviders>>, title: string) {
   await waitFor(() => expect(view.getByText('How was it?')).toBeTruthy());
@@ -151,9 +171,9 @@ describe('the backlog summary', () => {
 
     await waitFor(() => expect(view.getByText('2 titles ranked')).toBeTruthy());
     await waitFor(() => expect(view.getAllByTestId('ranked-summary-row')).toHaveLength(2));
-    expect(rowText(view)).toEqual([
-      'Pitch Black · #10 in Movies · 8.8',
+    await expectRows(view, [
       'Allied · #9 in Movies · 8.9',
+      'Pitch Black · #10 in Movies · 8.8',
     ]);
     expect(view.getAllByText('#9 in Movies')).toHaveLength(1);
     expect(view.getByLabelText('8.8 out of 10, I liked it')).toBeTruthy();
@@ -196,10 +216,10 @@ describe('the backlog summary', () => {
 
     await waitFor(() => expect(view.getByText('3 titles ranked')).toBeTruthy());
     await waitFor(() => expect(view.getAllByTestId('ranked-summary-row')).toHaveLength(3));
-    expect(rowText(view)).toEqual([
-      'Pitch Black · #4 in Movies · 7.8',
-      'Allied · #3 in Movies · 8.5',
+    await expectRows(view, [
       'Heat · #1 in Movies · 10.0',
+      'Allied · #3 in Movies · 8.5',
+      'Pitch Black · #4 in Movies · 7.8',
     ]);
     expect(callsTo('rank_answer')).toHaveLength(1);
   });
@@ -220,7 +240,7 @@ describe('the backlog summary', () => {
     await likeIt(view, 'Allied');
 
     await waitFor(() => expect(view.getAllByTestId('ranked-summary-row')).toHaveLength(2));
-    expect(rowText(view)).toEqual([
+    await expectRows(view, [
       'Pitch Black · #50 in Movies · 8.5',
       'Allied · #52 in Movies · 8.5',
     ]);
@@ -241,7 +261,7 @@ describe('the backlog summary', () => {
     await waitFor(() => expect(view.getByLabelText('Done')).toBeTruthy());
     await fireEvent.press(view.getByLabelText('Done'));
     await waitFor(() => expect(view.getByText('#4 in Movies')).toBeTruthy());
-    expect(rowText(view)).toEqual(['Heat · #4 in Movies · 9.1']);
+    await expectRows(view, ['Heat · #4 in Movies · 9.1']);
 
     await fireEvent.press(view.getByRole('button', { name: 'Keep ranking' }));
     await likeIt(view, 'Allied');
@@ -250,8 +270,18 @@ describe('the backlog summary', () => {
 
     await waitFor(() => expect(view.getByText('2 titles ranked')).toBeTruthy());
     await waitFor(() => expect(view.getByText('#5 in Movies')).toBeTruthy());
-    expect(rowText(view)).toEqual(['Heat · #5 in Movies · 8.9', 'Allied · #4 in Movies · 9.2']);
+    await expectRows(view, [
+      'Allied · #4 in Movies · 9.2',
+      'Heat · #5 in Movies · 8.9',
+    ]);
     expect(mockReadRanked).toHaveBeenCalledTimes(2);
+    if (HONEY) {
+      // Each score counts once per sitting (§65.2 #05): Heat counted on the first summary
+      // and is drawn as it stands now; Allied is new here and counted.
+      const [allied, heat] = view.getAllByTestId('ranked-summary-row');
+      expect(within(heat!).queryByTestId('ranked-summary-count')).toBeNull();
+      expect(within(allied!).getByTestId('ranked-summary-count')).toBeTruthy();
+    }
   });
 
   /**
@@ -283,7 +313,7 @@ describe('the backlog summary', () => {
     await fireEvent.press(view.getByLabelText('Done'));
 
     await waitFor(() => expect(view.getByText('#5 in Movies')).toBeTruthy());
-    expect(rowText(view)).toEqual(['Heat · #5 in Movies · 8.9']);
+    await expectRows(view, ['Heat · #5 in Movies · 8.9']);
     expect(mockReadRanked).toHaveBeenCalledTimes(2);
   });
 
@@ -359,9 +389,9 @@ describe('the backlog summary', () => {
     await likeIt(view, 'Allied');
 
     await waitFor(() => expect(view.getAllByTestId('ranked-summary-row')).toHaveLength(2));
-    expect(rowText(view)).toEqual([
-      'Pitch Black · #10 in Movies · 8.8',
+    await expectRows(view, [
       'Allied · #9 in Movies · 8.9',
+      'Pitch Black · #10 in Movies · 8.8',
     ]);
     expect(mockReadRanked).toHaveBeenCalledTimes(2);
   });
@@ -391,9 +421,9 @@ describe('the backlog summary', () => {
     await waitFor(() => expect(view.getAllByTestId('ranked-summary-row')).toHaveLength(2));
     // The pool is named since 2026-11-14 (TV is two rankings); nothing else in the
     // summary changed.
-    expect(rowText(view)).toEqual([
-      'Severance, S1 · #3 in TV seasons · 9.0',
+    await expectRows(view, [
       'Severance, S2 · #2 in TV seasons · 9.5',
+      'Severance, S1 · #3 in TV seasons · 9.0',
     ]);
     expect(mockReadRanked).toHaveBeenCalledWith('user-1', 'tv_seasons');
   });
@@ -429,9 +459,12 @@ describe('the Refine summary (re-ranking titles already ranked)', () => {
     mockReadRanked.mockResolvedValue(rankingOf({ loved: 36 }, { ronin: 12, heat: 16 }));
     const view = await renderWithProviders(<RefineScreen medium="movies" onExit={jest.fn()} />);
 
-    await waitFor(() => expect(view.getByLabelText('Choose Heat')).toBeTruthy());
+    // Enabled, not just present: a choice is drawn disabled until its pair's response has
+    // arrived, and a press on it then is dropped (C11 QA: Ronin was pressed by label while
+    // its pair was still on the way, and the second answer was lost under load).
+    await waitFor(() => expect(view.getByLabelText('Choose Heat')).toBeEnabled());
     await fireEvent.press(view.getByLabelText('Choose Heat'));
-    await waitFor(() => expect(view.getByLabelText('Choose Ronin')).toBeTruthy());
+    await waitFor(() => expect(view.getByLabelText('Choose Ronin')).toBeEnabled());
     await fireEvent.press(view.getByLabelText('Choose Ronin'));
 
     // Three scripted round trips (answer, next candidate, nothing waiting) land before the
@@ -441,7 +474,10 @@ describe('the Refine summary (re-ranking titles already ranked)', () => {
       timeout: 5000,
     });
     await waitFor(() => expect(view.getAllByTestId('ranked-summary-row')).toHaveLength(2));
-    expect(rowText(view)).toEqual(['Heat · #16 in Movies · 8.7', 'Ronin · #12 in Movies · 9.1']);
+    await expectRows(view, [
+      'Ronin · #12 in Movies · 9.1',
+      'Heat · #16 in Movies · 8.7',
+    ]);
     expect(view.queryByText('#15 in Movies')).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import {ThemeContext} from '@/ui/tokens';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -29,7 +30,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCurrentProfile } from '@/features/auth';
 import { useCelebrationHandoff } from '@/features/awards/celebration-queue';
 import { LogSheet, type LoggableTitle, type PostRank } from '@/features/collection/LogSheet';
-import { heroRankFor } from '@/features/collection/hero-rank';
+import { TOP_RANK_SHOWN } from '@/features/collection/genre-rank';
 import {
   useRankedCollection,
   asRankingCategory,
@@ -46,7 +47,9 @@ import { shouldMask, useWatched } from '@/features/collection/use-watched';
 import {
   invalidateAfterCollectionChange,
   invalidateAfterWatchlistChange,
+  invalidateRankingsBesides,
 } from '@/features/collection/invalidate';
+import { holdUntilRankingOpens } from '@/features/ranking/open-first';
 import {
   mustReconcile,
   newOperationId,
@@ -65,6 +68,7 @@ import { hasHistory, watchCountLabel } from '@/features/watch-history/watch-hist
 import { AddToListSheet } from '@/features/lists/AddToListSheet';
 import { RecommendSheet } from '@/features/recommendations/RecommendSheet';
 import { useSeasons } from '@/features/search/use-title-search';
+import { fetchTitle } from '@/features/title/warm-title';
 import { useCommunityScore } from '@/features/title/use-community-score';
 import { useFollowingScore } from '@/features/title/use-following-score';
 import { FollowingRatingsSheet } from '@/features/title/FollowingRatingsSheet';
@@ -72,18 +76,23 @@ import { GenreRow } from '@/features/title/GenreRow';
 import { Synopsis } from '@/features/title/Synopsis';
 import {
   RANK_LABEL,
+  TITLE_ACTION_PRESSED_OPACITY,
   TitleActions,
   titleActionsFit,
   titleEditLabel,
   type RankAction,
 } from '@/features/title/TitleActions';
-import { ImmersiveHero } from '@/features/title/ImmersiveHero';
+import { ImmersiveHero, immersiveBandAspect } from '@/features/title/ImmersiveHero';
+import { useAccentColour } from '@/features/title-accent/blend';
+import { accentTextFill } from '@/features/title-accent/rank-ink';
+import { useTitleAccent } from '@/features/title-accent/use-title-accent';
+import { TitleAccentWash } from '@/features/title-accent/Wash';
 import { directedBy } from '@/features/title/directors';
 import { ImmersiveScores } from '@/features/title/ImmersiveScores';
 import { useTitleLayout, useTitleLayoutResolved } from '@/features/title/title-layout';
 import { NAV_BAR_HEIGHT, TitleTopBar } from '@/features/title/TitleTopBar';
 import { HERO_COLLAPSED_BAND, REVEAL_WINDOW } from '@/features/title/use-hero-reveal';
-import { StatusBar } from 'expo-status-bar';
+import { RouteStatusBar } from '@/ui/appearance/RouteStatusBar';
 import { WhereToWatch } from '@/features/title/WhereToWatch';
 import { GenreLine } from '@/features/title/GenreLine';
 import { TrailerRail } from '@/features/title/TrailerRail';
@@ -92,7 +101,12 @@ import { rememberPersonPreview } from '@/features/person/preview';
 import { useCredits } from '@/features/title/use-credits';
 import { seasonCountLabel } from '@/features/title/season-count';
 import { seasonListIsStale, useTitleEnrichment } from '@/features/title/use-enrichment';
-import { ReviewsPreview, ReviewsSheetHeader, TitleReviews } from '@/features/title/TitleReviews';
+import {
+  knownReviewCount,
+  ReviewsPreview,
+  ReviewsSheetHeader,
+  TitleReviews,
+} from '@/features/title/TitleReviews';
 import { useTitleVideos } from '@/features/title/use-title-extras';
 import {
   DEFAULT_REVIEW_SORT,
@@ -108,7 +122,7 @@ import {
   type TitleReview,
 } from '@/features/title/use-title-reviews';
 import { useWatchProviders } from '@/features/title/use-watch-providers';
-import { EpisodeRail } from '@/features/title/EpisodeRail';
+import { EpisodeRail, EpisodeListSheet } from '@/features/title/EpisodeRail';
 import { useSeasonEpisodes } from '@/features/title/use-season-episodes';
 import { useSimilarTitles } from '@/features/title/use-similar-titles';
 import { formatShortDate } from '@/lib/dates';
@@ -117,7 +131,7 @@ import { heroArtwork } from '@/lib/hero';
 import { languageName } from '@/lib/language';
 import { track } from '@/lib/analytics';
 import { hapticSelection } from '@/ui/haptics';
-import { avatarUri, posterUri, profileUri, videoUri } from '@/lib/images';
+import { avatarUri, backdropUri, posterUri, profileUri, videoUri } from '@/lib/images';
 import { resolveMetadata } from '@/lib/media-metadata';
 import { queryKeys } from '@/lib/query';
 import { supabase } from '@/lib/supabase';
@@ -136,6 +150,7 @@ import {
   Avatar,
   CastStrip,
   DismissFooter,
+  PageBackHeader,
   EDIT_ICON_NAME,
   EmptyState,
   LoadingScreen,
@@ -153,9 +168,12 @@ import {
   usePullRefresh,
   Text,
   TitleHero,
+  heroFrameHeight,
   TitleRow,
 } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles, useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
+import { studyHeadSpacing, studyTitleType } from '@/features/title/study-title';
 
 /**
  * What this route shows when its own render throws.
@@ -185,18 +203,18 @@ const CAST_PREVIEW = 10;
  */
 const SIMILAR_PREVIEW = 6;
 /**
- * Between two Cinematic sections: from one body's end to the next heading. 28pt since the
- * marquee cohesion sprint (2026-11-07; 20pt before): the founder asked for more air between
- * sections and none inside them, so the heading-to-body gaps are unchanged. Never less than
- * a tight heading action's upward slop, which lies in it (`TIGHT_SLOP.top`).
+ * Give consecutive sections 25% more room while retaining the existing distance
+ * from each heading to its own content.
  */
-const SECTION_SEAM = theme.space[7];
+const SECTION_SEAM = theme.space[7] * 1.25;
 /**
  * The Cinematic module's 28pt title grows with the system text size only to 1.3×, the type
  * scale's ceiling for display type (title-page sprint, 2026-11-06): at 2× a long first
  * word such as "Everything" no longer fits a 320pt phone's line and broke mid-word.
  */
 const TITLE_MAX_SCALE = 1.3;
+/** The identity column's gap between its lines (rank, name, facts, director). */
+const IDENTITY_GAP = theme.space[1];
 /**
  * The one joiner in the identity block: space, middle dot, space.
  *
@@ -255,6 +273,8 @@ const TITLE_LINES = 2;
  * exceptions are spent here on purpose.
  */
 export default function TitleScreen() {
+  const theme = useTheme();
+  const styles = useStyles();
   /**
    * The title, and nothing else.
    *
@@ -278,6 +298,9 @@ export default function TitleScreen() {
   const { width: screenWidth, height: screenHeight, fontScale } = useWindowDimensions();
   const hasId = Boolean(id);
   const [watchlistBusy, setWatchlistBusy] = useState(false);
+  // One watchlist write at a time, held until it is reconciled (B1225 WX2). A ref, because
+  // two taps in one tick read the same render's state.
+  const watchlistWriting = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   // Null until the reader picks one, so the default is whatever the tab row leads with
   // rather than a name fixed before the title is known. It was `'cast'`, which meant a
@@ -324,6 +347,7 @@ export default function TitleScreen() {
   const [trailerPreviews, setTrailerPreviews] = useState(trailerPreviewsByDefault);
   /** The full cast, in a sheet, from the immersive Cast preview's See all. */
   const [castOpen, setCastOpen] = useState(false);
+  const [episodesOpen, setEpisodesOpen] = useState(false);
   /** Where the immersive module's top edge sits; the top bar's reveal ends there. */
   const [immersiveModuleTop, setImmersiveModuleTop] = useState(0);
   /**
@@ -498,27 +522,7 @@ export default function TitleScreen() {
   } = useQuery({
     queryKey: queryKeys.title(id ?? ''),
     enabled: hasId,
-    queryFn: async () => {
-      const { data, error: titleError } = await supabase
-        .from('media_items')
-        .select(
-          // The parent's artwork comes with it: a season has no backdrop of its own
-          // (TMDB publishes none) and borrows the series' — see `lib/hero.ts`.
-          //
-          // `episode_count` and the parent's `certification` are the two columns the
-          // identity line needs and did not have (2026-09-07). A season's length is its
-          // episode count rather than a runtime (`20260820000400`), and TMDB publishes a
-          // rating on the *series* and never on a season — so `effectiveCertification`
-          // could not inherit one, and every season page read as having no rating at
-          // all. Two more columns on a read that was already being made: no new request,
-          // no new dependency.
-          'id, kind, title, season_number, release_date, runtime_minutes, episode_count, overview, poster_path, backdrop_path, genres, provenance, tmdb_id, original_language, certification, fetched_at, parent:parent_id(id, title, poster_path, backdrop_path, genres, original_language, certification)',
-        )
-        .eq('id', id ?? '')
-        .single();
-      if (titleError) throw titleError;
-      return data;
-    },
+    queryFn: () => fetchTitle(id ?? ''),
   });
 
   /**
@@ -754,6 +758,8 @@ export default function TitleScreen() {
    * not known to be coming, or not a movie, and then nothing is drawn. See `release-status.ts`.
    */
   const releaseState = useReleaseStatus(data?.title ?? null, profile?.id ?? null);
+  /** A watch's editor to open once the Reviews sheet has gone (B1225): `Sheet.onDismissed`. */
+  const pendingWatchEdit = useRef<string | null>(null);
   const { enriching } = useTitleEnrichment(
     data?.title ?? null,
     videos.data === null || seasonListNeedsReading,
@@ -876,24 +882,6 @@ export default function TitleScreen() {
   const rankCategory: RankingCategory = asRankingCategory(data?.ranked?.category);
   const titleScore = useTitleScore(profile.id, rankCategory, data?.ranked ?? null);
   /**
-   * The ranked list this title sits in, for the hero's one rank line.
-   *
-   * Already cached — Collection and Profile read the same key — so on the ordinary
-   * path this costs nothing, and it is what lets the rank context be derived rather
-   * than fetched. Only fetched at all once we know the title is ranked.
-   *
-   * That sentence was not true until 2026-09-16: with no `enabled`, every title page
-   * (most of them unranked, opened from Search, For You or a friend's activity) re-read
-   * the reader's whole ranked library with its catalogue embed once the cache was a
-   * minute old, and threw it away. A 700-title import paid for 700 rows per title
-   * opened, and a ranked season read Movies first because `rankCategory` defaults to it
-   * before the page's own read lands.
-   */
-  const rankedList = useRankedCollection(profile.id, rankCategory, {
-    enabled: Boolean(data?.ranked),
-  });
-
-  /**
    * The viewer's ranked seasons, for the series page only.
    *
    * A series page's real question is "where am I up to", and the answer is which of
@@ -978,6 +966,57 @@ export default function TitleScreen() {
         credits.data?.cast.find((person) => person.id === member.id)?.profilePath ?? null,
     });
 
+  /**
+   * **The title's artwork accent** (§65.4), from the artwork this page's hero shows: the
+   * same `heroArtwork` choice (backdrop, the series' for a season, poster, none), read
+   * here before the page's early returns so the hook runs on every render. Its crop is
+   * the hero's own: the immersive band centred, the classic 16:9 frame from the top.
+   */
+  const accentArtwork = heroArtwork({
+    backdropPath: data?.title?.backdrop_path ?? null,
+    posterPath: data?.title?.poster_path ?? null,
+    parentBackdropPath: parentOf(data?.title?.parent)?.backdrop_path ?? null,
+    parentPosterPath: parentOf(data?.title?.parent)?.poster_path ?? null,
+  });
+  const titleAccent = useTitleAccent({
+    uri: accentArtwork.uri,
+    crop: immersive
+      ? {
+          rule: `immersive-${accentArtwork.treatment}`,
+          anchor: 'center',
+          aspect: immersiveBandAspect({
+            treatment: accentArtwork.treatment,
+            width: screenWidth,
+            viewport: viewportHeight || screenHeight,
+            topInset: insets.top,
+          }),
+        }
+      : {
+          rule: `classic-${accentArtwork.treatment}`,
+          anchor: 'top',
+          aspect: screenWidth / heroFrameHeight(screenWidth),
+        },
+    theme,
+    pressedOpacity: TITLE_ACTION_PRESSED_OPACITY,
+  });
+  // Light keeps artwork colour on the main action. Both layouts keep their top scrim.
+  const lightTitle = HONEY && theme.scheme === 'light';
+  const accentWash = !lightTitle && titleAccent.accent ? (
+    <TitleAccentWash accent={titleAccent.accent} animate={titleAccent.animate} />
+  ) : undefined;
+  // Reserve only the accent-bearing controls while a cold hue resolves. The
+  // hook fixes the fallback for this visit after a short, single deadline.
+  const neutral = lightTitle && titleAccent.pending;
+  const animateAccent = !lightTitle && titleAccent.animate;
+  const rankInk = useAccentColour(
+    theme.semantic.action,
+    accentTextFill(titleAccent.accent?.fill, {
+      action: theme.semantic.action,
+      ground: theme.surface.base,
+    }),
+    animateAccent,
+  ) ?? (neutral ? theme.text.primary : theme.semantic.action);
+
   if (!hasId) {
     // No top edge: the root layout's native-stack header is still showing here (only the
     // loaded page hides it, by drawing its own bar over the hero), and it has already consumed
@@ -1000,7 +1039,8 @@ export default function TitleScreen() {
     // No top edge, as above: the stack header is still showing.
     return (
       <Screen includeBottomInset edges={['left', 'right']}>
-        <LoadingScreen />
+        {/* Covered by another screen, it asks for no status bar of its own (P17). */}
+        <LoadingScreen statusBar={focused} />
       </Screen>
     );
   }
@@ -1125,11 +1165,12 @@ export default function TitleScreen() {
   const hasPrivateNote = Boolean(noteText) && data.logged?.note_visibility !== 'public';
 
   const rankCategoryLabel = CATEGORY_NAME[rankCategory];
-  // One line only, chosen by the founder's rule: top ten overall, else the
-  // strongest category placement. Derived from rows already cached.
-  const heroRank = data.ranked
-    ? heroRankFor(title.id, rankedList.data ?? [], rankCategory)
-    : null;
+  // The personal query already gives the exact position. Fetching every poster
+  // and genre in the collection for this one label delays the hero on cold opens.
+  const heroRank =
+    data.ranked && data.ranked.position > 0 && data.ranked.position <= TOP_RANK_SHOWN
+      ? `#${data.ranked.position} in ${rankCategoryLabel}`
+      : null;
   const { score, total } = titleScore;
   // Every kind (2026-11-14): a film, a whole show and a season are each ranked in their
   // own pool. A show's score is its own explicit ranking, never its seasons'.
@@ -1252,17 +1293,7 @@ export default function TitleScreen() {
    * They belong beside the title, not beneath a number. They also do not fit that cell —
    * a score unit is a circle and two short lines.
    *
-   * **Overall only.** `heroRankFor` answers with the top-ten overall placement where
-   * there is one and otherwise with the best top-ten *genre* placement, and this line now
-   * takes the first and discards the second. `#3 in Drama` beside a film's title reads as
-   * that film's standing when it is really the standing of a slice the reader never
-   * chose, and swapping to it precisely when the overall number is weaker is the page
-   * flattering itself. Where there is no top-ten overall placement the segment is absent
-   * and the line is the watch date alone.
-   *
-   * The genre reading is not deleted — `heroRankFor` still computes it and the
-   * post-ranking reveal still uses it, which is a surface where the reader has just
-   * finished the comparison that produced it.
+   * Only the top ten overall placements are shown.
    *
    * Built by filtering, so a title ranked outside the top ten and never dated produces no
    * line at all rather than a dangling separator.
@@ -1302,7 +1333,7 @@ export default function TitleScreen() {
   const historyOpen = hasHistory(watchCount.data ?? 0);
 
   const contextLine = [
-    heroRank?.basis === 'overall' ? heroRank.label : null,
+    heroRank,
     watchedLine,
   ]
     .filter(Boolean)
@@ -1418,7 +1449,9 @@ export default function TitleScreen() {
     id: title.id,
     title: title.title,
     year,
-    posterUri: posterUri(title.poster_path, 'card'),
+    posterUri: posterUri(title.poster_path, 'card') ?? posterUri(parent?.poster_path ?? null, 'card'),
+    // The still the page's own hero uses, for the log sheet's artwork head (BI3).
+    backdropUri: backdropUri(title.backdrop_path ?? parent?.backdrop_path),
     kind: title.kind,
     seriesTitle: parent?.title ?? null,
     seasonNumber: title.season_number ?? null,
@@ -1519,6 +1552,8 @@ export default function TitleScreen() {
       title: season.title,
       year: yearOf(season.release_date),
       posterUri: posterUri(season.poster_path, 'card') ?? posterUri(title.poster_path, 'card'),
+      // A season's row carries no still of its own: the show's, as its page's hero (BI3).
+      backdropUri: backdropUri(title.backdrop_path),
       kind: 'season',
       seriesTitle: title.title,
       seasonNumber: season.season_number ?? null,
@@ -1575,37 +1610,46 @@ export default function TitleScreen() {
   };
 
   const toggleWatchlist = async () => {
-    if (watchlistBusy) return;
+    // Decided from this reader's own state on the title (B1225 WX2), so only from a settled
+    // read of it: nothing while it is loading, has failed or is being read again. One write
+    // at a time until the reconciliation below has landed, after a lost reply as after `ok`.
+    if (watchlistBusy || watchlistWriting.current || !personal.isSuccess || personal.isFetching) {
+      return;
+    }
+    watchlistWriting.current = true;
     setWatchlistBusy(true);
     setActionError(null);
-    const present = !isWatchlisted;
-    const result = await setWatchlist({
-      operationId: newOperationId(),
-      mediaItemId: title.id,
-      present,
-    });
-    setWatchlistBusy(false);
+    try {
+      const present = !isWatchlisted;
+      const result = await setWatchlist({
+        operationId: newOperationId(),
+        mediaItemId: title.id,
+        present,
+      });
 
-    // Additions only, and only on `ok` — the same rule as the other three bookmarks.
-    if (present && result.outcome === 'ok') {
-      track({ name: 'watchlist_added', props: { surface: 'title' } });
-    }
+      // Additions only, and only on `ok` — the same rule as the other three bookmarks.
+      if (present && result.outcome === 'ok') {
+        track({ name: 'watchlist_added', props: { surface: 'title' } });
+      }
 
-    // Reconciled on an unknown outcome as well as on success — the same rule the other
-    // three bookmark surfaces follow (`lib/write-outcome.ts`). Independent review 21e.
-    if (mustReconcile(result)) {
-      await Promise.all([
-        // The watchlist itself and Queue Dragon, which counts it (collection/invalidate.ts).
-        invalidateAfterWatchlistChange(queryClient, profile.id),
-        queryClient.invalidateQueries({ queryKey: queryKeys.title(id ?? '') }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.collection(profile.id) }),
-      ]);
-    }
+      // Reconciled on an unknown outcome as well as on success — the same rule the other
+      // three bookmark surfaces follow (`lib/write-outcome.ts`). Independent review 21e.
+      if (mustReconcile(result)) {
+        await Promise.all([
+          // The watchlist itself and Queue Dragon, which counts it (collection/invalidate.ts).
+          invalidateAfterWatchlistChange(queryClient, profile.id),
+          queryClient.invalidateQueries({ queryKey: queryKeys.title(id ?? '') }),
+          queryClient.invalidateQueries({ queryKey: queryKeys.collection(profile.id) }),
+        ]);
+      }
 
-    if (result.outcome === 'failed') {
-      setActionError(result.message);
-      Alert.alert('Could not update watchlist', result.message);
-      return;
+      if (result.outcome === 'failed') {
+        setActionError(result.message);
+        Alert.alert('Could not update watchlist', result.message);
+      }
+    } finally {
+      watchlistWriting.current = false;
+      setWatchlistBusy(false);
     }
   };
 
@@ -1657,8 +1701,11 @@ export default function TitleScreen() {
     setRankingSubject({
       id: title.id,
       title: title.title,
+      receiptTitle:title.kind==='season' && parent ? parent.title+' · Season '+title.season_number : title.title,
+      receiptMeta:[year,title.kind==='movie'?'Movie':title.kind==='season'?'TV season':'TV show'].filter(Boolean).join(' · '),
+      backdropUri:loggable.backdropUri,
       bucket: pending.bucket,
-      posterUri: posterUri(title.poster_path, 'card'),
+      posterUri: loggable.posterUri,
       kind: title.kind,
       mode: 'again',
       watchEventId: pending.watchEventId,
@@ -1727,6 +1774,9 @@ export default function TitleScreen() {
   /** Where each ⋯ row goes once the menu has gone. */
   const openMenuDestination = (to: MenuDestination) => {
     switch (to) {
+      case 'history':
+        router.push(`/title/${id}/history` as never);
+        return;
       case 'list':
         setAddingToList(true);
         return;
@@ -1838,6 +1888,9 @@ export default function TitleScreen() {
   const actions = (
     <TitleActions
       rank={rankAction}
+      iconInk={HONEY?rankInk:undefined} accent={titleAccent.accent}
+      accentAnimate={animateAccent}
+      neutralPending={neutral}
       save={{
         selected: isWatchlisted,
         // The sentences the labelled control used, unchanged: a screen reader's
@@ -1956,7 +2009,7 @@ export default function TitleScreen() {
     // The premium interaction vocabulary, at its quietest weight: this is a selection,
     // not an achievement.
     hapticSelection();
-    setHelpful.mutate({ reviewId: review.id, helpful: !review.viewerHelpful });
+    setHelpful.mutate({ reviewId: review.id, helpful: !review.viewerHelpful, kind: review.kind });
   };
 
   /**
@@ -1985,6 +2038,28 @@ export default function TitleScreen() {
     const loading = read.isPending;
     return (
       <TitleReviews
+        // Your own watch review is edited on its watch (B403R).
+        // Your own watch review's Edit opens that watch's own editor (B403R): its id is the
+          // watch's id, which Watch History opens once its rows have loaded.
+          onEditWatch={(review) => {
+            const href = `/title/${id}/history?edit=${encodeURIComponent(review.id)}`;
+            // From See all the native sheet goes first, and History is pushed once it has
+            // gone (B1225): a push under a presented sheet opens behind it.
+            if (inSheet) {
+              // Once per opening: a second tap while the sheet slides away finds it closed.
+              if (!reviewsOpen) return;
+              setReviewsOpen(false);
+              // iOS waits for UIKit's dismissal (`onDismissed` below). Android fires no
+              // `onDismiss` for a Modal (§62 defect 1), so the editor is pushed now.
+              if (Platform.OS === 'ios') {
+                pendingWatchEdit.current = href;
+                return;
+              }
+              router.push(href as never);
+              return;
+            }
+            router.push(href as never);
+          }}
           reviews={rows}
           loading={loading}
           sort={order}
@@ -1993,8 +2068,8 @@ export default function TitleScreen() {
             track({ name: 'reviews_sort_changed', props: { sort: next } });
           }}
           onToggleHelpful={toggleHelpful}
-          // Against this viewer's watched set and this exact media item: having seen
-          // Season 1 does not unmask Season 2.
+          // Every other author's spoiler is a tap, whatever this viewer has watched or
+          // ranked (B1225).
           maskedFor={(review) =>
             shouldMask({
               hasSpoilers: review.hasSpoilers,
@@ -2085,6 +2160,21 @@ export default function TitleScreen() {
             // One compact rail; each episode's synopsis, date and runtime are in the sheet
             // a card opens (founder hotfix, 2026-11-07). `EpisodeRail` has the argument.
             <View style={immersive ? undefined : styles.episodesTab}>
+              {!immersive ? (
+                <SectionHeader
+                  title="Episodes"
+                  actionLabel="See all"
+                  actionAccessibilityLabel="See all episodes"
+                  onPressAction={() => setEpisodesOpen(true)}
+                />
+              ) : null}
+              {episodesOpen ? (
+                <EpisodeListSheet
+                  episodes={episodes.data}
+                  seasonLabel={displayTitle ?? title.title}
+                  onClose={() => setEpisodesOpen(false)}
+                />
+              ) : null}
               <EpisodeRail
                 episodes={episodes.data}
                 seasonLabel={isSeason ? displayTitle : null}
@@ -2162,7 +2252,8 @@ export default function TitleScreen() {
 
         {activeTab === 'details' ? (
           <View style={styles.details}>
-            <Detail label="Released" value={formatDate(title.release_date)} />
+            {/* Not while the release notice holds the day back (B1225). */}
+            <Detail label="Released" value={releaseState ? null : formatDate(title.release_date)} />
             <Detail
               label="Runtime"
               value={title.runtime_minutes ? `${title.runtime_minutes} minutes` : null}
@@ -2318,12 +2409,25 @@ export default function TitleScreen() {
    *
    * No second title, poster, Rank or score block anywhere below the module.
    */
+  // §68 (site v9 Title): the new layout's name is Playfair at about 44/46, sized to the
+  // width and stepped down for a long name so it is never cut (`study-title.ts`).
+  const studyName = HONEY
+    ? studyTitleType({
+        name: primaryName,
+        width: screenWidth,
+        fontScale,
+        maxScale: TITLE_MAX_SCALE,
+      })
+    : null;
   const immersiveName = (
     <Text
-      testID="title-name"
+      testID="title-name" heading="media"
       variant="title1"
-      numberOfLines={3}
+      numberOfLines={studyName ? undefined : 3}
+      textBreakStrategy={studyName ? 'balanced' : undefined}
+      lineBreakStrategyIOS={studyName ? 'standard' : undefined}
       maxFontSizeMultiplier={TITLE_MAX_SCALE}
+      style={studyName ? [styles.studyName, studyName] : undefined}
     >
       {primaryName}
     </Text>
@@ -2342,8 +2446,53 @@ export default function TitleScreen() {
    * records no viewing.
    */
   const immersiveActions = cloneElement(actions, {
-    rank: rankAction ? { ...rankAction, unclamped: true } : null,
+    // §68: the new layout's broad filled pill (site v9); the same action and handlers.
+    rank: rankAction ? { ...rankAction, unclamped: true, broad: HONEY } : null,
   });
+  /**
+   * **The new layout's rank line and watch line** (§68, site v9 Title). The reader's overall
+   * placement (the same top-ten rule as the context line) stands above the name in the
+   * accent; the watch line keeps its route to Watch history below the director. A single
+   * undated watch still has a history to open, so it reads "Watch history".
+   */
+  const studyRank = heroRank;
+  const studyWatchLine = watchedLine ?? (historyOpen ? 'Watch history' : null);
+  // P17: the art → rank → title gaps measured on the faces, with no slot kept for an
+  // absent rank line (`studyHeadSpacing`).
+  const headSpacing = studyName
+    ? studyHeadSpacing({
+        hasRank: false,
+        titleSize: studyName.fontSize,
+        fontScale,
+        titleMaxScale: TITLE_MAX_SCALE,
+        identityGap: IDENTITY_GAP,
+      })
+    : null;
+  /**
+   * **The watch line** (`Watched Aug 17, 2026 ›`): the reader's history of this title. In
+   * the new layout it sits under the scores it explains (P17), not between the facts and
+   * the actions; the minimal layout keeps its context line in the identity column.
+   */
+  const watchLine = (HONEY ? studyWatchLine : contextLine) ? (
+    <Pressable
+      accessibilityRole={historyOpen ? 'button' : undefined}
+      accessibilityLabel={historyOpen ? 'Watch history' : undefined}
+      disabled={!historyOpen}
+      hitSlop={8}
+      onPress={historyOpen ? () => router.push(`/title/${id}/history` as never) : undefined}
+      style={HONEY ? styles.studyWatchLine : undefined}
+    >
+      <Text
+        testID="title-context"
+        variant="caption"
+        tone="tertiary"
+        numberOfLines={lightTitle ? undefined : 1}
+      >
+        {HONEY ? studyWatchLine : contextLine}
+        {historyOpen ? ' ›' : ''}
+      </Text>
+    </Pressable>
+  ) : null;
   /**
    * The module's metadata line: `2023 · R · 125m`, `Season 1 · 9 episodes · 2023 ·
    * TV-MA`, or for a whole show `2019 · TV-MA · 1 season` (its count of seasons is the
@@ -2369,7 +2518,8 @@ export default function TitleScreen() {
    */
   const moreDetails = (
     [
-      ['Released', formatDate(title.release_date)],
+      // Not while the release notice holds the day back (B1225).
+      ['Released', releaseState ? null : formatDate(title.release_date)],
       [
         'Runtime',
         title.kind !== 'movie' && title.runtime_minutes ? `${title.runtime_minutes} minutes` : null,
@@ -2424,6 +2574,7 @@ export default function TitleScreen() {
         size="large"
         wrap
         tight
+        editorial
       />
       <View style={{ paddingTop: gap }} testID={`immersive-body-${key}`}>
         {body}
@@ -2450,8 +2601,10 @@ export default function TitleScreen() {
    * `useTitleScore`'s client-side copy of the same band arithmetic, and only for a ranked
    * title; otherwise null, which draws no circle (D-R2). Never an invented number.
    */
+  // The title review's own row, never one of the reader's watch reviews (B403R): its score
+  // is the one recorded for its watch, so a later re-rank does not rewrite it here.
   const ownReviewRow = (helpfulReviews.data ?? reviews.data ?? []).find(
-    (review) => review.userId === profile.id,
+    (review) => review.userId === profile.id && (review.kind ?? 'title') === 'title',
   );
   const ownPublishedReview = hasReview
     ? {
@@ -2467,8 +2620,17 @@ export default function TitleScreen() {
    * How many reviews See all leads to. The count and the list are two reads and either
    * can be the fresher one for a moment, so the larger is used: See all is never hidden
    * while a review is on screen.
+   *
+   * New layout (P17): the list's distinct reviews by kind and row, plus your public title
+   * review when the list has no row for it yet (both surfaces draw it), rather than the raw
+   * row count, which can carry one review twice.
    */
-  const reviewTotal = Math.max(reviewCount.data ?? 0, helpfulReviews.data?.length ?? 0);
+  const reviewTotal = Math.max(
+    reviewCount.data ?? 0,
+    HONEY
+      ? knownReviewCount(helpfulReviews.data ?? [], profile.id, Boolean(ownPublishedReview))
+      : (helpfulReviews.data?.length ?? 0),
+  );
 
   const openReviews = () => {
     setReviewSort(DEFAULT_REVIEW_SORT);
@@ -2487,8 +2649,17 @@ export default function TitleScreen() {
         viewportHeight={viewportHeight || undefined}
         onHeight={setImmersiveHeight}
         onModuleTop={setImmersiveModuleTop}
+        onArtworkLoad={titleAccent.onArtworkLoad}
+        hardEdge={lightTitle}
+        wash={accentWash}
       >
-        <View style={styles.immersiveIdentity} testID="title-identity">
+        <View
+          style={[
+            styles.immersiveIdentity,
+            headSpacing && { paddingTop: headSpacing.paddingTop },
+          ]}
+          testID="title-identity"
+        >
           {isSeason && parent?.id ? (
             <Pressable
               accessibilityRole="button"
@@ -2501,50 +2672,80 @@ export default function TitleScreen() {
           ) : (
             immersiveName
           )}
-          <GenreLine genres={descriptive.genres} titleName={displayTitle ?? title.title} />
-          {moduleMeta ? (
-            <Text testID="title-meta" variant="footnote" tone="secondary" numberOfLines={2}>
-              {moduleMeta}
+          {HONEY && studyRank ? (
+            <Text
+              testID="title-rank"
+              variant="subhead"
+              tone="action"
+              style={[
+                styles.studyRank,
+                { color: rankInk, opacity: neutral ? 0 : 1 },
+              ]}
+            >
+              {studyRank}
             </Text>
           ) : null}
+          {HONEY ? (
+            // The genres wrap under the facts and share their secondary ink on Light.
+            <View style={styles.studyFacts} testID="title-facts">
+              {moduleMeta ? (
+                <Text
+                  testID="title-meta"
+                  variant="footnote"
+                  tone="secondary"
+                  style={styles.studyMeta}
+                >
+                  {moduleMeta}
+                </Text>
+              ) : null}
+              {descriptive.genres.length ? (
+                <View
+                  testID="title-genres-wrap"
+                  style={[styles.studyGenres, fontScale >= 1.5 && styles.genresBelow]}
+                >
+                  <GenreLine
+                    genres={descriptive.genres}
+                    titleName={displayTitle ?? title.title}
+                    tone={lightTitle ? 'secondary' : 'action'}
+                  />
+                </View>
+              ) : null}
+            </View>
+          ) : (
+            <>
+              <GenreLine genres={descriptive.genres} titleName={displayTitle ?? title.title} />
+              {moduleMeta ? (
+                <Text testID="title-meta" variant="footnote" tone="secondary" numberOfLines={2}>
+                  {moduleMeta}
+                </Text>
+              ) : null}
+            </>
+          )}
           {/* Quiet, like the metadata above it, and absent when there is no Director credit
               (title-page sprint, 2026-11-06). Genres stay above it: they decide more. */}
           {directorLine ? (
             <Text
               testID="title-director"
               variant="footnote"
-              tone="tertiary"
+              tone={HONEY ? 'secondary' : 'tertiary'}
               numberOfLines={2}
               accessibilityLabel={directorLine.label}
             >
               {directorLine.text}
             </Text>
           ) : null}
-          {contextLine ? (
-            <Pressable
-              accessibilityRole={historyOpen ? 'button' : undefined}
-              accessibilityLabel={historyOpen ? 'Watch history' : undefined}
-              disabled={!historyOpen}
-              hitSlop={8}
-              onPress={
-                historyOpen ? () => router.push(`/title/${id}/history` as never) : undefined
-              }
-            >
-              <Text testID="title-context" variant="caption" tone="tertiary" numberOfLines={1}>
-                {contextLine}
-                {historyOpen ? ' ›' : ''}
-              </Text>
-            </Pressable>
-          ) : null}
+          {HONEY ? null : watchLine}
         </View>
 
         {immersiveActions}
+
 
         {/* Every kind since 2026-11-14. On a show, each number is about the show alone:
             Your score is your explicit show ranking, and bingd and Following average
             other readers' show rankings. A season's rankings never stand in for one. */}
         {rankable ? (
           <ImmersiveScores
+            personalInk={neutral ? 'transparent' : rankInk}
             you={
               rankable
                 ? {
@@ -2578,6 +2779,7 @@ export default function TitleScreen() {
         ) : null}
       </ImmersiveHero>
 
+      <ThemeContext.Provider value={theme}>
       <View style={styles.immersiveNotices}>{notices}</View>
 
       {/**
@@ -2600,7 +2802,15 @@ export default function TitleScreen() {
       <WhereToWatch mediaItemId={title.id} titleName={title.title} topSpace={SECTION_SEAM} />
 
       {isSeason
-        ? immersiveSection('episodes', 'Episodes', tabContent('episodes'))
+        ? immersiveSection('episodes', 'Episodes', tabContent('episodes'), {
+            action: episodes.data?.length
+              ? {
+                  label: 'See all',
+                  accessibilityLabel: 'See all episodes',
+                  onPress: () => setEpisodesOpen(true),
+                }
+              : undefined,
+          })
         : null}
       {isSeries
         ? // The season rows carry 4pt of their own above the first thumbnail.
@@ -2744,12 +2954,12 @@ export default function TitleScreen() {
             testID="more-details-toggle"
           >
             <Text variant="sectionHeading" tone="action">
-              MORE DETAILS
+              {HONEY ? 'More details' : 'MORE DETAILS'}
             </Text>
             <Ionicons
               name={detailsOpen ? 'chevron-up' : 'chevron-down'}
               size={theme.layout.icon.sm}
-              color={theme.semantic.action}
+              color={HONEY ? theme.semantic.action : rankInk}
             />
           </Pressable>
           {detailsOpen ? (
@@ -2769,6 +2979,7 @@ export default function TitleScreen() {
         </View>
       ) : null}
 
+      </ThemeContext.Provider>
       {castOpen ? (
         <Sheet visible onClose={() => setCastOpen(false)} label={`Cast of ${title.title}`}>
           <View style={styles.castSheet} testID="cast-sheet">
@@ -2818,15 +3029,31 @@ export default function TitleScreen() {
         onClose={() => setReviewsOpen(false)}
         label={`Reviews of ${displayTitle ?? title.title}`}
         // The standard browsing sheet (FU1113-F, on B's contract): a fixed 80%, the cards
-        // scrolling above a pinned Close that never covers the last one.
-        size="standard"
-        footer={<DismissFooter onPress={() => setReviewsOpen(false)} />}
+        // scrolling above a pinned Close that never covers the last one. P17, new layout: a
+        // full page under a compact back bar instead, with no Close at its foot.
+        size={HONEY ? undefined : 'standard'}
+        fullPage={HONEY}
+        footer={HONEY ? undefined : <DismissFooter onPress={() => setReviewsOpen(false)} />}
         onDismissed={() => {
+          const watchEdit = pendingWatchEdit.current;
+          if (watchEdit) {
+            pendingWatchEdit.current = null;
+            router.push(watchEdit as never);
+            return;
+          }
           if (!pendingReviewWrite.current) return;
           pendingReviewWrite.current = false;
           writeReview();
         }}
       >
+        {HONEY ? (
+          <PageBackHeader
+            title="Reviews"
+            onBack={() => setReviewsOpen(false)}
+            backLabel="Back to the title"
+            testID="reviews-page-header"
+          />
+        ) : null}
         <View style={styles.castSheet} testID="reviews-sheet">
           {/* "N reviews" and the order it is in, on one row (founder QA, 2026-11-16). The
               order is the sheet's own (`sheetReviewOrder`), the one its list draws. */}
@@ -2872,7 +3099,7 @@ export default function TitleScreen() {
       {/* Dark glyphs over the Parchment band a title without artwork gets, from the first
           frame; light over artwork until the bar has revealed. */}
       {immersive && focused ? (
-        <StatusBar style={barRevealed || !hero.uri ? 'dark' : 'light'} />
+        <RouteStatusBar style={barRevealed || !hero.uri ? theme.statusBar : 'light'} />
       ) : null}
 
       <TitleTopBar
@@ -2952,6 +3179,10 @@ export default function TitleScreen() {
             blurred={hero.treatment === 'poster'}
             collapsedHeight={collapsedHero}
             topInset={insets.top}
+            titleFallback
+            onArtworkLoad={titleAccent.onArtworkLoad}
+            hardEdge={lightTitle}
+            wash={accentWash}
           />
           {/* Nothing is drawn on the artwork. The recommendation used to sit here as a
               pill at the hero's lower edge; it is a card below the title now, for every
@@ -3032,12 +3263,12 @@ export default function TitleScreen() {
                 onPress={() => router.push(`/title/${parent.id}`)}
                 hitSlop={theme.space[1]}
               >
-                <Text testID="title-name" variant="title1" numberOfLines={TITLE_LINES}>
+                <Text testID="title-name" heading="media" variant="title1" numberOfLines={TITLE_LINES}>
                   {primaryName}
                 </Text>
               </Pressable>
             ) : (
-              <Text testID="title-name" variant="title1" numberOfLines={TITLE_LINES}>
+              <Text testID="title-name" heading="media" variant="title1" numberOfLines={TITLE_LINES}>
                 {primaryName}
               </Text>
             )}
@@ -3413,18 +3644,37 @@ export default function TitleScreen() {
       {rewatchPhase !== 'closed' ? (
         <LogAnotherWatchSheet
           open={rewatchPhase === 'open'}
-          title={displayTitle ?? title.title}
+          title={title.kind==='season' && parent ? parent.title+' · Season '+title.season_number : displayTitle ?? title.title}
+          count={watchCount.data??undefined}
+          rank={data.ranked?'#'+data.ranked.position+' in '+rankCategoryLabel:undefined}
+          format={title.kind==='movie'?'Movie':title.kind==='season'?'TV season':'TV show'}
           mediaItemId={title.id}
-          posterUri={posterUri(title.poster_path, 'card') ?? posterUri(parent?.poster_path ?? null, 'card')}
+          posterUri={loggable.posterUri}
+          backdropUri={backdropUri(title.backdrop_path ?? parent?.backdrop_path)}
           subtitle={year ? String(year) : null}
           onClose={() => {
             pendingRecheck.current = null;
             setRewatchPhase('closed');
           }}
-          onSaved={() => {
-            invalidateAfterCollectionChange(queryClient, profile.id, title.id, {
-              category: data.ranked?.category,
-            });
+          onSaved={(next) => {
+            const refresh = () =>
+              invalidateAfterCollectionChange(queryClient, profile.id, title.id, {
+                category: data.ranked?.category,
+              });
+            /**
+             * **The rewatch's refresh waits for its re-rank** (B403R P). Run here, it queued
+             * 31 requests ahead of the first comparison, and the placement refreshed the same
+             * keys again. The first log's hold (`open-first.ts`): kept through the session,
+             * run once on Close, back, a failure or the ceiling, and superseded by a
+             * placement's own refresh, which leaves only the other ranked pools.
+             */
+            if (next?.ranking) {
+              holdUntilRankingOpens(refresh, {
+                mediaItemId: title.id,
+                supersededBy: (category) =>
+                  invalidateRankingsBesides(queryClient, profile.id, category),
+              });
+            } else refresh();
           }}
           onRank={(watchEventId, bucket) => {
             pendingRecheck.current = { watchEventId, bucket };
@@ -3564,6 +3814,10 @@ export default function TitleScreen() {
               label="Add to list"
               onPress={() => leaveMenuFor('list')}
             />
+            {HONEY && historyOpen && (
+              <SheetRow icon="repeat-outline" label="Watch history"
+                value={String(watchCount.data)} onPress={()=>leaveMenuFor('history')}/>
+            )}
             {/**
              * The label says what exists (`titleEditLabel`): *Edit ranking* once ranked,
              * *Edit log* for a title logged or imported but not ranked — whose bands in the
@@ -3686,6 +3940,7 @@ export default function TitleScreen() {
 
 /** Label above value, stacked, no rules — Apple TV's information layout. */
 function Detail({ label, value }: { label: string; value: string | null }) {
+  const styles = useStyles();
   if (!value) return null;
 
   return (
@@ -3837,17 +4092,35 @@ function formatDate(date: string | null) {
  * token and not of the string: it is the same on every title in the catalogue.
  */
 /** Where a ⋯ row goes once the menu has gone (`leaveMenuFor`). */
-type MenuDestination = 'list' | 'edit' | 'remove';
+type MenuDestination = 'history' | 'list' | 'edit' | 'remove';
 
 /** A stable empty list, so "nobody recommended this" is the same value every render. */
 const NO_RECOMMENDATIONS: TitleRecommendation[] = [];
 
 const TITLE_CAP_OFFSET = theme.space[1];
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   content: { paddingBottom: theme.space[10] },
   // ---- Immersive Scroll experiment (2026-11-04)
-  immersiveIdentity: { gap: theme.space[1] },
+  immersiveIdentity: { gap: IDENTITY_GAP },
+  /** Under the scores' bottom rule: the module's 16pt gap less the line's own leading. */
+  studyWatchLine: { alignSelf: 'flex-start', marginTop: -theme.space[1] },
+  /** §68: the new layout's name, rank line and facts line (site v9 Title). */
+  studyName: { color: theme.text.primary },
+  studyRank: { marginBottom: theme.space[1] },
+  studyFacts: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: theme.space[2] + 2,
+    rowGap: 2,
+    marginTop: theme.space[1],
+  },
+  studyMeta: { flexShrink: 1 },
+  // Room for at least two genres beside the facts; otherwise the line wraps under them.
+  studyGenres: { flexGrow: 1, flexShrink: 1, flexBasis: 140, minWidth: 140 },
+  // Give GenreLine the full measure at large type before it chooses its +N disclosure.
+  genresBelow: { flexBasis: '100%', minWidth: 0 },
   immersiveNotices: {},
   /**
    * The seam between two sections (final title refinement, 2026-11-06): 20pt from the end
@@ -4014,4 +4287,4 @@ const styles = StyleSheet.create({
   // The original page's tab row has no gap under it; the rail draws no vertical padding.
   episodesTab: { paddingTop: theme.space[3], paddingBottom: theme.space[2] },
   pressed: { opacity: 0.7 },
-});
+}));

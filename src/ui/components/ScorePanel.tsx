@@ -1,9 +1,9 @@
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 
 import type { Bucket } from '@/features/collection/score';
 
-import { theme } from '../tokens';
-import { ScoreBadge } from './ScoreBadge';
+import { theme, createThemedStyles } from '../tokens';
+import { ScoreBadge, scoreBadgeRadius, scoreBadgeWidth } from './ScoreBadge';
 import { Text } from './Text';
 
 export type ScorePanelProps = {
@@ -47,6 +47,7 @@ export function ScorePanel({
   ordinal,
   community,
 }: ScorePanelProps) {
+  const styles = useStyles();
   return (
     <View style={styles.panel}>
       <View style={styles.column}>
@@ -106,7 +107,7 @@ function ratingsLabel({
 
 const BADGE = theme.layout.scoreBadge.lg;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   panel: {
     flexDirection: 'row',
     gap: theme.space[6],
@@ -121,9 +122,9 @@ const styles = StyleSheet.create({
    * does not have to spend (design-system.md §1).
    */
   communityBadge: {
-    width: BADGE,
+    width: scoreBadgeWidth(BADGE),
     height: BADGE,
-    borderRadius: theme.radius.full,
+    borderRadius: scoreBadgeRadius,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
@@ -132,4 +133,4 @@ const styles = StyleSheet.create({
   },
   thin: { borderWidth: 1, borderColor: theme.border.strong },
   communityNumber: { color: theme.semantic.score, fontSize: 19, lineHeight: 22 },
-});
+}));

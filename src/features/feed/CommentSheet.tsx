@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
-import { Sheet, SheetHeader } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { PageBackHeader, Sheet, SheetHeader } from '@/ui/components';
+import { useTheme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 import { CommentThread } from './CommentThread';
 
@@ -44,10 +45,43 @@ export function CommentSheet({
   onClose,
   onPressPerson,
 }: CommentSheetProps) {
+  const theme = useTheme();
   // Before the `Sheet`, because `visible` is unconditional below: the sheet's own
   // presence is what `eventId` controls, and rendering a visible sheet with nothing in it
   // would animate an empty panel up whenever the feed closed one.
   if (!eventId) return null;
+
+  /**
+   * **P17, new layout: the comments are a full page** (owner review). The Feed stays mounted
+   * beneath it, so leaving (the back chevron, Android Back) returns to the same post at the
+   * same scroll position. The thread, its replies, spoiler reveals and the kept draft are
+   * the same `CommentThread`; only the frame changed.
+   */
+  if (HONEY) {
+    return (
+      <Sheet visible onClose={onClose} label="Comments" fullPage>
+        <View style={styles.page} testID="comment-page">
+          <PageBackHeader
+            title="Comments"
+            onBack={onClose}
+            backLabel="Back to the feed"
+            testID="comment-page-header"
+          />
+          <CommentThread
+            keepDraft
+            eventId={eventId}
+            mediaItemId={mediaItemId}
+            title={title}
+            viewerId={viewerId}
+            watched={watched}
+            onPressPerson={onPressPerson}
+            scroll="own"
+            fill
+          />
+        </View>
+      </Sheet>
+    );
+  }
 
   return (
     /**
@@ -96,4 +130,5 @@ export function CommentSheet({
 
 const styles = StyleSheet.create({
   pressed: { opacity: 0.6 },
+  page: { flex: 1 },
 });

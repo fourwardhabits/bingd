@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { StyleSheet, View } from 'react-native';
 
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
 
 export type ListCoverProps = {
   /** Up to four poster URIs, in list order. Fewer is ordinary; none is an empty list. */
@@ -37,6 +37,8 @@ export function coverLayout(count: number): 'empty' | 'single' | 'mosaic' {
  * the all-lists-by screen — so the rule is one function, not three.
  */
 export function ListCover({ posterUris, size }: ListCoverProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   const layout = coverLayout(posterUris.length);
 
   return (
@@ -83,6 +85,7 @@ export function ListCover({ posterUris, size }: ListCoverProps) {
  * whatever the inside actually is, on every density.
  */
 function Mosaic({ posterUris }: { posterUris: string[] }) {
+  const styles = useStyles();
   const rows = [posterUris.slice(0, 2), posterUris.slice(2, 4)];
   return (
     <View style={styles.grid}>
@@ -105,7 +108,7 @@ function Mosaic({ posterUris }: { posterUris: string[] }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   cover: {
     borderRadius: theme.radius.control,
     overflow: 'hidden',
@@ -118,4 +121,4 @@ const styles = StyleSheet.create({
   gridRow: { flex: 1, flexDirection: 'row', gap: StyleSheet.hairlineWidth },
   cell: { flex: 1, backgroundColor: theme.surface.sunken },
   art: { width: '100%', height: '100%' },
-});
+}));

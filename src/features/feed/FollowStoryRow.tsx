@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Avatar, Text } from '@/ui/components';
-import { fontFamily, theme } from '@/ui/tokens';
+import { fontFamily, createThemedStyles } from '@/ui/tokens';
 
 import { followTail, relativeTime, verbFor } from './activity';
 import type { FeedItem } from './use-feed';
@@ -68,6 +68,7 @@ export function FollowStoryRow({
   onPressPerson,
   onOpenList,
 }: FollowStoryRowProps) {
+  const styles = useStyles();
   const [first, ...rest] = event.followed;
   // `hydrate` drops a follow story with nobody in it, so this is a guard against a caller
   // that has not, rather than a state the feed produces.
@@ -140,7 +141,7 @@ export function FollowStoryRow({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   /**
    * The Leaderboard row's metrics, which is also `PeopleView`'s: a row about people looks
    * the same wherever it is drawn, and this one sits in a list of rows about titles that
@@ -174,4 +175,4 @@ const styles = StyleSheet.create({
   // name reads the same weight here as it does two rows up.
   entity: { color: theme.text.primary, fontFamily: fontFamily.sansSemibold },
   pressed: { opacity: 0.7 },
-});
+}));

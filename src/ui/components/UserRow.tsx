@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { fontFamily, theme } from '../tokens';
+import { fontFamily, theme, useTheme } from '../tokens';
 import { Avatar } from './Avatar';
 import { Text } from './Text';
 
@@ -31,6 +31,7 @@ export type UserRowProps = {
  * any text is read. Anything that made them converge would be a regression.
  */
 export function UserRow({ name, username, avatarUri, relationship, onPress }: UserRowProps) {
+  const theme = useTheme();
   return (
     <Pressable
       accessibilityRole="button"

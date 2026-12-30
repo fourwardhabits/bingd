@@ -1,3 +1,5 @@
+jest.mock('@/ui/tokens/wine', () => ({ ...jest.requireActual('@/ui/tokens/wine'), HONEY: true }));
+import { awardAnnouncement } from './announcement';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -6,7 +8,8 @@ import {
   AWARD_TRACK_NAMES,
 } from '../../../supabase/functions/push-sender/award-copy';
 
-import { awardAnnouncement } from './announcement';
+
+import {album,metals,milestone} from './v2/model';
 import { AWARD_TRACKS } from './tracks';
 
 /**
@@ -30,28 +33,24 @@ type TrackName = { displayName: string; metalTiers: boolean };
 
 const expectedCopy = (): Record<string, Copy> => {
   const entries: [string, Copy][] = [];
-  for (const track of AWARD_TRACKS) {
-    for (const tier of track.tiers) {
-      entries.push([
-        `${track.key}:${tier.key}`,
-        awardAnnouncement({ key: track.key, tierKey: tier.key }),
-      ]);
-    }
-  }
+  for(const track of album) track.tierKeys.forEach((key,i)=>entries.push([track.key+':'+key,{title:track.titles[i]+' '+metals[i+1], achievement:milestone(track,i)}]));
   return Object.fromEntries(entries);
 };
 
 const expectedNames = (): Record<string, TrackName> =>
   Object.fromEntries(
-    AWARD_TRACKS.map((track) => [
+    album.map((track) => [
       track.key,
-      { displayName: track.displayName, metalTiers: Boolean(track.metalTiers) },
+      {
+        displayName: track.name,
+        metalTiers: AWARD_TRACKS.some((legacy) => legacy.key === track.key && legacy.metalTiers),
+      },
     ]),
   );
 
 const render = (copy: Record<string, Copy>, names: Record<string, TrackName>) =>
   [
-    '// GENERATED from src/features/awards/announcement.ts and tracks.ts. Do not edit by hand:',
+    '// GENERATED from src/features/awards/v2/model.ts. Do not edit by hand:',
     '//   UPDATE_AWARD_PUSH_COPY=1 npx jest src/features/awards/award-push-copy.test.ts',
     '// award-push-copy.test.ts fails whenever this file and the app disagree.',
     '',
@@ -99,8 +98,8 @@ describe('the award push copy', () => {
   it('names Seedling and what earning it took', () => {
     // The founder's own example.
     expect(AWARD_COPY['queue-dragon:seedling']).toEqual({
-      title: 'Seedling',
-      achievement: 'Kept 25 titles on your watchlist',
+      title: 'Ticket Keeper Bronze',
+      achievement: 'Saved 5 titles on your watchlist',
     });
   });
 
@@ -119,4 +118,30 @@ describe('the award push copy', () => {
       expect(`${value.title} ${value.achievement ?? ''}`).not.toMatch(/bingd\.(?!\w)/);
     }
   });
+});
+
+
+describe('preview inbox and push parity', () => {
+  it('uses the same name and criterion for all 300 tiers', () => {
+    expect(Object.keys(AWARD_COPY)).toHaveLength(300);
+    for (const [slug, copy] of Object.entries(AWARD_COPY)) {
+      const [key, tierKey] = slug.split(':');
+      if (!key || !tierKey) throw new Error('Invalid award slug ' + slug);
+      expect(awardAnnouncement({ key, tierKey })).toEqual(copy);
+    }
+  });
+
+  it.each([
+    ['season-ticket', 'silver', 'Series Regular Silver', 'Watched at least 3 seasons of 10 shows'],
+    ['softie-hours', 'tearjerker', 'Tearjerker Silver', 'Watched 25 dramas or romances'],
+    ['space-brain', 'moonwalker', 'Moonwalker Silver', 'Watched 25 sci-fi movies or shows'],
+  ])('announces %s by its new tier', (key, tierKey, title, achievement) => {
+    expect(awardAnnouncement({ key, tierKey })).toEqual({ title, achievement });
+  });
+});
+
+it('preserves the original threshold on historical feed and inbox snapshots',()=>{
+  const win={key:'season-ticket',tierKey:'silver'};
+  expect(awardAnnouncement({...win,name:'Season Ticket'}).achievement).toBe('Watched at least 3 seasons of 3 shows');
+  expect(awardAnnouncement({...win,name:'Series Regular'}).achievement).toBe('Watched at least 3 seasons of 10 shows');
 });

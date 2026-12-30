@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { theme } from '../tokens';
+import { createThemedStyles } from '../tokens';
 import { Backdrop } from './Backdrop';
 import { Text } from './Text';
 
@@ -12,6 +12,7 @@ export type FeaturedCardProps = {
 };
 
 export function FeaturedCard({ title, subtitle, backdropUri, onPress }: FeaturedCardProps) {
+  const styles = useStyles();
   return (
     <Pressable accessibilityRole="button" onPress={onPress} style={styles.card}>
       {backdropUri ? <Backdrop uri={backdropUri} scrim /> : null}
@@ -27,7 +28,7 @@ export function FeaturedCard({ title, subtitle, backdropUri, onPress }: Featured
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   card: {
     width: 260,
     gap: theme.space[2],
@@ -40,4 +41,4 @@ const styles = StyleSheet.create({
     padding: theme.space[3],
     gap: theme.space[1],
   },
-});
+}));

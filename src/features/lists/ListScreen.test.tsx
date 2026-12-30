@@ -1,7 +1,13 @@
-import { fireEvent, waitFor, within } from '@testing-library/react-native';
+import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
+import { matchQuery } from '@tanstack/react-query';
 import { Alert, StyleSheet } from 'react-native';
 
+import { queryKeys } from '@/lib/query';
 import { renderWithProviders } from '@/test-utils/render';
+import { AppearanceProvider } from '@/ui/appearance/AppearanceProvider';
+import { resetAppearanceForTests, setAppearance } from '@/ui/appearance/preference';
+import { themeNamed } from '@/ui/tokens/theme';
+import { HONEY } from '@/ui/tokens/wine';
 
 // Not colocated with the screen: everything under app/ is pulled into the bundle by
 // expo-router's require.context, which has no exclusion for test files. See
@@ -73,6 +79,10 @@ let mockView: View | null = null;
 let mockItems: Item[] = [];
 let mockProgress: { seen: number; total: number } | null = null;
 const mockRpc = jest.fn();
+const watchlistOk = () => Promise.resolve({ data: { status: 'ok' }, error: null });
+/** `set_watchlist`'s answer (B1225 C), and whether a read of the rows never lands. */
+let mockSetWatchlist: () => Promise<unknown> = watchlistOk;
+let mockItemsPending = false;
 
 jest.mock('@/lib/supabase', () => ({
   supabase: {
@@ -82,7 +92,10 @@ jest.mock('@/lib/supabase', () => ({
         case 'list_view':
           return Promise.resolve({ data: mockView, error: null });
         case 'list_items_page':
+          if (mockItemsPending) return new Promise(() => {});
           return Promise.resolve({ data: mockItems, error: null });
+        case 'set_watchlist':
+          return mockSetWatchlist();
         case 'list_viewer_progress':
           return Promise.resolve({ data: mockProgress, error: null });
         case 'add_list_to_watchlist':
@@ -186,6 +199,8 @@ beforeEach(() => {
   mockView = null;
   mockItems = [];
   mockProgress = null;
+  mockSetWatchlist = watchlistOk;
+  mockItemsPending = false;
   mockRpc.mockClear();
   mockTracked.length = 0;
   mockProfile.visibility = 'public';
@@ -525,6 +540,86 @@ describe('a list row', () => {
 });
 
 /**
+ * **A list's bookmark is a watchlist write like any other** (B1225 C). A removal here
+ * refreshes what every other bookmark does — the Feed, the profile, activity and title
+ * pages — and every list's rows, as well as this list and the collection. A write whose
+ * answer was lost is reconciled the same way, says so and is never counted as an add; and
+ * nothing is written while the write is in flight or the rows are being read again.
+ */
+describe('the bookmark on a list row (B1225 C)', () => {
+  const writes = () => mockRpc.mock.calls.filter(([fn]) => fn === 'set_watchlist');
+  const refreshed = (spy: jest.SpyInstance, key: readonly unknown[]) =>
+    spy.mock.calls.some(
+      ([filters]) => filters !== undefined && matchQuery(filters, { queryKey: key } as never),
+    );
+  const everywhere = [
+    ['feed', 'user-1'],
+    ['profile-watchlist', 'user-1'],
+    ['activity-event', 'user-1', 'event-1'],
+    ['title', 'a', 'personal', 'user-1'],
+    queryKeys.listItems('list-1'),
+    queryKeys.listItems('list-2'),
+    queryKeys.collection('user-1'),
+  ];
+
+  beforeEach(() => {
+    mockView = view();
+    mockProgress = { seen: 0, total: 2 };
+  });
+
+  it('a removal refreshes the Feed, the profile, activity and title pages, and every list', async () => {
+    mockItems = [item('a', { viewer_watchlisted: true })];
+    const screen = await open();
+    const invalidate = jest.spyOn(screen.client, 'invalidateQueries');
+    await fireEvent.press(await waitFor(() => screen.getByLabelText('Remove Film a from Watchlist')));
+
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]![1]).toMatchObject({ p_media_item_id: 'a', p_present: false });
+    await waitFor(() => {
+      for (const key of everywhere) expect([key, refreshed(invalidate, key)]).toEqual([key, true]);
+    });
+    expect(refreshed(invalidate, ['feed', 'someone-else'])).toBe(false);
+    expect(mockTracked.filter((event) => event.name === 'watchlist_added')).toHaveLength(0);
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it('an add whose answer was lost is reconciled everywhere, says so, and is not counted', async () => {
+    mockItems = [item('a')];
+    mockSetWatchlist = () =>
+      Promise.resolve({
+        data: null,
+        error: { code: '08007', message: 'transaction_resolution_unknown' },
+      });
+    const screen = await open();
+    const invalidate = jest.spyOn(screen.client, 'invalidateQueries');
+    await fireEvent.press(await waitFor(() => screen.getByLabelText('Add Film a to Watchlist')));
+
+    await waitFor(() => expect(alertSpy).toHaveBeenCalled());
+    expect(alertSpy.mock.calls[0]![0]).toBe('Could not update watchlist');
+    for (const key of everywhere) expect([key, refreshed(invalidate, key)]).toEqual([key, true]);
+    expect(mockTracked.filter((event) => event.name === 'watchlist_added')).toHaveLength(0);
+  });
+
+  it('writes once, and nothing from rows that are being read again', async () => {
+    mockItems = [item('a'), item('b', { position: 2, ordinal: 2 })];
+    // The write lands, and every read of the rows after it never does.
+    mockSetWatchlist = () => {
+      mockItemsPending = true;
+      return watchlistOk();
+    };
+    const screen = await open();
+    const a = await waitFor(() => screen.getByLabelText('Add Film a to Watchlist'));
+    await fireEvent.press(a);
+    await fireEvent.press(screen.getByLabelText('Add Film b to Watchlist'));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    await act(async () => {});
+
+    await fireEvent.press(screen.getByLabelText('Add Film b to Watchlist'));
+    expect(writes()).toHaveLength(1);
+  });
+});
+
+/**
  * The owner's ⋯ and the row's ⋯ (founder QA, 2026-09-21): *Edit list settings*, *Share*,
  * *Delete list*; and *Remove from list* per title.
  */
@@ -739,5 +834,41 @@ describe('a numbered row keeps its geometry', () => {
     expect(screen.queryByTestId('list-number-a')).toBeNull();
     const style = StyleSheet.flatten(screen.getByTestId('list-poster-anchor-a').props.style);
     expect(style).toMatchObject({ width: 38, height: 57 });
+  });
+});
+
+describe('the list hero follows the live appearance (§65 review C, L3k)', () => {
+  /** The hero's lower fade: every gradient on the page but the top scrim's ink ramp. */
+  const lowerFade = (screen: Awaited<ReturnType<typeof renderWithProviders>>) =>
+    screen
+      .root!.queryAll((node) => typeof node.type === 'string')
+      .map((node) => StyleSheet.flatten(node.props.style)?.experimental_backgroundImage)
+      .filter((image): image is string => typeof image === 'string')
+      .filter((image) => !image.includes('rgba(36, 35, 38,'));
+
+  it('keeps the open list’s fade on the standard page despite legacy preference changes', async () => {
+    resetAppearanceForTests({ hydrated: true, preference: 'light', offered: true });
+    mockView = view();
+    mockItems = [item('a')];
+    mockTables.media_items = [{ backdrop_path: '/list.jpg', poster_path: null, parent: null }];
+    const screen = await renderWithProviders(
+      <AppearanceProvider>
+        <ListScreen />
+      </AppearanceProvider>,
+    );
+    await waitFor(() => expect(lowerFade(screen)).toHaveLength(1));
+    const paperEnd = `${themeNamed(HONEY ? 'light' : 'paper').fade(1)} 100%)`;
+    expect(lowerFade(screen)[0]).toContain(paperEnd);
+
+    await act(async () => {
+      await setAppearance('dark');
+    });
+    expect(lowerFade(screen)).toHaveLength(1);
+    expect(lowerFade(screen)[0]).toContain(paperEnd);
+
+    await act(async () => {
+      await setAppearance('light');
+    });
+    expect(lowerFade(screen)[0]).toContain(paperEnd);
   });
 });

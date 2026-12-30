@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Alert, Pressable, ScrollView, Switch, View } from 'react-native';
 
 import { track } from '@/lib/analytics';
 import { newOperationId } from '@/features/collection/writes';
 import { Button, Field, Sheet, Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 
 import { VisibilityPicker, visibilityChangeDialog } from './VisibilityPicker';
 import { updateList } from './writes';
@@ -32,6 +32,7 @@ export type EditListSheetProps = {
  * the dialog is the moment the reader agrees to the consequence.
  */
 export function EditListSheet({ list, profilePrivate, onClose, onChanged }: EditListSheetProps) {
+  const styles = useStyles();
   const [title, setTitle] = useState(list.title);
   const [description, setDescription] = useState(list.description ?? '');
   const [orderStyle, setOrderStyle] = useState<ListOrderStyle>(list.orderStyle);
@@ -182,7 +183,7 @@ export function EditListSheet({ list, profilePrivate, onClose, onChanged }: Edit
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   content: {
     paddingHorizontal: theme.layout.gutter,
     paddingTop: theme.space[3],
@@ -197,4 +198,4 @@ const styles = StyleSheet.create({
   },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space[3] },
   toggleLines: { flex: 1, gap: theme.space[1] },
-});
+}));

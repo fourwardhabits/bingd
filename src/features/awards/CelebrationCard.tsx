@@ -1,7 +1,9 @@
-import { StyleSheet, View } from 'react-native';
+import { HONEY } from '@/ui/tokens/wine';
+import { lookup } from './v2/model';
+import { View } from 'react-native';
 
 import { Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { theme, createThemedStyles } from '@/ui/tokens';
 
 import { AwardBadge } from './AwardBadge';
 import { TierDots } from './TierDots';
@@ -37,6 +39,7 @@ export type CelebrationCardProps = {
  * rather than a blank one.
  */
 export function CelebrationCard({ awardKey, tierKey }: CelebrationCardProps) {
+  const styles = useStyles();
   const { title, achievement } = awardAnnouncement({ key: awardKey, tierKey });
   const track = AWARD_TRACKS.find((candidate) => candidate.key === awardKey);
   /**
@@ -45,7 +48,8 @@ export function CelebrationCard({ awardKey, tierKey }: CelebrationCardProps) {
    * -1 for a track this bundle does not know, which `TierDots` draws as three empty
    * rings — honest, rather than a guess at a tier the client cannot name.
    */
-  const tierIndex = track
+  const current = HONEY && lookup(awardKey);
+  const tierIndex = current ? current.tierKeys.indexOf(tierKey) : track
     ? track.tiers.findIndex((candidate) => candidate.key === tierKey)
     : -1;
 
@@ -62,7 +66,7 @@ export function CelebrationCard({ awardKey, tierKey }: CelebrationCardProps) {
           earned
           size={theme.layout.awardBadge * 2}
         />
-        {track ? <TierDots earnedTierIndex={tierIndex} /> : null}
+        {track || current ? <TierDots earnedTierIndex={tierIndex} /> : null}
       </View>
       <Text variant="label" tone="secondary">
         AWARD EARNED
@@ -81,7 +85,7 @@ export function CelebrationCard({ awardKey, tierKey }: CelebrationCardProps) {
 
 const BADGE = theme.layout.awardBadge * 2;
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   /**
    * Raised rather than transparent. The card sits on a wall of posters, and the one
    * thing that must never be in question is which pixels are the message — a card that
@@ -100,4 +104,4 @@ const styles = StyleSheet.create({
   // it does in the sheet.
   badge: { width: BADGE, height: BADGE, marginBottom: theme.space[2] },
   name: { textAlign: 'center' },
-});
+}));

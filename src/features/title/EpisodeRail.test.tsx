@@ -4,7 +4,7 @@ import { StyleSheet } from 'react-native';
 import { renderWithProviders } from '@/test-utils/render';
 import { theme } from '@/ui/tokens';
 
-import { EpisodeRail, railCardWidth } from './EpisodeRail';
+import { EpisodeListSheet, EpisodeRail, railCardWidth } from './EpisodeRail';
 
 const episode = (n: number, overrides: Record<string, unknown> = {}) => ({
   episode_number: n,
@@ -118,4 +118,27 @@ describe('the episode rail at Android widths', () => {
     await renderAt(360, 1, []);
     expect(screen.queryByTestId('episode-rail')).toBeNull();
   });
+});
+
+it('lets a reader scan the full summaries and return with Back', async () => {
+  const close = jest.fn();
+  const summary = 'The journey takes an unexpected turn. '.repeat(8);
+  await renderWithProviders(
+    <EpisodeListSheet
+      episodes={[
+        episode(1, { title: null, overview: null, still_path: null }),
+        episode(2, { overview: summary }),
+      ]}
+      seasonLabel="Season 2"
+      onClose={close}
+    />,
+  );
+  const list = within(screen.getByTestId('episode-list-sheet'));
+  expect(list.getByText('Episode 1')).toBeTruthy();
+  expect(list.getByText('Episode 2 · Episode title 2')).toBeTruthy();
+  expect(list.getByText(summary.trim()).props.numberOfLines).toBeUndefined();
+  expect(list.queryByText('Read more')).toBeNull();
+  expect(list.queryByText('Show less')).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Back'));
+  expect(close).toHaveBeenCalledTimes(1);
 });

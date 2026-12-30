@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 
 import { Text } from '@/ui/components';
-import { theme } from '@/ui/tokens';
+import { createThemedStyles, useTheme } from '@/ui/tokens';
 
 import type { ReleaseStatus } from './release-status';
 
@@ -20,6 +20,8 @@ import type { ReleaseStatus } from './release-status';
  * explanation, and the founder asked for no second one.
  */
 export function ReleaseStatusCard({ status }: { status: ReleaseStatus }) {
+  const theme = useTheme();
+  const styles = useStyles();
   return (
     <View
       style={styles.card}
@@ -40,7 +42,7 @@ export function ReleaseStatusCard({ status }: { status: ReleaseStatus }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -52,4 +54,4 @@ const styles = StyleSheet.create({
     backgroundColor: theme.surface.sunken,
   },
   label: { flex: 1 },
-});
+}));

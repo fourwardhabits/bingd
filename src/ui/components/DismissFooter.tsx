@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { theme } from '../tokens';
+import { createThemedStyles } from '../tokens';
 import { Text } from './Text';
 import { useStableBottomInset } from './use-stable-bottom-inset';
 
@@ -45,6 +45,7 @@ export const BottomInsetPaidContext = createContext(false);
  * of the bar, so a thumb that misses the word still lands on Close.
  */
 export function DismissFooter({ onPress, label = 'Close', testID = 'dismiss-footer' }: DismissFooterProps) {
+  const styles = useStyles();
   const insetPaid = useContext(BottomInsetPaidContext);
   const inset = useStableBottomInset();
 
@@ -68,7 +69,7 @@ export function DismissFooter({ onPress, label = 'Close', testID = 'dismiss-foot
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   bar: {
     backgroundColor: theme.surface.raised,
     borderTopWidth: StyleSheet.hairlineWidth * 2,
@@ -83,4 +84,4 @@ const styles = StyleSheet.create({
   },
   label: { textAlign: 'center' },
   pressed: { opacity: 0.6 },
-});
+}));

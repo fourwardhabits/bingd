@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
+import { languageName } from '@/lib/language';
 import { queryKeys } from '@/lib/query';
 import { productGenres } from '@/lib/media-metadata';
 import { supabase } from '@/lib/supabase';
@@ -19,13 +20,13 @@ import {
 } from '@/lib/tmdb-adapter';
 
 import { titleKey } from './all-sections';
+import { orderAliases, titleAlias, titleProviderQuery, TRAILING_YEAR } from './title-aliases';
 
 import {
   clearProviderCooldown,
   noteProviderRateLimited,
   PROVIDER_CACHE_MS,
   providerCooldownUntil,
-  providerQueryOf,
 } from './provider-budget';
 
 export type SearchResult = {
@@ -38,7 +39,22 @@ export type SearchResult = {
   genres: string[];
   runtime_minutes: number | null;
   season_count?: number;
+  /** What matched, when the adapter says (see `AdapterSearchResult.match`). Shown on the row. */
+  match?: { person?: string; language?: string };
 };
+
+/**
+ * The row's cue for a matched performer or language: "With Nani · Telugu". Undefined when
+ * nothing was matched beyond the title, so an ordinary row is unchanged.
+ */
+export function matchCue(match: SearchResult['match']): string | undefined {
+  if (!match) return undefined;
+  const parts = [
+    match.person ? `With ${match.person}` : null,
+    match.language ? languageName(match.language) : null,
+  ].filter((part): part is string => Boolean(part));
+  return parts.length ? parts.join(' · ') : undefined;
+}
 
 /**
  * Long enough that a fast typist makes one request rather than eight, short enough that
@@ -75,13 +91,33 @@ const DEBOUNCE_MS = 180;
  */
 export const PROVIDER_DEBOUNCE_MS = 800;
 
-/** Exact titles first, everything else in its given order. See the merge in `useTitleSearch`. */
-function exactFirst<T extends { title: string }>(rows: T[], query: string): T[] {
+/**
+ * Exact titles first, everything else in its given order. See the merge in `useTitleSearch`.
+ *
+ * Exact is the whole query as a title ("Don", "Blade Runner 2049"), or the title before a
+ * typed year released in that year ("MAD 2023": MAD, 2023), so a row that merely holds all
+ * the words ("… Mad In Belgium 2023") no longer leads (B1225). Several exact rows keep their
+ * order among themselves.
+ */
+function exactFirst<T extends { title: string; release_date?: string | null }>(
+  rows: T[],
+  query: string,
+): T[] {
+  const alias = titleAlias(query);
+  if (alias) return orderAliases(rows, alias);
   const key = titleKey(query);
   if (!key) return rows;
-  const exact = rows.filter((row) => titleKey(row.title) === key);
+  const dated = TRAILING_YEAR.exec(query.trim());
+  const titled = dated ? titleKey(dated[1] ?? '') : '';
+  const year = dated ? (dated[2] ?? null) : null;
+  const isExact = (row: T) => {
+    const own = titleKey(row.title);
+    if (own === key) return true;
+    return Boolean(titled) && own === titled && (row.release_date ?? '').slice(0, 4) === year;
+  };
+  const exact = rows.filter(isExact);
   if (!exact.length) return rows;
-  return [...exact, ...rows.filter((row) => titleKey(row.title) !== key)];
+  return [...exact, ...rows.filter((row) => !isExact(row))];
 }
 
 /** The later pages of a search, reduced to what the merge and the screen read. */
@@ -166,12 +202,13 @@ export function useTitleSearch(
   input: string,
   {
     /**
-     * Whether the provider pass may run at all.
+     * Whether either pass may run at all.
      *
-     * False while Search is narrowed to Users or Cast, where no title row is drawn: the
-     * local pass is a table read and costs nothing worth saving, but a provider pass there
-     * spent a TMDB request against the reader's hourly ceiling on every name they typed,
-     * for a list nobody could see (2026-09-13).
+     * False while Search is narrowed to Users or Cast, where no title row is drawn. A
+     * provider pass there spent a TMDB request against the reader's hourly ceiling on every
+     * name they typed, for a list nobody could see (2026-09-13); the local pass spent two
+     * catalogue round trips on it too (B403Q, 2026-12-18). Back on All, Movies or TV the
+     * query on screen is asked for as usual, from the cache when it was asked before.
      */
     wide = true,
   }: { wide?: boolean } = {},
@@ -181,21 +218,32 @@ export function useTitleSearch(
 
   const result = useQuery({
     queryKey: queryKeys.search(query),
-    enabled,
+    // `idle` below stays about the length alone: Users and Cast still show their chips.
+    enabled: enabled && wide,
     placeholderData: keepPreviousData,
     // The catalogue is a table on the server; the same query a minute later has the same
     // answer. Refetching it costs a round trip and changes nothing.
     staleTime: 5 * 60_000,
     queryFn: async (): Promise<SearchResult[]> => {
-      const { data, error } = await supabase.rpc('search_titles', {
-        p_query: query,
-        p_limit: 25,
-      });
-      if (error) throw error;
-      const rpcRows = (data ?? []) as Omit<
+      // Only honorifics get a second, parallel catalogue read. Share the metadata
+      // join and retain either spelling even if the other read failed.
+      const alias = titleAlias(query);
+      const lookups = alias ? [alias.preferred, alias.alternate] : [query];
+      const answers = await Promise.all(
+        lookups.map(async (text) => {
+          const { data, error } = await supabase.rpc('search_titles', {
+            p_query: text,
+            p_limit: 25,
+          });
+          return { data, error };
+        }),
+      );
+      if (answers.every((answer) => answer.error)) throw answers[0]!.error;
+      const matches = answers.flatMap((answer) => answer.data ?? []) as Omit<
         SearchResult,
         'genres' | 'runtime_minutes' | 'season_count'
       >[];
+      const rpcRows = [...new Map(matches.map((row) => [row.id, row])).values()];
       if (!rpcRows.length) return [];
 
       const ids = rpcRows.map((row) => row.id);
@@ -253,10 +301,9 @@ export function useTitleSearch(
     },
   });
 
-  // Normalised for the provider alone: case and repeated spaces change nothing TMDB
-  // answers, and used to change the cache key and so the charge. The local pass keeps the
-  // query as typed, because `search_titles` ranks an exact match.
-  const providerQuery = providerQueryOf(useDebounced(input.trim(), PROVIDER_DEBOUNCE_MS));
+  // One spelling and cache key for all pages of this provider search.
+  const activeProviderKey = titleProviderQuery(query);
+  const providerQuery = titleProviderQuery(useDebounced(input.trim(), PROVIDER_DEBOUNCE_MS));
   const cooldownUntil = providerCooldownUntil();
 
   /**
@@ -293,7 +340,7 @@ export function useTitleSearch(
   const providerEnabled =
     wide &&
     cooldownUntil === null &&
-    providerQuery === providerQueryOf(query) &&
+    providerQuery === activeProviderKey &&
     providerQuery.length >= MIN_QUERY_LENGTH;
 
   const provider = useQuery({
@@ -369,12 +416,16 @@ export function useTitleSearch(
       (provider.error instanceof AdapterError && provider.error.isRateLimit));
 
   const merged = useMemo(() => {
-    const remote = provider.data?.titles ?? [];
+    // Page 1 is gated as the later pages are (B1225): only while the provider key names the
+    // query on screen. In the debounce window it still names the previous query, whose
+    // confirmed rows would otherwise lead this one's list with their cues.
+    const remote =
+      providerQuery === activeProviderKey ? (provider.data?.titles ?? []) : [];
     // Only while the provider key names the query on screen. In the debounce window after a
     // keystroke it still names the previous query, and that query's later pages under this
     // query's rows would be a wrong answer rather than an early one.
     const later =
-      providerQuery === providerQueryOf(query)
+      providerQuery === activeProviderKey
         ? extra.data.flatMap((page) => page?.titles ?? [])
         : [];
 
@@ -422,13 +473,24 @@ export function useTitleSearch(
      * query's move ("Don", not "Don't Look Up" or "Don 2"); the rest keep local order, then
      * TMDB's. Several exact titles keep that same order among themselves, year on the row.
      */
-    const firstPage = exactFirst(
-      [
-        ...local.map((row) => remoteById.get(row.id) ?? row),
-        ...remote.filter((row) => !seen.has(row.id)),
-      ],
-      query,
-    );
+    /**
+     * **A confirmed match leads, once, with its cue** (B403Q). A row the adapter found through
+     * a typed language or a performer's confirmed credits answers the words the title alone
+     * does not, so it goes first, in the adapter's order, ahead of local rows answered first;
+     * the local copy of the same row (no cue) is not shown again.
+     */
+    const confirmed = remote.filter((row) => row.match);
+    const confirmedIds = new Set(confirmed.map((row) => row.id));
+    const firstPage = [
+      ...confirmed,
+      ...exactFirst(
+        [
+          ...local.filter((row) => !confirmedIds.has(row.id)).map((row) => remoteById.get(row.id) ?? row),
+          ...remote.filter((row) => !seen.has(row.id) && !confirmedIds.has(row.id)),
+        ],
+        query,
+      ),
+    ];
 
     // Later pages are appended as they come, less anything already on the page: TMDB's
     // pages overlap, and the exact title page 1 recovered is on its page 3 as well.
@@ -442,6 +504,7 @@ export function useTitleSearch(
     return [...firstPage, ...appended];
   }, [
     query,
+    activeProviderKey,
     providerQuery,
     extra.data,
     result.data,
@@ -472,8 +535,8 @@ export function useTitleSearch(
       ((result.data !== undefined && !result.isPlaceholderData) || result.isError) &&
       (!wide ||
         cooldownUntil !== null ||
-        providerQueryOf(query).length < MIN_QUERY_LENGTH ||
-        (providerQuery === providerQueryOf(query) &&
+        activeProviderKey.length < MIN_QUERY_LENGTH ||
+        (providerQuery === activeProviderKey &&
           !provider.isFetching &&
           (provider.isFetched || provider.isError))),
     /**
@@ -496,7 +559,7 @@ export function useTitleSearch(
       // prefix the reader has typed past, and asking about it would be a charged request
       // for an answer nobody will see.
       if (!wide || providerQuery.length < MIN_QUERY_LENGTH) return;
-      if (providerQuery !== providerQueryOf(query)) return;
+      if (providerQuery !== activeProviderKey) return;
       clearProviderCooldown();
       void provider.refetch();
     },

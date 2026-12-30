@@ -3,7 +3,7 @@ import { Tabs } from 'expo-router';
 import { Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { theme } from '@/ui/tokens';
+import { useTheme } from '@/ui/tokens';
 
 /**
  * The bar's own height, before the system inset is added to it.
@@ -32,6 +32,7 @@ const TAB_BAR_HEIGHT = Platform.OS === 'android' ? 56 : 49;
  * deep-link and history change bought for nothing.
  */
 export default function TabsLayout() {
+  const theme = useTheme();
   const insets = useSafeAreaInsets();
 
   /**

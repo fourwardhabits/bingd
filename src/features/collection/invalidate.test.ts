@@ -1,4 +1,4 @@
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query';
 import { groupPicksKey } from '@/features/recommendations/use-group-picks';
 import { topRatedKey } from '@/features/recommendations/use-top-rated';
@@ -155,9 +155,9 @@ describe('after a ranking completes', () => {
     expect(has(touched(), KEYS.watchlist)).toBe(true);
   });
 
-  it('refreshes both halves of the title page', async () => {
+  it('refreshes the personal title state without reloading the catalogue', async () => {
     const set = touched();
-    expect(has(set, KEYS.title)).toBe(true);
+    expect(has(set, KEYS.title)).toBe(false);
     expect(has(set, KEYS.titlePersonal)).toBe(true);
     expect(has(set, KEYS.logState)).toBe(true);
   });
@@ -386,6 +386,104 @@ describe('after a watchlist change', () => {
     expect(has(set, KEYS.otherUserCollection)).toBe(false);
     expect(has(set, KEYS.otherUserAwards)).toBe(false);
   });
+
+  /**
+   * **B1225 W.** A removal inside a session's open window takes the title out of its post,
+   * and a re-add inside it puts the title back, without the post moving. A rail is keyed by
+   * count and session version, and a remove-then-restore can land on a key already cached
+   * with other members, so the reader's own rails and an open View all sheet are re-read.
+   * Another account's rails cannot be moved by this reader's bookmark.
+   */
+  it('refreshes the reader’s own rails and the open View all sheet, and nobody else’s', () => {
+    const rails = ['feed-group-previews', USER, ['event-1#2#v1']];
+    const otherRails = ['feed-group-previews', OTHER, ['event-1#2#v1']];
+    const sheet = ['watchlist-group', 'event-1'];
+    const set = invalidatedBy([rails, otherRails, sheet], (client) =>
+      invalidateAfterWatchlistChange(client, USER),
+    );
+    expect(set.has(JSON.stringify(rails))).toBe(true);
+    expect(set.has(JSON.stringify(sheet))).toBe(true);
+    expect(set.has(JSON.stringify(otherRails))).toBe(false);
+  });
+
+  /**
+   * **B1225 WX2.** The title page reads its bookmark from `['title', id, 'personal', reader]`,
+   * outside the collection key, so a removal from the Feed left a reopened title saying
+   * "saved". Every title page of this reader's is read again, and nobody else's; so is any
+   * activity page they have open, whose post the write may just have corrected.
+   */
+  it('refreshes this reader’s own title pages and activity pages, and nobody else’s', () => {
+    const mine = ['title', TITLE, 'personal', USER];
+    const another = ['title', 'film-2', 'personal', USER];
+    const theirs = ['title', TITLE, 'personal', OTHER];
+    const titleRow = ['title', TITLE];
+    const activity = ['activity-event', USER, 'event-1'];
+    const theirActivity = ['activity-event', OTHER, 'event-1'];
+    const set = invalidatedBy(
+      [mine, another, theirs, titleRow, activity, theirActivity],
+      (client) => invalidateAfterWatchlistChange(client, USER),
+    );
+    expect(set.has(JSON.stringify(mine))).toBe(true);
+    expect(set.has(JSON.stringify(another))).toBe(true);
+    expect(set.has(JSON.stringify(activity))).toBe(true);
+    expect(set.has(JSON.stringify(theirs))).toBe(false);
+    expect(set.has(JSON.stringify(titleRow))).toBe(false);
+    expect(set.has(JSON.stringify(theirActivity))).toBe(false);
+  });
+
+  /**
+   * **B1225 WX2.** A bookmark holds its next tap until the watchlist it decides from has been
+   * read again, so the reconciliation it awaits settles only once that read has landed.
+   */
+  it('settles only once the watchlist has been read again', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const key = [...queryKeys.collection(USER), 'watchlist'];
+    client.setQueryData(key, []);
+    let release: (rows: string[]) => void = () => {};
+    let reading = false;
+    const observer = new QueryObserver(client, {
+      queryKey: key,
+      queryFn: () =>
+        new Promise<string[]>((resolve) => {
+          reading = true;
+          release = resolve;
+        }),
+      staleTime: Infinity,
+    });
+    const stop = observer.subscribe(() => {});
+    let settled = false;
+    const done = Promise.resolve(invalidateAfterWatchlistChange(client, USER) as unknown).then(
+      () => {
+        settled = true;
+      },
+    );
+    for (let tick = 0; tick < 20 && !reading; tick += 1) await Promise.resolve();
+    expect(reading).toBe(true);
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    release(['film-1']);
+    await done;
+    expect(settled).toBe(true);
+    expect(client.getQueryData(key)).toEqual(['film-1']);
+    stop();
+  });
+
+  /**
+   * **B1225 C.** A list's rows carry the reader's own bookmark (`viewer_watchlisted`), so a
+   * change made on any surface refreshes every list's rows, not only a list it came from.
+   */
+  it('refreshes every list’s rows, and not the lists themselves', () => {
+    const one = queryKeys.listItems('list-1');
+    const two = queryKeys.listItems('list-2');
+    const list = queryKeys.list('list-1');
+    const set = invalidatedBy([one, two, list], (client) =>
+      invalidateAfterWatchlistChange(client, USER),
+    );
+    expect(set.has(JSON.stringify(one))).toBe(true);
+    expect(set.has(JSON.stringify(two))).toBe(true);
+    expect(set.has(JSON.stringify(list))).toBe(false);
+  });
 });
 
 describe('the profile counts', () => {
@@ -561,7 +659,7 @@ describe('what a placement leaves for the post-log refresh', () => {
     for (const key of [
       queryKeys.collection(USER),
       queryKeys.myScores(USER),
-      queryKeys.title(TITLE),
+      [...queryKeys.title(TITLE), 'personal', USER],
       queryKeys.logState(USER, TITLE),
       queryKeys.watchHistory(USER, TITLE),
       queryKeys.watchCount(USER, TITLE),

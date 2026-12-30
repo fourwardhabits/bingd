@@ -1,4 +1,5 @@
 import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
+import { Platform } from 'react-native';
 
 import { parentView, searchFieldSite, type Host } from '@/test-utils/hit-rect';
 import { renderWithProviders } from '@/test-utils/render';
@@ -14,6 +15,9 @@ import { resetTasteIntent } from './use-taste-onboarding';
 // Not colocated with the route: everything under app/ is bundled by expo-router's
 // require.context. See app-directory.test.ts.
 import TasteScreen from '../../../app/onboarding/taste';
+import { resetAppearanceForTests } from '@/ui/appearance/preference';
+import { WHATS_NEW_RELEASE } from '@/features/whats-new/release';
+import { HONEY } from '@/ui/tokens/wine';
 
 /**
  * Dismissals waiting to be acknowledged, when a test wants to stand inside the gap.
@@ -727,6 +731,13 @@ describe('one turn of the loop', () => {
      * moment, which is exactly where iOS refused it.
      */
     await waitFor(() => expect(mockRpc).toHaveBeenCalledWith('set_bucket', expect.anything()));
+    // Android proceeds without waiting for UIKit presentation callbacks.
+    if (Platform.OS === 'android') {
+      await waitFor(() => expect(mockRpc).toHaveBeenCalledWith('rank_start', expect.anything()));
+      expect(dismissals().pending).toHaveLength(0);
+      return;
+    }
+
     expect(mockRpc).not.toHaveBeenCalledWith('rank_start', expect.anything());
 
     // And the controls still rendered in that window answer nothing, so a second tap
@@ -767,6 +778,13 @@ describe('one turn of the loop', () => {
     await releaseDismissals();
     await fireEvent.press(await answerable(view, 'Inception'));
     await closeReveal(view);
+
+    // Android proceeds without waiting for UIKit presentation callbacks.
+    if (Platform.OS === 'android') {
+      await waitFor(() => expect(view.getByLabelText('2 of 5 movies ranked, 3 to go')).toBeTruthy());
+      expect(dismissals().pending).toHaveLength(0);
+      return;
+    }
 
     // Done, with the comparison sheet's own dismissal outstanding.
     await waitFor(() => expect(dismissals().pending).toHaveLength(1));
@@ -811,6 +829,13 @@ describe('one turn of the loop', () => {
     await fireEvent.press(view.getByLabelText('I liked it'));
     await waitFor(() => expect(mockRpc).toHaveBeenCalledWith('set_bucket', expect.anything()));
 
+    // Android proceeds without waiting for UIKit presentation callbacks.
+    if (Platform.OS === 'android') {
+      await waitFor(() => expect(mockRpc).toHaveBeenCalledWith('rank_start', expect.anything()));
+      expect(dismissals().pending).toHaveLength(0);
+      return;
+    }
+
     // The bucket is written and the question has been asked to go — but nothing has been
     // asked of UIKit, because there is a presentation in flight to wait for first.
     expect(shows().refused).toBe(0);
@@ -847,6 +872,13 @@ describe('one turn of the loop', () => {
     await fireEvent.press(view.getByLabelText('I liked it'));
     await releaseDismissals();
     await closeReveal(view);
+
+    // Android proceeds without waiting for UIKit presentation callbacks.
+    if (Platform.OS === 'android') {
+      await waitFor(() => expect(view.getByLabelText('1 of 5 movies ranked, 4 to go')).toBeTruthy());
+      expect(dismissals().pending).toHaveLength(0);
+      return;
+    }
 
     // Closed, and still arriving. Nothing has asked UIKit to take it away yet.
     expect(shows().refused).toBe(0);
@@ -1137,7 +1169,9 @@ describe('the reveal after every placement', () => {
     await closeReveal(view);
 
     // Mid-slide-out: the payoff is already drawn behind the sheet, exactly once.
-    await waitFor(() => expect(dismissals().pending).toHaveLength(1));
+    if (Platform.OS === 'ios') {
+      await waitFor(() => expect(dismissals().pending).toHaveLength(1));
+    }
     expect(
       view.queryAllByText('Your First Five', { includeHiddenElements: true }),
     ).toHaveLength(1);
@@ -1651,5 +1685,30 @@ describe('the search field', () => {
     expect(site.spaceAbove).toBe(16);
     expect(site.spaceBelow).toBe(8);
     expect(site.insideParent).toBe(true);
+  });
+});
+
+/**
+ * **§25: setup is the new app, so its release notes are for returning accounts.** An
+ * account that sets itself up in this release is recorded as having seen them, in the new
+ * layout only; the minimal layout writes nothing for them.
+ */
+describe("first-run setup and What's new", () => {
+  it('goes straight to taste with no appearance offer or write even on a fresh device', async () => {
+    resetAppearanceForTests({ hydrated: true, preference: null, offered: false });
+    const view = await open();
+    expect(view.queryAllByTestId(/^appearance-/, { includeHiddenElements: true })).toHaveLength(0);
+    expect(view.queryByText('Light or Dark?')).toBeNull();
+    expect(mockPrefs.has('appearance')).toBe(false);
+    expect(mockPrefs.has('appearance.offered')).toBe(false);
+  });
+
+  it('records this release as seen for the account setting itself up', async () => {
+    await open();
+    await waitFor(() =>
+      HONEY
+        ? expect(mockPrefs.get('user-1.whatsNew.seen')).toBe(WHATS_NEW_RELEASE)
+        : expect(mockPrefs.has('user-1.whatsNew.seen')).toBe(false),
+    );
   });
 });

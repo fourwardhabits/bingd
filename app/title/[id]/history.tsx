@@ -1,5 +1,6 @@
+import {saveWatchEdit} from '@/features/watch-history/save-edit';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, StyleSheet, View } from 'react-native';
+import { FlatList, StyleSheet, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -9,7 +10,7 @@ import { invalidateAfterCollectionChange } from '@/features/collection/invalidat
 import { LogSheet, type LoggableTitle, type PostRank } from '@/features/collection/LogSheet';
 import { useTaggablePeople, type Person } from '@/features/collection/use-companions';
 import { useLogState } from '@/features/collection/use-log-state';
-import { removeFromCollection, saveNote, type WriteResult } from '@/features/collection/writes';
+import { removeFromCollection } from '@/features/collection/writes';
 import { RankingSheet, type RankingSubject } from '@/features/ranking/RankingSheet';
 import { track } from '@/lib/analytics';
 import { theme } from '@/ui/tokens';
@@ -27,7 +28,6 @@ import { formatWatchHistoryDate } from '@/features/collection/dates';
 import {
   WatchRow,
   type WatchEdit,
-  type WatchSaveResult,
 } from '@/features/watch-history/WatchRow';
 import {
   groupByYear,
@@ -40,9 +40,7 @@ import { useHistoryTitle } from '@/features/watch-history/use-history-title';
 import { useWatchHistory, type Placement } from '@/features/watch-history/use-watch-history';
 import {
   deleteWatchEvent,
-  editWatchEvent,
   newOperationId,
-  setWatchDetails,
 } from '@/features/watch-history/writes';
 
 /**
@@ -83,9 +81,12 @@ import {
 const EMPTY_EVENTS: WatchEvent[] = [];
 const EMPTY_PLACEMENTS: Placement[] = [];
 const EMPTY_PEOPLE: Person[] = [];
+/** A linked watch's row: how often to ask again for it after the list could not reach it. */
+const SCROLL_RETRIES = 3;
+const SCROLL_RETRY_MS = 60;
 
 export default function WatchHistoryScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, edit: editParam } = useLocalSearchParams<{ id: string; edit?: string }>();
   const router = useRouter();
   const mediaItemId = String(id ?? '');
   const profile = useCurrentProfile();
@@ -96,6 +97,37 @@ export default function WatchHistoryScreen() {
   const people = useTaggablePeople(userId);
 
   const [editingId, setEditingId] = useState<string | null>(null);
+  /**
+   * The watch whose editor *Share as a review* opened, with Share on. Spent by that editor
+   * alone (L1p): any other way its editor closes or another opens clears it, so a later
+   * ordinary Edit never opens with a share the reader discarded.
+   */
+  const [shareStart, setShareStart] = useState<string | null>(null);
+  /**
+   * **Opened on one watch** (B403R): the title page's Edit on your own watch review names
+   * the watch (`?edit=`). Its editor opens once this screen's rows have loaded, and only if
+   * the watch is here; a watch that is gone opens nothing.
+   *
+   * **Not answered from the cache alone** (L1n). Cached rows can predate the watch the link
+   * names (logged a moment ago, or on another device): the request used to be spent on
+   * them, so the fresh rows that held it arrived to an editor that never opened. A watch
+   * missing from cached rows waits for the read in flight; only a settled answer without it
+   * opens nothing. Spent once, either way.
+   */
+  const editRequest = useRef<string | null>(typeof editParam === 'string' ? editParam : null);
+  /** The watch to bring on screen once its editor is open, and how often that has failed. */
+  const scrollRequest = useRef<{ id: string; retries: number } | null>(null);
+  useEffect(() => {
+    const wanted = editRequest.current;
+    if (!wanted || !history.data) return;
+    const here = history.data.events.some((event) => event.id === wanted);
+    if (!here && history.isFetching) return;
+    editRequest.current = null;
+    if (!here) return;
+    scrollRequest.current = { id: wanted, retries: 0 };
+    setShareStart(null);
+    setEditingId(wanted);
+  }, [history.data, history.isFetching]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -124,23 +156,6 @@ export default function WatchHistoryScreen() {
   const [rankedTitle, setRankedTitle] = useState<LoggableTitle | null>(null);
   const [placement, setPlacement] = useState<PostRank | null>(null);
   const canEditRanking = Boolean(logState.data?.ranked && loggable.data);
-  /**
-   * **Share as a review: a watch's note, offered to the title's one composer** (B5).
-   *
-   * The composer is the log sheet's Note — the very one the title page's *Write a review*
-   * opens, already mounted here for Rerank — so nothing about writing a review is built on
-   * this screen. What this holds is the draft it opens on: the card's saved note, set only
-   * by the card's *Share as a review* and cleared the moment the sheet closes or hands off
-   * to a ranking, so a later Rerank never reopens on it.
-   *
-   * The sheet holds the draft unwritten until its own *Share as a review* (`seedNote`), and
-   * then saves it through `save_note`. `set_watch_details` is not called: the watch's note
-   * stays on the watch, private, exactly as the card shows it.
-   */
-  const [reviewSeed, setReviewSeed] = useState<string | null>(null);
-  // The stored note must be known before it can be asked about, so the act waits for it.
-  const canShareNote = Boolean(loggable.data && logState.data);
-
   /**
    * Memoised rather than defaulted inline: `?? []` builds a NEW array every render, so
    * every `useMemo` below it would recompute on every render and the list would rebuild
@@ -188,6 +203,75 @@ export default function WatchHistoryScreen() {
   const groups = useMemo(() => groupByYear(events), [events]);
   const ordered = useMemo(() => groups.flatMap((group) => group.events), [groups]);
 
+  /**
+   * **The requested watch, on screen** (L1n): a long history's row can be far outside the
+   * list's first window, where an open editor nobody can see is no answer to the link.
+   * `scrollToIndex` reaches a row the list has not measured yet only after it has scrolled
+   * near it, so a failed attempt scrolls by the list's average row and asks again, a few
+   * times at most.
+   */
+  const list = useRef<FlatList<WatchEvent>>(null);
+  const scrollRetry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /**
+   * The rows and the open editor as they are now, for callbacks that run later (L1p). A
+   * retry used to scroll to the index the list failed on, which after the history shrank
+   * (a watch removed, a refresh) is another watch's row or none. Each later step finds the
+   * watch again and gives up if it is gone or its editor is no longer the one open.
+   */
+  const now = useRef({ ordered: [] as WatchEvent[], editingId: null as string | null });
+  const stillWanted = (target: { id: string }) => {
+    if (now.current.editingId !== target.id) return -1;
+    return now.current.ordered.findIndex((event) => event.id === target.id);
+  };
+  /** Asks for the row; done unless the list said it could not and a retry is waiting. */
+  const reach = (index: number) => {
+    const target = scrollRequest.current;
+    list.current?.scrollToIndex({ index, animated: false, viewPosition: 0 });
+    if (scrollRequest.current === target && !scrollRetry.current) scrollRequest.current = null;
+  };
+  useEffect(() => {
+    now.current = { ordered, editingId };
+  }, [ordered, editingId]);
+  useEffect(() => {
+    const target = scrollRequest.current;
+    if (!target || editingId !== target.id || scrollRetry.current) return;
+    const index = ordered.findIndex((event) => event.id === target.id);
+    if (index >= 0) reach(index);
+  }, [ordered, editingId]);
+  useEffect(
+    () => () => {
+      if (scrollRetry.current) clearTimeout(scrollRetry.current);
+    },
+    [],
+  );
+  const onScrollToIndexFailed = ({ averageItemLength }: { averageItemLength: number }) => {
+    const target = scrollRequest.current;
+    // Not ours, or no longer wanted (the watch is gone, or its editor closed): nothing.
+    const index = target ? stillWanted(target) : -1;
+    if (!target || index < 0) {
+      scrollRequest.current = null;
+      return;
+    }
+    list.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
+    if (target.retries >= SCROLL_RETRIES) {
+      scrollRequest.current = null;
+      return;
+    }
+    target.retries += 1;
+    if (scrollRetry.current) clearTimeout(scrollRetry.current);
+    scrollRetry.current = setTimeout(() => {
+      scrollRetry.current = null;
+      if (scrollRequest.current !== target) return;
+      // Found again where it is now, or not at all.
+      const current = stillWanted(target);
+      if (current < 0) {
+        scrollRequest.current = null;
+        return;
+      }
+      reach(current);
+    }, SCROLL_RETRY_MS);
+  };
+
   // The label depends on a viewing's place in the *chronological* order, not in the
   // newest-first order this screen reads in. Computed against the chronological list so
   // "First watch" is the earliest dated viewing wherever it is drawn.
@@ -203,12 +287,32 @@ export default function WatchHistoryScreen() {
   const leave = () =>
     router.canGoBack() ? router.back() : router.replace(`/title/${mediaItemId}` as never);
 
+  /**
+   * **Edit review**, on the card of the watch the title's review belongs to (B403R R22). The
+   * title's own review composer, the one *Write a review* opens on the title page: the same
+   * sheet as Rerank, opened on the note, saving through `save_note` alone. The watch's own
+   * note is not in it, and nothing else is written.
+   */
+  const [reviewing, setReviewing] = useState(false);
+  const editReview = () => {
+    if (!loggable.data) return;
+    setEditingId(null);
+    setShareStart(null);
+    setError(null);
+    setPlacement(null);
+    setReviewing(true);
+    setRating(loggable.data);
+  };
+
   const editRanking = () => {
     if (!loggable.data) return;
+    setReviewing(false);
     // The inline editor closes first, so one sheet edits the title at a time. The row has
     // already settled any unsaved date, companions or note — saved, or discarded by the
     // reader's choice (`WatchRow`'s `editRanking`).
     setEditingId(null);
+    // A share the editor was opened for went with it (L1p).
+    setShareStart(null);
     setError(null);
     setPlacement(null);
     setRating(loggable.data);
@@ -227,36 +331,21 @@ export default function WatchHistoryScreen() {
    * same is not a replacement, so it is not asked about. The question names what is stored
    * — a review when it is shared, a note when it is private — so it says what would go.
    */
-  const shareNote = (text: string) => {
-    const title = loggable.data;
-    const stored = logState.data;
-    if (!title || !stored) return;
-    const open = () => {
-      setEditingId(null);
-      setError(null);
-      setPlacement(null);
-      setReviewSeed(text);
-      setRating(title);
-    };
-    const existing = stored.note.trim();
-    if (!existing || existing === text.trim()) {
-      open();
-      return;
-    }
-    const noun = stored.noteVisibility === 'public' ? 'review' : 'note';
-    Alert.alert(
-      `Replace your ${noun}?`,
-      `This title already has your ${noun}. Sharing this watch’s note will replace it. Nothing changes until you share.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Replace', style: 'destructive', onPress: open },
-      ],
-    );
+  /**
+   * **Share as a review, from a watch's card** (B5; per watch since B403R). Opens THIS
+   * watch's own editor with Share on: the reader picks the spoiler claim and Save shares
+   * this watch only. The title's review is a different review, so nothing is replaced and
+   * nothing is asked; nothing is written until Save.
+   */
+  const shareNote = (eventId: string) => {
+    setError(null);
+    setShareStart(eventId);
+    setEditingId(eventId);
   };
 
   const endRating = () => {
+    setReviewing(false);
     setRating(null);
-    setReviewSeed(null);
     setPlacement(null);
     reconcile();
     celebrate();
@@ -275,136 +364,10 @@ export default function WatchHistoryScreen() {
    * The caches are refreshed only when something may have landed, so a refused save
    * leaves the card exactly as it was.
    */
-  const saveEdit = async (eventId: string, edit: WatchEdit): Promise<WatchSaveResult> => {
-    if (edit.watchedOn === undefined && !edit.details && !edit.review) return { ok: true };
-    /**
-     * **Share as a review from the editor** (founder QA, 2026-11-16). Asked before anything
-     * is written: a title note that exists and reads differently is replaced only on
-     * *Replace*. *Cancel* writes nothing at all — not the review, and not this watch's note
-     * either — and the editor keeps the draft. The same question `shareNote` asks.
-     */
-    if (edit.review) {
-      /**
-       * Not before the title's own note is known (Codex, PR 308). Without it, a different
-       * stored review would be replaced without asking, and `save_note` would get no base
-       * version and so no conflict check. The collapsed card's Share waits on the same
-       * thing (`canShareNote`). Refused before anything is written; the draft is kept.
-       */
-      if (!canShareNote) {
-        return {
-          ok: false,
-          message:
-            'We couldn’t load your review of this title yet, so nothing was saved. Try again in a moment.',
-        };
-      }
-      const stored = logState.data;
-      const existing = stored?.note.trim() ?? '';
-      if (existing && existing !== edit.review.note.trim()) {
-        const noun = stored?.noteVisibility === 'public' ? 'review' : 'note';
-        const replace = await new Promise<boolean>((resolve) =>
-          Alert.alert(
-            `Replace your ${noun}?`,
-            `This title already has your ${noun}. Sharing this watch’s note will replace it.`,
-            [
-              { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-              { text: 'Replace', style: 'destructive', onPress: () => resolve(true) },
-            ],
-            { cancelable: true, onDismiss: () => resolve(false) },
-          ),
-        );
-        if (!replace) return { ok: false, cancelled: true };
-      }
-    }
-    setBusy(true);
-    setError(null);
-    const results: WriteResult[] = [];
-    /** Set when this watch's own writes landed and only the review did not. */
-    let reviewFailure: string | null = null;
-    /** The review's write failed in a way that may still have committed (a dropped reply). */
-    let reviewUnknown = false;
-    /** The review changed elsewhere since this screen read it: re-read it before a retry. */
-    let reviewStale = false;
-    try {
-      if (edit.watchedOn !== undefined) {
-        results.push(
-          await editWatchEvent({
-            operationId: newOperationId(),
-            watchEventId: eventId,
-            watchedOn: edit.watchedOn,
-            // The reader is looking at this row and typed into it. Nothing here is
-            // defaulted, so nothing here is `today_default` (§D.6 path 13).
-            basis: edit.watchedOn === null ? 'none' : 'reader',
-          }),
-        );
-      }
-      // A refused date stops here: the note and companions are not written behind it.
-      if (edit.details && !results.some((result) => result.outcome === 'failed')) {
-        results.push(
-          await setWatchDetails({
-            operationId: newOperationId(),
-            watchEventId: eventId,
-            note: edit.details.note,
-            companionIds: edit.details.companionIds,
-          }),
-        );
-      }
-      /**
-       * Then, and only when everything above landed, the review: a copy of the text as the
-       * title's note, public, with the editor's spoiler flag, through the one writer the
-       * title page's composer uses. Two records, written in order and never claimed to be
-       * one: a failure here leaves this watch's note saved and says exactly that. It is
-       * checked against the version this screen read, so a review changed elsewhere is
-       * never overwritten (save_note's 55000). A retry rewrites the same row, so a second
-       * attempt cannot publish twice.
-       */
-      if (edit.review && !results.some((result) => result.outcome === 'failed')) {
-        const published = await saveNote({
-          operationId: newOperationId(),
-          mediaItemId,
-          note: edit.review.note,
-          baseVersion: logState.data?.noteVersion ?? null,
-          noteVisibility: 'public',
-          noteSpoilers: edit.review.spoilers,
-        });
-        if (published.outcome === 'failed') {
-          reviewFailure = published.message;
-          reviewUnknown = published.changed === true;
-          // Codex (PR 308): without a re-read, every retry would send the same stale version
-          // and be refused again. Refreshed, the next Save asks before replacing the newer
-          // review, as a first Share would.
-          reviewStale = published.conflict === true;
-        } else {
-          results.push(published);
-        }
-      }
-    } catch {
-      results.push({ outcome: 'failed', message: 'Could not save this watch.' });
-    } finally {
-      setBusy(false);
-    }
-    // `mustReconcile`'s rule, inline: a write that landed, or may have, refreshes the caches.
-    if (
-      reviewUnknown ||
-      reviewStale ||
-      results.some((result) => result.outcome !== 'failed' || result.changed === true)
-    ) {
-      reconcile();
-    }
-    const failed = results.find((result) => result.outcome === 'failed');
-    if (failed?.outcome === 'failed') return { ok: false, message: failed.message };
-    if (reviewFailure !== null) {
-      // This watch is saved; the draft stays in the editor so Save can share it again. A
-      // reply that never came is said as what it is: it may or may not have been shared.
-      return {
-        ok: false,
-        message: reviewUnknown
-          ? 'Your note is saved on this watch. We couldn’t confirm it was shared as a review; save again to make sure.'
-          : reviewStale
-            ? 'Your note is saved on this watch, but it wasn’t shared: your review of this title changed somewhere else. Save again to choose whether to replace it.'
-            : `Your note is saved on this watch, but it wasn’t shared as a review. ${reviewFailure}`,
-      };
-    }
-    return { ok: true };
+  const saveEdit = async (eventId:string,edit:WatchEdit) => {
+    setBusy(true);setError(null);
+    try{return await saveWatchEdit(eventId,edit,reconcile)}
+    finally{setBusy(false)}
   };
 
   /**
@@ -457,6 +420,7 @@ export default function WatchHistoryScreen() {
     });
     setBusy(false);
     setEditingId(null);
+    setShareStart(null);
     reconcile();
     if (result.outcome === 'failed') {
       setError(
@@ -490,7 +454,7 @@ export default function WatchHistoryScreen() {
 
   if (history.isPending)
     return (
-      <Screen includeBottomInset>
+      <Screen includeBottomInset masthead>
         {header}
         {/* The page's own loading, under its header, as My lists draws it: the brand
             splash this used to show would put a second bingd. under the header's. */}
@@ -519,9 +483,9 @@ export default function WatchHistoryScreen() {
 
   if (count === 0) {
     return (
-      <Screen includeBottomInset>
+      <Screen includeBottomInset masthead>
         {header}
-        <SectionHeader title="Watch history" size="large" />
+        <SectionHeader pageTitle title="Watch history" size="large" />
         <EmptyState
           kind="nothingYet"
           compact
@@ -533,11 +497,13 @@ export default function WatchHistoryScreen() {
   }
 
   return (
-    <Screen includeBottomInset>
+    <Screen includeBottomInset masthead>
       {header}
       <FlatList
+        ref={list}
         testID="watch-history-list"
         data={ordered}
+        onScrollToIndexFailed={onScrollToIndexFailed}
         keyExtractor={(event) => event.id}
         // A sixty-watch history is an ordinary scroll, which is the point of a screen
         // rather than a sheet (§J.2).
@@ -554,7 +520,7 @@ export default function WatchHistoryScreen() {
                 the "Watched once" / "Watched 3 times" heading that sat under it, which
                 said the same number a second time. The title page's own `Watched N times`
                 line, the way here, is unchanged. */}
-            <SectionHeader title={`Watch history (${count})`} size="large" />
+            <SectionHeader pageTitle title={`Watch history (${count})`} size="large" />
             <View style={styles.header} testID="watch-history-summary-block">
               {spanDates ? (
                 <View style={styles.span} testID="watch-history-span">
@@ -600,12 +566,21 @@ export default function WatchHistoryScreen() {
                 score={score}
                 note={details?.note}
                 companions={details?.companions}
+                shared={details?.shared}
+                sharedSpoilers={details?.spoilers}
                 people={people.data ?? EMPTY_PEOPLE}
                 peopleLoading={people.isPending}
                 onlyWatch={count <= 1}
                 editing={editingId === item.id}
-                onEdit={() => setEditingId(item.id)}
-                onDismissEdit={() => setEditingId(null)}
+                onEdit={() => {
+                  // An ordinary Edit opens as the watch is: never with an earlier share.
+                  setShareStart(null);
+                  setEditingId(item.id);
+                }}
+                onDismissEdit={() => {
+                  setEditingId(null);
+                  setShareStart(null);
+                }}
                 onSave={(edit) => saveEdit(item.id, edit)}
                 onRemove={() => void remove(item.id, count <= 1)}
                 // Rerank sits on every collapsed card now (founder spec §5), so while one
@@ -620,8 +595,24 @@ export default function WatchHistoryScreen() {
                 // Like Rerank, not while another card's editor is open: opening the sheet
                 // over it would close that editor and drop its draft without asking.
                 onShareNote={
-                  canShareNote && editingId === null && details?.note
-                    ? () => shareNote(details.note as string)
+                  editingId === null &&
+                  details?.note &&
+                  !details.shared &&
+                  history.data?.titleReviewWatchId !== item.id
+                    ? () => shareNote(item.id)
+                    : undefined
+                }
+                startSharing={shareStart === item.id}
+                holdsTitleReview={history.data?.titleReviewWatchId === item.id}
+                titleReview={
+                  history.data?.titleReview?.watchEventId === item.id
+                    ? history.data.titleReview
+                    : null
+                }
+                // Like Rerank: not while another card's editor is open, or its draft would go.
+                onEditTitleReview={
+                  loggable.data && (editingId === null || editingId === item.id)
+                    ? editReview
                     : undefined
                 }
                 busy={busy}
@@ -634,13 +625,16 @@ export default function WatchHistoryScreen() {
       <LogSheet
         title={rating}
         surface="title"
+        // Edit review opens the composer on the title's review, as on the title page.
+        noteIntent={reviewing ? 'review' : undefined}
+        openWriting={reviewing ? 'public' : null}
         postRank={placement}
         inWatchHistory
-        seedNote={reviewSeed}
         onClose={endRating}
         onDone={endRating}
         onRank={(bucket, mode) => {
           if (!rating) return;
+          setReviewing(false);
           setRanking({
             id: rating.id,
             title: rating.title,
@@ -650,7 +644,6 @@ export default function WatchHistoryScreen() {
             mode,
           });
           setRankedTitle(rating);
-          setReviewSeed(null);
           setPlacement(null);
           setRating(null);
         }}

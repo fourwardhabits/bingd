@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
-import { theme } from '../tokens';
+import { createThemedStyles, useTheme } from '../tokens';
 
 export type IconToggleOption<T extends string> = {
   value: T;
@@ -103,6 +103,8 @@ export function IconToggle<T extends string>({
   style,
   appearance = 'segmented',
 }: IconToggleProps<T>) {
+  const theme = useTheme();
+  const styles = useStyles();
   if (appearance === 'quiet') {
     return (
       <View style={[styles.quietGroup, style]} accessibilityRole="radiogroup" accessibilityLabel={label}>
@@ -181,7 +183,7 @@ export function IconToggle<T extends string>({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   group: {
     flexDirection: 'row',
     borderRadius: theme.radius.control,
@@ -205,4 +207,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pressed: { opacity: 0.7 },
-});
+}));

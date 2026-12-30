@@ -28,6 +28,12 @@ export type AdapterSearchResult = {
   genres: string[];
   runtime_minutes: number | null;
   season_count?: number;
+  /**
+   * Why the adapter put this row here when its title alone does not say (B403Q): the
+   * original language a qualified search matched ("MAD Telugu"), the performer whose
+   * confirmed credits name it ("Happy Days Tamannaah"), or both ("Nani Telugu").
+   */
+  match?: { person?: string; language?: string };
 };
 
 /** The BGnnn vocabulary from api.md §8, as far as this surface can produce it. */

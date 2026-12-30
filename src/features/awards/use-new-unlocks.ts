@@ -1,7 +1,10 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 
 import { supabase } from '@/lib/supabase';
 
+import { celebrationPostersQuery, needsAwardFacts } from './celebration-source';
+import { awardFactsQuery } from './use-awards';
 import { unlockKey } from './featured';
 
 /** One tier crossed, as the celebration needs to name it. */
@@ -73,6 +76,7 @@ async function readLedger(userId: string): Promise<NewUnlock[]> {
  * ---------------------------------------------------------------------------
  */
 export function useNewUnlocks(userId: string | null) {
+  const client = useQueryClient();
   /**
    * The keys already on the ledger when this ranking began — **as a promise, not a set.**
    *
@@ -96,6 +100,7 @@ export function useNewUnlocks(userId: string | null) {
       return;
     }
     before.current = readLedger(userId)
+      .catch(() => readLedger(userId))
       .then((rows) => new Set(rows.map((row) => unlockKey(row.awardKey, row.tierKey))))
       // Resolved to null rather than left rejected: `detect` reads this with `await`,
       // and a rejection there would be an unhandled one on any render that never calls
@@ -111,12 +116,23 @@ export function useNewUnlocks(userId: string | null) {
   return useCallback(async (): Promise<NewUnlock[]> => {
     if (!userId) return [];
     try {
-      const snapshot = await (before.current ?? Promise.resolve(null));
+      const session = before.current;
+      const snapshot = await session;
       if (!snapshot) return [];
-      const rows = await readLedger(userId);
-      return rows.filter((row) => !snapshot.has(unlockKey(row.awardKey, row.tierKey)));
+      const rows = await readLedger(userId).catch(()=>readLedger(userId));
+      const earned = rows.filter((row) => !snapshot.has(unlockKey(row.awardKey, row.tierKey)));
+      // Start the poster wall while the score is visible. The celebration uses
+      // this same query, so it reuses completed data or joins the ongoing read.
+      if (earned.length && session === before.current) {
+        if (needsAwardFacts(earned.map(item => item.awardKey))) {
+          void client.prefetchQuery(awardFactsQuery(userId, userId));
+        } else {
+          void client.prefetchQuery(celebrationPostersQuery(userId));
+        }
+      }
+      return earned;
     } catch {
       return [];
     }
-  }, [userId]);
+  }, [userId, client]);
 }

@@ -1,10 +1,22 @@
 import { Ionicons } from '@expo/vector-icons';
 import { fireEvent, waitFor, within } from '@testing-library/react-native';
 
+import {
+  forgetSpoilerReveals,
+  setSpoilerRevealStorageForTests,
+} from '@/features/collection/spoiler-reveals';
 import { renderWithProviders } from '@/test-utils/render';
 import { EDIT_ICON_NAME } from '@/ui/components';
 
-import { REVIEWS_PREVIEW_COUNT, ReviewsPreview, TitleReviews } from './TitleReviews';
+import {
+  knownReviewCount,
+  latestOwnReview,
+  REVIEWS_PREVIEW_COUNT,
+  ReviewsPreview,
+  TitleReviews,
+  type TitleReviewsProps,
+  uniqueReviews,
+} from './TitleReviews';
 import type { ReviewOrder, TitleReview } from './use-title-reviews';
 
 /**
@@ -22,6 +34,7 @@ import type { ReviewOrder, TitleReview } from './use-title-reviews';
  */
 
 const VIEWER = 'viewer-1';
+const HONEY_REVIEWS = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
 
 const review = (over: Partial<TitleReview> & { id: string }): TitleReview => ({
   userId: `author-${over.id}`,
@@ -49,6 +62,7 @@ const open = (
     onWrite?: () => void;
     viewerHasReview?: boolean;
     noun?: string;
+    onEditWatch?: (review: TitleReview) => void;
   } = {},
 ) =>
   renderWithProviders(
@@ -66,6 +80,7 @@ const open = (
       viewerId={VIEWER}
       failed={over.failed}
       onRetry={over.onRetry}
+      onEditWatch={over.onEditWatch}
     />,
   );
 
@@ -399,6 +414,17 @@ describe('the reviews preview', () => {
     review({ id: 'c', userId: 'other-3', text: 'Third.' }),
   ];
 
+  it.each([VIEWER, 'other'])('retains both visible watches by %s when the separate title copy is absent', async userId => {
+    const rows = [
+      review({id: 'one', kind: 'title', userId, text: 'First screening.'}),
+      review({id: 'two', kind: 'watch', userId, watchNumber: 2, text: 'On rewatch.'}),
+    ];
+    const view = await renderWithProviders(<ReviewsPreview {...base} reviews={rows} />);
+    expect(view.getAllByTestId('review-preview')).toHaveLength(2);
+    expect(view.getByText('First screening.')).toBeTruthy();
+    expect(view.getByText('On rewatch.')).toBeTruthy();
+  });
+
   it('shows at most two, three lines each, and opens the sheet from a review', async () => {
     const onSeeAll = jest.fn();
     const view = await renderWithProviders(
@@ -427,6 +453,13 @@ describe('the reviews preview', () => {
         }}
       />,
     );
+    if (HONEY_REVIEWS) {
+      // P17: nothing is pinned in the preview; yours is a row in the list's own order.
+      expect(view.queryByTestId('your-review')).toBeNull();
+      expect(view.getByText('Mine, from the list.')).toBeTruthy();
+      expect(view.getAllByTestId('review-preview')).toHaveLength(REVIEWS_PREVIEW_COUNT);
+      return;
+    }
     expect(view.getByTestId('your-review')).toBeTruthy();
     expect(view.getByText('2 people found this helpful')).toBeTruthy();
     expect(view.queryByText('Mine, from the list.')).toBeNull();
@@ -609,6 +642,49 @@ describe('the reviews preview', () => {
 });
 
 /**
+ * **What a screen reader hears is what the screen shows** (B1225 WX2). Before the reader
+ * opens a masked review its spoken summary says "Contains spoilers" and never the words;
+ * once opened — here, or anywhere this reader opened those words — it reads the words.
+ */
+describe('the preview’s spoken summary of a masked review', () => {
+  beforeEach(() => {
+    setSpoilerRevealStorageForTests(null);
+    forgetSpoilerReveals();
+  });
+  afterEach(() => {
+    forgetSpoilerReveals();
+    setSpoilerRevealStorageForTests(undefined);
+  });
+
+  it('never carries the words before the reveal, and reads them after it', async () => {
+    const view = await renderWithProviders(
+      <ReviewsPreview
+        loading={false}
+        maskedFor={() => true}
+        viewerId={VIEWER}
+        ownReview={null}
+        onWrite={() => {}}
+        onSeeAll={() => {}}
+        noun="movie"
+        reviews={[
+          review({ id: 'a', userId: 'other-1', text: 'He was dead all along.', hasSpoilers: true }),
+        ]}
+      />,
+    );
+    const spoken = () => String(view.getByTestId('review-preview-body').props.accessibilityLabel);
+    expect(spoken()).toMatch(/Contains spoilers$/);
+    expect(spoken()).not.toMatch(/dead all along/);
+    expect(view.queryByText(/dead all along/)).toBeNull();
+
+    await fireEvent.press(view.getByLabelText('Contains spoilers for movie. Show the review.'));
+
+    await waitFor(() => expect(view.getByText(/dead all along/)).toBeTruthy());
+    expect(spoken()).toMatch(/He was dead all along[.]$/);
+    expect(spoken()).not.toMatch(/Contains spoilers/);
+  });
+});
+
+/**
  * **One invitation for every reader** (founder, 2026-11-22). _Write a review_ is what the
  * action says whether or not the reader has ranked the title — the title page routes an
  * unranked reader through the first ranking — and it takes the shared Edit glyph, never
@@ -670,5 +746,304 @@ describe('the write-review action', () => {
     expect(empty.getByText('No reviews yet')).toBeTruthy();
     expect(empty.getByText('Be the first to review this movie.')).toBeTruthy();
     expect(empty.getByRole('button', { name: 'Write a review' })).toBeTruthy();
+  });
+});
+
+describe('a review for each watch (B403R)', () => {
+  const marty = [
+    review({ id: 'review-a', userId: 'author-m', name: 'Marty', score: 10, kind: 'title', watchNumber: 1, text: 'A: the ending', hasSpoilers: true }),
+    review({ id: 'w2', userId: 'author-m', name: 'Marty', score: 9.1, kind: 'watch', watchNumber: 2, text: 'B: kinder second time' }),
+  ];
+
+  it('draws one author’s two reviews as two cards, each with its own score, and names the later watch', async () => {
+    const view = await open({ reviews: marty });
+    const cards = view.getAllByTestId('review-card');
+    expect(cards).toHaveLength(2);
+    const scores = view.getAllByTestId('review-card-score');
+    expect(scores).toHaveLength(2);
+    expect(view.getByText(/2nd watch/)).toBeTruthy();
+    expect(view.queryAllByText(/1st watch/)).toHaveLength(0);
+  });
+
+  it('votes on each through its own kind', async () => {
+    const onToggleHelpful = jest.fn();
+    const view = await open({ reviews: marty, onToggleHelpful });
+    const second = view.getAllByTestId('review-card').find((card) => within(card).queryByText('B: kinder second time'));
+    await fireEvent.press(within(second!).getByRole('button', { name: /helpful/i }));
+    expect(onToggleHelpful.mock.calls[0]![0]).toMatchObject({ id: 'w2', kind: 'watch' });
+  });
+
+  /**
+   * **The editorial sheet with nothing drawn above** (BI3 review): the reader's published
+   * title review and their own watch review are two public rows by one person, and both are
+   * listed, in the order the server gave, with no "your review" card. Only a title review
+   * drawn above (`ownReview`) is left out of the list, as in the preview.
+   */
+  const editorialSheet = (reviews: TitleReview[], ownReview: TitleReviewsProps['ownReview'] = null) =>
+    renderWithProviders(
+      <TitleReviews
+        reviews={reviews}
+        loading={false}
+        sort="recent_desc"
+        onChangeSort={() => {}}
+        onToggleHelpful={() => {}}
+        maskedFor={() => false}
+        onPressAuthor={() => {}}
+        viewerHasReview={false}
+        onWrite={() => {}}
+        noun="movie"
+        viewerId={VIEWER}
+        variant="editorial"
+        ownReview={ownReview}
+      />,
+    );
+  const mine = [
+    review({ id: 'other-1', userId: 'author-x', text: 'Someone else first' }),
+    review({ id: 't1', userId: VIEWER, name: 'Me', kind: 'title', watchNumber: 1, text: 'My title review' }),
+    review({ id: 'w2', userId: VIEWER, name: 'Me', kind: 'watch', watchNumber: 2, text: 'My second watch' }),
+  ];
+
+  it('lists both of the reader’s public reviews in the editorial sheet when none is drawn above', async () => {
+    const view = await editorialSheet(mine);
+    if (HONEY_REVIEWS) {
+      // P17: the latest of the two (a tie here, so the server's first) is pinned, and only it
+      // leaves the list; the other viewing stays a review of its own.
+      expect(within(view.getByTestId('your-review')).getByText('My title review')).toBeTruthy();
+      const listed = view
+        .getAllByTestId('review-card')
+        .map((card) =>
+          ['Someone else first', 'My title review', 'My second watch'].find((text) => within(card).queryByText(text)),
+        );
+      expect(listed).toEqual(['Someone else first', 'My second watch']);
+      return;
+    }
+    expect(view.queryByTestId('your-review')).toBeNull();
+    const texts = view
+      .getAllByTestId('review-card')
+      .map((card) =>
+        ['Someone else first', 'My title review', 'My second watch'].find((text) => within(card).queryByText(text)),
+      );
+    // The server's order, unchanged: nothing is lifted or re-sorted here.
+    expect(texts).toEqual(['Someone else first', 'My title review', 'My second watch']);
+  });
+
+  it('leaves the title review out of the editorial list only when it is drawn above', async () => {
+    const view = await editorialSheet(mine, {
+      text: 'My title review',
+      hasSpoilers: false,
+      score: 8.4,
+      updatedAt: '2026-09-01T10:00:00.000Z',
+      helpfulCount: 0,
+    } as NonNullable<TitleReviewsProps['ownReview']>);
+    expect(view.getByTestId('your-review')).toBeTruthy();
+    expect(view.getAllByText('My title review')).toHaveLength(1);
+    expect(view.getByText('My second watch')).toBeTruthy();
+    expect(view.getByText('Someone else first')).toBeTruthy();
+  });
+
+  it('lists the reader’s own watch review with Edit, which opens that watch, not the title’s review', async () => {
+    const onEditWatch = jest.fn();
+    const onWrite = jest.fn();
+    const own = review({ id: 'w9', userId: VIEWER, kind: 'watch', watchNumber: 2, text: 'Mine, second time' });
+    const view = await open({ reviews: [own, review({ id: 'b' })], onEditWatch, onWrite });
+    await fireEvent.press(view.getByLabelText('Edit your review'));
+    expect(onEditWatch).toHaveBeenCalledWith(expect.objectContaining({ id: 'w9' }));
+    expect(onWrite).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * **P17: the reviews preview and the full page, by who wrote what and who may read it**
+ * (owner review). Up to two in the preview, nothing pinned there; the reader's latest public
+ * review pinned in the full list only, and only that one left out of it; an identical row
+ * once; one author's separate viewings separate; and a private note nowhere, because neither
+ * read can carry one.
+ */
+(HONEY_REVIEWS ? describe : describe.skip)('reviews by viewing (P17, new layout)', () => {
+  const at = (day: number) => `2026-09-${String(day).padStart(2, '0')}T10:00:00.000Z`;
+  const full = (reviews: TitleReview[], ownReview: TitleReviewsProps['ownReview'] = null) =>
+    renderWithProviders(
+      <TitleReviews
+        reviews={reviews}
+        loading={false}
+        sort="recent_desc"
+        onChangeSort={() => {}}
+        onToggleHelpful={() => {}}
+        maskedFor={() => false}
+        onPressAuthor={() => {}}
+        viewerHasReview={Boolean(ownReview)}
+        onWrite={() => {}}
+        onEditWatch={() => {}}
+        noun="movie"
+        viewerId={VIEWER}
+        variant="editorial"
+        ownReview={ownReview}
+      />,
+    );
+  const preview = (reviews: TitleReview[], ownReview: TitleReviewsProps['ownReview'] = null) =>
+    renderWithProviders(
+      <ReviewsPreview
+        reviews={reviews}
+        loading={false}
+        maskedFor={() => false}
+        viewerId={VIEWER}
+        ownReview={ownReview}
+        onWrite={() => {}}
+        onSeeAll={() => {}}
+        noun="movie"
+      />,
+    );
+  const texts = (view: Awaited<ReturnType<typeof full>>, testID = 'review-card') =>
+    view
+      .queryAllByTestId(testID)
+      .map((card) => {
+        const node = within(card).queryAllByText(/^(Mine|Theirs|Old)/)[0];
+        const children = ([] as unknown[]).concat(node?.props.children ?? []);
+        return children.filter((child) => typeof child === 'string').join('') || undefined;
+      });
+  const mineTitle = review({ id: 't1', userId: VIEWER, name: 'Me', kind: 'title', watchNumber: 1, text: 'Mine, first watch', updatedAt: at(1) });
+  const mineWatch = review({ id: 'w2', userId: VIEWER, name: 'Me', kind: 'watch', watchNumber: 2, text: 'Mine, second watch', updatedAt: at(5) });
+  const theirs = (id: string, day: number, n: number) =>
+    review({ id, userId: 'author-x', name: 'X', kind: 'watch', watchNumber: n, text: `Theirs, watch ${n}`, updatedAt: at(day) });
+
+  it('two public of mine: the newer is pinned in full, the other listed; the preview pins neither', async () => {
+    const rows = [theirs('x1', 3, 1), mineTitle, mineWatch];
+    const page = await full(rows, { text: 'Mine, first watch', hasSpoilers: false, updatedAt: at(1), helpfulCount: 0, score: 8 });
+    expect(page.getByTestId('your-latest-review-label')).toHaveTextContent('Your latest review');
+    expect(within(page.getByTestId('your-review')).getByText('Mine, second watch')).toBeTruthy();
+    expect(page.queryByTestId('your-title-review')).toBeNull();
+    expect(texts(page)).toEqual(['Theirs, watch 1', 'Mine, first watch']);
+    const top = await preview(rows, { text: 'Mine, first watch', hasSpoilers: false, updatedAt: at(1), helpfulCount: 0, score: 8 });
+    expect(top.queryByTestId('your-review')).toBeNull();
+    expect(texts(top, 'review-preview')).toEqual(['Theirs, watch 1', 'Mine, first watch']);
+    expect(latestOwnReview(rows, VIEWER, null)).toBe(mineWatch);
+  });
+
+  it('one private and one public: only the public viewing is drawn, pinned, and the composer stays', async () => {
+    // The private title note is not in either read: `ownReview` is null and no row carries it.
+    const rows = [theirs('x1', 3, 1), mineWatch];
+    const page = await full(rows);
+    expect(within(page.getByTestId('your-review')).getByText('Mine, second watch')).toBeTruthy();
+    expect(page.queryByText(/first watch/)).toBeNull();
+    expect(page.getByLabelText(/Write a review/)).toBeTruthy();
+    expect(texts(page)).toEqual(['Theirs, watch 1']);
+  });
+
+  it('two private: nothing of mine anywhere, nothing pinned, the copy is about everyone else', async () => {
+    const rows = [theirs('x1', 3, 1)];
+    const page = await full(rows);
+    expect(page.queryByTestId('your-review')).toBeNull();
+    expect(page.queryByTestId('your-latest-review-label')).toBeNull();
+    expect(page.queryByText(/Mine/)).toBeNull();
+    const top = await preview([]);
+    expect(top.getByText('No reviews yet')).toBeTruthy();
+  });
+
+  it('an extra author with two viewings: two reviews, counted and listed separately', async () => {
+    const rows = [theirs('x1', 2, 1), theirs('x2', 4, 2), mineWatch];
+    expect(uniqueReviews(rows)).toHaveLength(3);
+    const page = await full(rows);
+    expect(texts(page)).toEqual(['Theirs, watch 1', 'Theirs, watch 2']);
+    const top = await preview(rows);
+    expect(texts(top, 'review-preview')).toEqual(['Theirs, watch 1', 'Theirs, watch 2']);
+  });
+
+  it('an identical row once: the same review twice in a read is drawn and counted once', async () => {
+    const rows = [theirs('x1', 2, 1), theirs('x1', 2, 1), mineWatch];
+    expect(uniqueReviews(rows)).toHaveLength(2);
+    const page = await full(rows);
+    expect(texts(page)).toEqual(['Theirs, watch 1']);
+    const top = await preview(rows);
+    expect(texts(top, 'review-preview')).toEqual(['Theirs, watch 1', 'Mine, second watch']);
+  });
+
+  it('an edit: the fresher title review wins the pin, and its stale row is not drawn again', async () => {
+    const stale = { ...mineTitle, text: 'Old words', updatedAt: at(1) };
+    const edited = { text: 'Mine, edited today', hasSpoilers: false, updatedAt: at(9), helpfulCount: 1, score: 9 };
+    const page = await full([stale, mineWatch], edited);
+    expect(within(page.getByTestId('your-review')).getByText('Mine, edited today')).toBeTruthy();
+    expect(page.queryByText('Old words')).toBeNull();
+    // The other viewing is still its own review, listed.
+    expect(texts(page)).toEqual(['Mine, second watch']);
+    expect(latestOwnReview([stale, mineWatch], VIEWER, edited)).toBe('title');
+  });
+
+  /**
+   * **A list a beat behind** (P17 review): the helpful read has one distinct review and no row
+   * for the reader's public title review, which is known from their own row. The preview
+   * appends it after what is listed, never ahead, and the count includes it once.
+   */
+  describe('my public title review, unlisted', () => {
+    const own = { text: 'Mine, title words', hasSpoilers: false, updatedAt: at(1), helpfulCount: 0, score: 8 };
+    /** The preview's cards in the order drawn: listed rows and my own card alike. */
+    const cards = (view: Awaited<ReturnType<typeof preview>>) =>
+      view.queryAllByTestId(/^(review-preview|your-review)$/).map((card) => card.props.testID as string);
+
+    it('follows a lone listed watch review (drawn once), never ahead of it', async () => {
+      const rows = [mineWatch, { ...mineWatch }];
+      const top = await preview(rows, own);
+      expect(cards(top)).toEqual(['review-preview', 'your-review']);
+      expect(texts(top, 'review-preview')).toEqual(['Mine, second watch']);
+      expect(within(top.getByTestId('your-review')).getByText('Mine, title words')).toBeTruthy();
+      expect(top.queryByTestId('reviews-preview-only-yours')).toBeNull();
+      expect(knownReviewCount(rows, VIEWER, true)).toBe(2);
+    });
+
+    it('follows another author’s lone review the same way', async () => {
+      const rows = [theirs('x1', 3, 1)];
+      const top = await preview(rows, own);
+      expect(cards(top)).toEqual(['review-preview', 'your-review']);
+      expect(texts(top, 'review-preview')).toEqual(['Theirs, watch 1']);
+      expect(knownReviewCount(rows, VIEWER, true)).toBe(2);
+    });
+
+    it('takes no card from two listed reviews: it waits for See all', async () => {
+      const rows = [theirs('x1', 3, 1), theirs('x2', 4, 2)];
+      const top = await preview(rows, own);
+      expect(cards(top)).toEqual(['review-preview', 'review-preview']);
+      expect(top.queryByText('Mine, title words')).toBeNull();
+      // The full list draws it, so it is counted.
+      expect(knownReviewCount(rows, VIEWER, true)).toBe(3);
+    });
+
+    it('is not drawn twice once the list carries its row', async () => {
+      const rows = [mineTitle];
+      const top = await preview(rows, { ...own, text: 'Mine, first watch' });
+      expect(cards(top)).toEqual(['review-preview']);
+      expect(top.getAllByText('Mine, first watch')).toHaveLength(1);
+      expect(knownReviewCount(rows, VIEWER, true)).toBe(1);
+    });
+
+    it('stays alone with its quiet line when nothing is listed', async () => {
+      const top = await preview([], own);
+      expect(cards(top)).toEqual(['your-review']);
+      expect(top.getByTestId('reviews-preview-only-yours')).toBeTruthy();
+      expect(knownReviewCount([], VIEWER, true)).toBe(1);
+    });
+
+    it('a private title note adds nothing: no card, no count', async () => {
+      // A private note is never `ownReview` and never a row.
+      const rows = [theirs('x1', 3, 1)];
+      const top = await preview(rows, null);
+      expect(cards(top)).toEqual(['review-preview']);
+      expect(top.queryByText(/Mine/)).toBeNull();
+      expect(knownReviewCount(rows, VIEWER, false)).toBe(1);
+    });
+
+    it('in full, beside a pinned newer watch: both mine, and never “Yours is the only review”', async () => {
+      const page = await full([mineWatch], own);
+      expect(within(page.getByTestId('your-review')).getByText('Mine, second watch')).toBeTruthy();
+      expect(within(page.getByTestId('your-title-review')).getByText('Mine, title words')).toBeTruthy();
+      expect(page.queryByText(/Yours is the only review/)).toBeNull();
+      expect(page.queryByText('No other reviews yet')).toBeNull();
+      expect(texts(page)).toEqual([]);
+    });
+
+    it('in full, a single review of mine still says it is the only one', async () => {
+      const page = await full([mineWatch]);
+      expect(page.queryByTestId('your-title-review')).toBeNull();
+      expect(page.getByText('No other reviews yet')).toBeTruthy();
+      expect(page.getByText('Yours is the only review of this movie so far.')).toBeTruthy();
+    });
   });
 });

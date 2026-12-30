@@ -30,7 +30,13 @@ export type Placement = {
 };
 
 /** A viewing's own details (20261014000100): private to the owner, like its date. */
-export type WatchDetails = { note: string | null; companions: Person[] };
+export type WatchDetails = {
+  note: string | null;
+  companions: Person[];
+  /** This watch's note is shared as its own review (B403R). Absent on an older backend. */
+  shared?: boolean;
+  spoilers?: boolean;
+};
 
 export type WatchHistory = {
   events: WatchEvent[];
@@ -45,6 +51,32 @@ export type WatchHistory = {
   placements: Placement[];
   /** `events.length`, named because §J.2's entry line and header both read it. */
   count: number;
+  /**
+   * The viewing the title's review belongs to (`user_media.note_watch_event_id`, B403R), so
+   * that watch offers no second review. Null when none is known or on an older backend.
+   */
+  titleReviewWatchId: string | null;
+  /**
+   * The title's review itself (A), drawn on the watch it belongs to (B403R R22). From the
+   * same owner read of `user_media`, so no request per watch. Null when it is placed on no
+   * watch (never guessed), when there is none, and on an older backend.
+   */
+  titleReview: TitleReviewOnWatch | null;
+};
+
+/** The title's review, on the watch it was written at. */
+export type TitleReviewOnWatch = {
+  watchEventId: string;
+  text: string;
+  visibility: 'public' | 'private';
+  spoilers: boolean;
+};
+
+type ReviewRow = {
+  note_watch_event_id?: string | null;
+  note?: string | null;
+  note_visibility?: 'public' | 'private' | null;
+  note_has_spoilers?: boolean | null;
 };
 
 type EventRow = {
@@ -54,6 +86,8 @@ type EventRow = {
   import_ref: string | null;
   recorded_at: string;
   note?: string | null;
+  note_visibility?: 'public' | 'private' | null;
+  note_has_spoilers?: boolean | null;
   companions?: { companion: ProfileShape | ProfileShape[] | null }[] | null;
 };
 
@@ -65,9 +99,11 @@ type ProfileShape = {
 };
 
 const BASE_COLUMNS = 'id, watched_on, basis, import_ref, recorded_at';
-const DETAIL_COLUMNS =
-  `${BASE_COLUMNS}, note, ` +
+const COMPANION_COLUMNS =
   'companions:watch_event_companions(companion:companion_id(id, username, display_name, avatar_path))';
+const DETAIL_COLUMNS = `${BASE_COLUMNS}, note, ${COMPANION_COLUMNS}`;
+/** Plus each watch's own sharing (20261218000100); falls back a step on an older backend. */
+const SHARE_COLUMNS = `${BASE_COLUMNS}, note, note_visibility, note_has_spoilers, ${COMPANION_COLUMNS}`;
 
 /**
  * A backend without 20261014000100 answers the detailed select with an unknown column
@@ -112,8 +148,8 @@ export function useWatchHistory(userId: string, mediaItemId: string) {
     queryKey: queryKeys.watchHistory(userId, mediaItemId),
     enabled: Boolean(userId && mediaItemId),
     queryFn: async (): Promise<WatchHistory> => {
-      const [detailed, placements, posts] = await Promise.all([
-        readEvents(mediaItemId, DETAIL_COLUMNS),
+      const [detailed, placements, posts, anchor] = await Promise.all([
+        readEvents(mediaItemId, SHARE_COLUMNS),
         supabase
           .from('ranking_placements')
           .select(
@@ -129,14 +165,25 @@ export function useWatchHistory(userId: string, mediaItemId: string) {
           .eq('media_item_id', mediaItemId)
           .eq('type', 'title_ranked')
           .order('created_at', { ascending: true }),
+        // The reader's own collection row: their title review, and which watch it belongs to.
+        supabase
+          .from('user_media')
+          .select('note_watch_event_id, note, note_visibility, note_has_spoilers')
+          .eq('user_id', userId)
+          .eq('media_item_id', mediaItemId)
+          .limit(1),
       ]);
 
-      const events = missingDetails(detailed.error)
-        ? await readEvents(mediaItemId, BASE_COLUMNS)
+      const withDetails = missingDetails(detailed.error)
+        ? await readEvents(mediaItemId, DETAIL_COLUMNS)
         : detailed;
+      const events = missingDetails(withDetails.error)
+        ? await readEvents(mediaItemId, BASE_COLUMNS)
+        : withDetails;
       if (events.error) throw events.error;
       if (placements.error) throw placements.error;
 
+      const review = anchor.error ? null : ((anchor.data as ReviewRow[] | null)?.[0] ?? null);
       const rows = (events.data ?? []) as unknown as EventRow[];
       const details = new Map<string, WatchDetails>();
       for (const row of rows) {
@@ -150,7 +197,12 @@ export function useWatchHistory(userId: string, mediaItemId: string) {
             avatarUri: avatarUri(p.avatar_path),
           }));
         if (row.note || companions.length) {
-          details.set(row.id, { note: row.note ?? null, companions });
+          details.set(row.id, {
+            note: row.note ?? null,
+            companions,
+            shared: row.note_visibility === 'public',
+            spoilers: row.note_has_spoilers === true,
+          });
         }
       }
 
@@ -194,6 +246,17 @@ export function useWatchHistory(userId: string, mediaItemId: string) {
               };
             }),
         count: mapped.length,
+        // A missing column (an older backend) or no row is simply "none known".
+        titleReviewWatchId: review?.note_watch_event_id ?? null,
+        titleReview:
+          review?.note_watch_event_id && review.note
+            ? {
+                watchEventId: review.note_watch_event_id,
+                text: review.note,
+                visibility: review.note_visibility === 'public' ? 'public' : 'private',
+                spoilers: review.note_has_spoilers === true,
+              }
+            : null,
       };
     },
   });

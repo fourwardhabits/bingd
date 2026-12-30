@@ -6,7 +6,7 @@ import { useRelationships, useSocialWrites, type Relationship } from '@/features
 import { posterUri } from '@/lib/images';
 import { compactName } from '@/lib/titles';
 import { Avatar, Button, EmptyState, Poster, Sheet, SkeletonRow, Text } from '@/ui/components';
-import { fontFamily, theme } from '@/ui/tokens';
+import { fontFamily, theme, createThemedStyles, useTheme } from '@/ui/tokens';
 
 import {
   useRecommendationRequests,
@@ -58,6 +58,8 @@ export function RecommendationRequestsSheet({
   onPressProfile,
   sweepIntent,
 }: RecommendationRequestsSheetProps) {
+  const theme = useTheme();
+  const styles = useStyles();
   const requests = useRecommendationRequests(viewerId);
   const actions = useRequestActions(viewerId);
   const groups = requests.data?.groups ?? [];
@@ -313,6 +315,7 @@ function SenderGroup({
   onAdd: (item: RecommendationRequest) => void;
   onDismiss: (item: RecommendationRequest) => void;
 }) {
+  const styles = useStyles();
   /**
    * Three states, one control, and never "Follows you".
    *
@@ -418,6 +421,7 @@ function RequestItem({
   onAdd: () => void;
   onDismiss: () => void;
 }) {
+  const styles = useStyles();
   const name = compactName(item) ?? item.title;
   const metadata = [item.year, item.kind === 'season' ? 'Season' : null, ...item.genres.slice(0, 2)]
     .filter(Boolean)
@@ -469,7 +473,7 @@ function RequestItem({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((theme) => ({
   head: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -551,4 +555,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.space[4],
   },
   pressed: { opacity: 0.6 },
-});
+}));
