@@ -1,0 +1,17 @@
+name: Upload signed bingd iOS build to App Store Connect
+
+# Manual upload only. No rebuild, tester groups, review submission or public release.
+on:
+  workflow_dispatch:
+    inputs:
+      ios_build_id:
+        type: string
+        required: true
+        description: Verified EAS iOS production build UUID for bingd 1.2.0 (18)
+
+jobs:
+  upload_ios:
+    type: submit
+    params:
+      build_id: ${{ inputs.ios_build_id }}
+      profile: production
