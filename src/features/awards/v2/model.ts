@@ -1,3 +1,4 @@
+import goals from './goals.json';
 import tracks from './awards.json';
 export const album = tracks;
 export type Track = (typeof tracks)[number];
@@ -6,6 +7,8 @@ export type Book = {
   counts: Record<string, number>;
   earned: Record<string, number>;
   pins: string[];
+  goalVersion?: number;
+  legacy?: Record<string, number>;
 };
 export const lookup = (key: string) => album.find((a) => a.key === key);
 export function featured(book: Book) {
@@ -20,23 +23,33 @@ export function featured(book: Book) {
 export function moveFirst(keys: string[], key: string) {
   return [key, ...keys.filter((k) => k !== key)];
 }
+// The old table remains the source for historical events and pre-upgrade servers.
+type Goal = { targets: number[]; depth?: number[]; movieTargets?: number[] };
+export function goalFor(a: Track): Goal {
+  return goals[a.key as keyof typeof goals];
+}
 export function progress(a: Track, book: Book) {
+  const goal: Goal = book.goalVersion === 3 ? goalFor(a) : a;
   const n = book.earned[a.key] ?? 0;
   if (n >= 3) return 'Gold earned';
   if (book.counts[a.key] == null) return metals[n];
-  if (a.movieTargets)
+  if (goal.movieTargets)
     return (
-      Math.min(book.counts['movie-muncher'] ?? 0, a.movieTargets[n]!) +
+      Math.min(book.counts['movie-muncher'] ?? 0, goal.movieTargets[n]!) +
       ' / ' +
-      a.movieTargets[n] +
+      goal.movieTargets[n] +
       ' movies  ·  ' +
-      Math.min(book.counts[a.key]!, a.targets[n]!) +
+      Math.min(book.counts[a.key]!, goal.targets[n]!) +
       ' / ' +
-      a.targets[n] +
+      goal.targets[n] +
       ' seasons'
     );
   return (
-    Math.min(book.counts[a.key]!, a.targets[n]!) + ' / ' + a.targets[n] + ' to ' + metals[n + 1]
+    Math.min(book.counts[a.key]!, goal.targets[n]!) +
+    ' / ' +
+    goal.targets[n] +
+    ' to ' +
+    metals[n + 1]
   );
 }
 
@@ -56,7 +69,34 @@ export function orderedAwards(book: Book, own: boolean, order: Order) {
       );
     });
 }
-export function milestone(a: Track, i: number) {
+export function bookMilestone(a: Track, i: number, book: Book) {
+  return milestone(a, i, book.goalVersion === 3 && (book.legacy?.[a.key] ?? 0) <= i ? 3 : 2);
+}
+
+export function milestone(a: Track, i: number, version = 2): string {
+  if (version === 3) {
+    const goal = goalFor(a);
+    const target = goal.targets[i]!;
+    if (goal.movieTargets)
+      return 'Watched ' + goal.movieTargets[i] + ' movies + ' + target + ' seasons';
+    if (goal.depth) {
+      const depth = goal.depth[i]!;
+      const group = a.key === 'genre-gremlin' ? 'genres' : 'decades';
+      const unit = a.key === 'decade-depth' ? 'movie' : 'title';
+      return (
+        'Watched ' +
+        depth +
+        ' ' +
+        unit +
+        (depth === 1 ? '' : 's') +
+        ' in each of ' +
+        target +
+        ' ' +
+        group
+      );
+    }
+    return milestone({ ...a, targets: goal.targets }, i);
+  }
   const n = a.targets[i]!;
   if (a.achievement) return a.achievement.replace('#', String(n));
   const count = (word: string, plural = word + 's') => n + ' ' + (n === 1 ? word : plural);

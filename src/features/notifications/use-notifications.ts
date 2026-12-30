@@ -416,6 +416,7 @@ async function readInbox(): Promise<Notification[]> {
         tier?: string;
         award_name?: string;
         tier_label?: string;
+        goal_version?: number;
         // `goal_completed` (20260829000200).
         year?: number;
         category?: 'movies' | 'tv_seasons';
@@ -488,6 +489,7 @@ async function readInbox(): Promise<Notification[]> {
                 // does not have. Never drawn when the track is known.
                 name: row.payload.award_name ?? null,
                 tierLabel: row.payload.tier_label ?? null,
+                goalVersion: row.payload.goal_version ?? 2,
               }),
             }
           : null,

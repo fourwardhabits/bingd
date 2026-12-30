@@ -11,6 +11,7 @@ import { unlockKey } from './featured';
 export type NewUnlock = {
   awardKey: string;
   tierKey: string;
+  goalVersion?: number;
   earnedAt: string;
 };
 
@@ -24,13 +25,14 @@ export type NewUnlock = {
 async function readLedger(userId: string): Promise<NewUnlock[]> {
   const { data, error } = await supabase
     .from('award_unlocks')
-    .select('award_key, tier_key, earned_at')
+    .select('award_key, tier_key, earned_at, goal_version')
     .eq('user_id', userId);
   if (error) throw error;
   return (data ?? []).map((row) => ({
     awardKey: row.award_key as string,
     tierKey: row.tier_key as string,
     earnedAt: row.earned_at as string,
+    goalVersion: row.goal_version as number | undefined,
   }));
 }
 

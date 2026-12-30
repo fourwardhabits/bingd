@@ -501,7 +501,7 @@ function Session({
    * `placedToken` ties an answer to the placement that asked for it, so a slow ledger
    * read can never attach one placement's award to another's reveal.
    */
-  const [earned, setEarned] = useState<{ awardKey: string; tierKey: string }[]>([]);
+  const [earned, setEarned] = useState<{ awardKey: string; tierKey: string; goalVersion?: number }[]>([]);
   const placedToken = useRef(0);
   // Starts true: the session is already being opened by the time anything renders.
   const [busy, setBusy] = useState(true);
@@ -782,7 +782,7 @@ function Session({
         const token = ++placedToken.current;
         setEarned([]);
         trackCelebrations(detectNewUnlocks().then(unlocked=>{
-          const awards=unlocked.map(({awardKey,tierKey})=>({kind:'award' as const,awardKey,tierKey}));
+          const awards=unlocked.map(({awardKey,tierKey,goalVersion})=>({kind:'award' as const,awardKey,tierKey,goalVersion}));
           if(token===placedToken.current) setEarned(awards);
           return awards;
         }));
@@ -2142,7 +2142,7 @@ function Reveal({
    */
   onUpdateShow?: () => void;
   /** Awards this placement unlocked, from the ledger diff. Empty is the ordinary case. */
-  earned?: { awardKey: string; tierKey: string }[];
+  earned?: { awardKey: string; tierKey: string; goalVersion?: number }[];
   score: number;
   position: number;
   /** Where it was before, on a re-ranking; null on a first one. */
@@ -2496,7 +2496,7 @@ function Reveal({
    */
   const awards = earned.slice(0, REVEAL_AWARDS_SHOWN).map((award) => ({
     ...award,
-    ...awardAnnouncement({ key: award.awardKey, tierKey: award.tierKey }),
+    ...awardAnnouncement({ key: award.awardKey, tierKey: award.tierKey, goalVersion: award.goalVersion }),
   }));
 
   const spokenPlacement = [

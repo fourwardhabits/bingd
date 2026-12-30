@@ -13,6 +13,7 @@ import { AWARD_TRACKS, type AwardTrack } from './tracks';
 export type AwardRef = {
   key: string;
   tierKey: string;
+  goalVersion?: number;
   /** `award_name` in the payload: the family name, "Comment Gremlin". */
   name?: string | null;
   /** `tier_label` in the payload: the tier's own name, "Whisper". */
@@ -99,6 +100,7 @@ export function awardAnnouncement(
     // Earlier announcements captured the family name. New ones snapshot the
     // earned tier itself. Keep the original criterion on historical posts.
     const previous =
+      award.goalVersion !== 3 &&
       current.previousTargets &&
       award.name === current.name &&
       award.name !== current.titles[index];
@@ -114,6 +116,7 @@ export function awardAnnouncement(
               }
             : current,
           index,
+          award.goalVersion ?? 2,
         ),
       };
   }

@@ -3,7 +3,7 @@ import { ComedyMark } from './ComedyMark';
 import { FilterIconButton } from '@/ui/components/FilterIconButton';
 import { useQueryClient } from '@tanstack/react-query';
 import { Alert } from 'react-native';
-import { tierName, orderedAwards, orders, type Order, milestone } from './model';
+import { tierName, orderedAwards, orders, type Order, bookMilestone } from './model';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -399,7 +399,7 @@ export function Album({
                 {n > i ? '  ✓' : ''}
               </Text>
               <Text variant="headline">{title}</Text>
-              <Text variant="footnote">{milestone(track, i)}</Text>
+              <Text variant="footnote">{bookMilestone(track, i, data)}</Text>
             </View>
           </View>
         ))}

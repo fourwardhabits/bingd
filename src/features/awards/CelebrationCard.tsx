@@ -14,6 +14,7 @@ import { AWARD_TRACKS } from './tracks';
 export type CelebrationCardProps = {
   awardKey: string;
   tierKey: string;
+  goalVersion?: number;
 };
 
 /**
@@ -38,9 +39,9 @@ export type CelebrationCardProps = {
  * award key from a future migration renders a plain, honest card on an older client
  * rather than a blank one.
  */
-export function CelebrationCard({ awardKey, tierKey }: CelebrationCardProps) {
+export function CelebrationCard({ awardKey, tierKey, goalVersion }: CelebrationCardProps) {
   const styles = useStyles();
-  const { title, achievement } = awardAnnouncement({ key: awardKey, tierKey });
+  const { title, achievement } = awardAnnouncement({ key: awardKey, tierKey, goalVersion });
   const track = AWARD_TRACKS.find((candidate) => candidate.key === awardKey);
   /**
    * Which of the three was reached, for the dots.

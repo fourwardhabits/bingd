@@ -310,6 +310,7 @@ type FeedRow = {
     tier?: string;
     award_name?: string;
     tier_label?: string;
+    goal_version?: number;
     /** goal_completed rows only (20260829000200). `category` is shared with rankings. */
     year?: number;
     target?: number;
@@ -842,6 +843,7 @@ function award(row: FeedRow): FeedItem['award'] {
       tierKey: row.payload.tier,
       name: row.payload.award_name ?? null,
       tierLabel: row.payload.tier_label ?? null,
+      goalVersion: row.payload.goal_version ?? 2,
     },
     // The feed's own last resort. Its sentence is "Abisola earned the … award", where
     // "a new Award" would read as a title nobody has heard of.

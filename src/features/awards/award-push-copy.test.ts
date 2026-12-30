@@ -33,7 +33,7 @@ type TrackName = { displayName: string; metalTiers: boolean };
 
 const expectedCopy = (): Record<string, Copy> => {
   const entries: [string, Copy][] = [];
-  for(const track of album) track.tierKeys.forEach((key,i)=>entries.push([track.key+':'+key,{title:track.titles[i]+' '+metals[i+1], achievement:milestone(track,i)}]));
+  for(const track of album) track.tierKeys.forEach((key,i)=>entries.push([track.key+':'+key,{title:track.titles[i]+' '+metals[i+1], achievement:milestone(track,i,3)}]));
   return Object.fromEntries(entries);
 };
 
@@ -99,7 +99,7 @@ describe('the award push copy', () => {
     // The founder's own example.
     expect(AWARD_COPY['queue-dragon:seedling']).toEqual({
       title: 'Ticket Keeper Bronze',
-      achievement: 'Saved 5 titles on your watchlist',
+      achievement: 'Saved 10 titles on your watchlist',
     });
   });
 
@@ -127,7 +127,7 @@ describe('preview inbox and push parity', () => {
     for (const [slug, copy] of Object.entries(AWARD_COPY)) {
       const [key, tierKey] = slug.split(':');
       if (!key || !tierKey) throw new Error('Invalid award slug ' + slug);
-      expect(awardAnnouncement({ key, tierKey })).toEqual(copy);
+      expect(awardAnnouncement({ key, tierKey, goalVersion: 3 })).toEqual(copy);
     }
   });
 

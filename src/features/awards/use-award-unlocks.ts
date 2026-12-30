@@ -8,6 +8,7 @@ import { unlockKey, type UnlockTimes } from './featured';
 export type AwardUnlock = {
   awardKey: string;
   tierKey: string;
+  goalVersion?: number;
   valueAtUnlock: number;
   earnedAt: string;
 };
@@ -49,7 +50,7 @@ export function useAwardUnlocks(userId: string | null, options: { enabled?: bool
     queryFn: async (): Promise<AwardUnlock[]> => {
       const { data, error } = await supabase
         .from('award_unlocks')
-        .select('award_key, tier_key, value_at_unlock, earned_at')
+        .select('award_key, tier_key, value_at_unlock, earned_at, goal_version')
         .eq('user_id', userId as string)
         .order('earned_at', { ascending: false });
       if (error) throw error;
@@ -59,6 +60,7 @@ export function useAwardUnlocks(userId: string | null, options: { enabled?: bool
         tierKey: row.tier_key as string,
         valueAtUnlock: Number(row.value_at_unlock ?? 0),
         earnedAt: row.earned_at as string,
+        goalVersion: row.goal_version as number | undefined,
       }));
     },
   });

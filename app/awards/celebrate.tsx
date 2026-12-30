@@ -216,7 +216,13 @@ export default function AwardCelebrationScreen() {
         <ScrollView key={page} style={styles.pager} contentContainerStyle={{paddingVertical:12}}>
           <View style={[styles.page, { width }]}>
             {current.kind === 'award' ? (
-              <CelebrationCard awardKey={current.awardKey} tierKey={current.tierKey} />
+              <CelebrationCard
+                awardKey={current.awardKey}
+                tierKey={current.tierKey}
+                goalVersion={unlocks.data?.find(
+                  (row) => row.awardKey === current.awardKey && row.tierKey === current.tierKey,
+                )?.goalVersion}
+              />
             ) : (
               <StreakCelebrationCard weeks={current.weeks} />
             )}

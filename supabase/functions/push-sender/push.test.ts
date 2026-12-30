@@ -96,7 +96,7 @@ Deno.test('the congratulations is the one actorless push, and names the award', 
   assert(content, 'award_earned produced no push');
   // The founder's copy (physical QA, 2026-09-14): the tier earned, then what it took.
   assertEquals(content.title, 'You earned Ticket Keeper Bronze 🎉');
-  assertEquals(content.body, 'Saved 5 titles on your watchlist');
+  assertEquals(content.body, 'Saved 10 titles on your watchlist');
   assertEquals(content.data.kind, 'award_earned');
   assertEquals(content.data.actorUsername, null);
   assertEquals(content.data.mediaItemId, null);
