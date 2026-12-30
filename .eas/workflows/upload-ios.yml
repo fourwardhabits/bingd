@@ -12,6 +12,11 @@ on:
 jobs:
   upload_ios:
     type: submit
+    environment: production
+    env:
+      APP_VARIANT: production
+      BINGD_LANE: production
+      EXPO_PUBLIC_BINGD_HONEY: "1"
     params:
       build_id: ${{ inputs.ios_build_id }}
       profile: production
