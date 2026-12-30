@@ -136,6 +136,7 @@ export default function suite() {
         tier: 'hello',
         // The current feed uses the earned tier's display name, not its track.
         award_name: 'Hello',
+        goal_version: 3,
         tier_label: 'Hello',
       });
       assert.equal(inbox.length, 1, 'A1: one congratulations');

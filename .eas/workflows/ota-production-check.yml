@@ -39,6 +39,7 @@ jobs:
     env:
       APP_VARIANT: production
       BINGD_LANE: production
+      EXPO_PUBLIC_BINGD_HONEY: "1"
 
   runtimes:
     environment: development

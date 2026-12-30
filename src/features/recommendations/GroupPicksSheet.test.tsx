@@ -8,14 +8,18 @@ import { HONEY } from '@/ui/tokens/wine';
 
 import { GroupPicksSheet, type GroupPicksSheetProps } from './GroupPicksSheet';
 
+jest.mock('@/features/collection/use-score', () => ({
+  useMyScores: () => ({ data: new Map([['m2', { score: 7.6, bucket: 'loved' }]]) }),
+}));
+
 /**
  * The Group Picks flow: choose people, get a list, and everything the list may and
  * may not say.
  *
  * The RPC is stood in for (group-picks.test.mjs is where the real arithmetic is
  * exercised against the real policies), so what this file owns is the sheet's side of
- * the contract: the picker step, the reasons, the displayed number being the bingd.
- * score and never the internal one, filters that stay local and never re-run the
+ * the contract: the picker step, the reasons, the displayed number being the viewer’s
+ * score and never the group’s, filters that stay local and never re-run the
  * expensive call, and the analytics vocabulary carrying counts rather than people.
  */
 
@@ -172,7 +176,7 @@ beforeEach(() => {
           rewatch: true,
           watched_count: 1,
           source: 'rewatch',
-          community_score: 8.0,
+          community_score: 8.3,
         }),
         pickRow('m4', 0.15, { source: 'trending' }),
       ],
@@ -359,10 +363,11 @@ describe('the results', () => {
     expect(screen.getByText('Trending now')).toBeTruthy();
   });
 
-  it('shows the bingd. score and never the internal group score', async () => {
+  it('shows only a personal ranking, even when another viewer has already watched the title', async () => {
     await openResults();
-    expect(await screen.findByText('8.4')).toBeTruthy();
-    expect(screen.getByText('8.0')).toBeTruthy();
+    expect(await screen.findByText('7.6')).toBeTruthy();
+    expect(screen.queryByText('8.4')).toBeNull();
+    expect(screen.queryByText('8.3')).toBeNull();
     // The internal ranking numbers exist on every pick and must appear nowhere.
     expect(screen.queryByText('0.8')).toBeNull();
     expect(screen.queryByText('0.5')).toBeNull();

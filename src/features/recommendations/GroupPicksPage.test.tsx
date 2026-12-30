@@ -14,7 +14,7 @@ import { backThroughGroup, GroupPicksSheet, type GroupBack } from './GroupPicksS
  *
  * The RPC is stood in for (group-picks.test.mjs is where the real arithmetic is
  * exercised against the real policies), so what this file owns is the sheet's side of
- * the contract: the picker step, the reasons, the displayed number being the bingd.
+ * the contract: the picker step, the reasons, the displayed number being the viewer’s
  * score and never the internal one, filters that stay local and never re-run the
  * expensive call, and the analytics vocabulary carrying counts rather than people.
  */
@@ -159,7 +159,7 @@ beforeEach(() => {
           rewatch: true,
           watched_count: 1,
           source: 'rewatch',
-          community_score: 8.0,
+          community_score: 8.3,
         }),
         pickRow('m4', 0.15, { source: 'trending' }),
       ],
@@ -237,6 +237,8 @@ describe('the Group Picks page', () => {
     await fireEvent.press(screen.getByText('Get picks for 3'));
     const first = await screen.findByText('Game Night (2018)');
     expect(first.props.numberOfLines).toBeUndefined();
+    expect(screen.queryByText('8.3')).toBeNull();
+    expect(screen.queryByText('8.4')).toBeNull();
     expect(screen.getByText('Worth a rewatch').props.numberOfLines).toBeUndefined();
     await fireEvent.scroll(screen.getByTestId('group-picks-list'), {
       nativeEvent: {

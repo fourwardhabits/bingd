@@ -1,20 +1,25 @@
 {
   "production": {
     "android": {
-      "runtime": "ec79e1818e57bb6ea8f21e1296286bca881f8aef",
-      "build": "4d71b121-4e13-4560-b6db-82b1314d962c",
-      "version": "1.1.0 (15)"
+      "runtime": "7bd60b4c1ee0744538d9f407d0b4c19aa38f9ce9",
+      "build": "09a05c05-60e7-47fb-a7ee-28ae2d3992a9",
+      "version": "1.2.0 (18)"
     },
     "ios": {
-      "runtime": "8ea562b7f252462cc2b3f44d0c45d817a18eeddb",
-      "build": "e38d94d9-7496-477e-91e2-318d20f91ddd",
-      "version": "1.1.0 (15)"
+      "runtime": "7a1da5b9d20fc1b75a51924dd934fa66220b82ed",
+      "build": "9346cb1a-2c7a-423f-be47-6aa2bb019194",
+      "version": "1.2.0 (18)"
     }
   },
   "preview": {
     "android": {
-      "runtime": "2503ffaa54ee67d81ce4ddcf8028715dbd4a0543",
-      "build": "d63cfd52-1f00-4927-80dc-b1d225e31717",
+      "runtime": "e6a86565ea95a2e11432ed1d7019d2d1ccce2f32",
+      "build": "08408289-3ae9-40c5-b6a6-779377a00fa6",
+      "version": "1.1.0 (17)"
+    },
+    "ios": {
+      "runtime": "8b8eccddf5942095383290528277e4be02017a9f",
+      "build": "8cdff539-d3dd-400e-a39c-c1b4eccd0165",
       "version": "1.1.0 (10)"
     }
   }

@@ -23,6 +23,7 @@ import {
   type CollectionFilters,
 } from '@/features/collection/filters';
 import { invalidateAfterWatchlistChange } from '@/features/collection/invalidate';
+import { useMyScores } from '@/features/collection/use-score';
 import { useWatchlist } from '@/features/collection/use-collection';
 import { mustReconcile, newOperationId, setWatchlist } from '@/features/collection/writes';
 import { PeoplePicker } from '@/features/people/PeoplePicker';
@@ -31,7 +32,6 @@ import { posterUri } from '@/lib/images';
 import {
   Button,
   DismissFooter,
-  EmptyScoreBadge,
   EmptyState,
   FilterChip,
   ScoreBadge,
@@ -113,8 +113,7 @@ export function backThroughGroup(groupBack: MutableRefObject<GroupBack | null>, 
  * The results are a list rather than a wall because the reason is the row's second
  * fact, and a reason under a poster tile is a caption nobody reads. Each row gives
  * exactly one reason, worded from the aggregates the server returns; the trailing
- * number is the community bingd. score or the empty circle, never the group's
- * internal ranking, which stays internal.
+ * number belongs to the viewer alone. No score or placeholder for an unranked title.
  */
 export function GroupPicksSheet({
   viewerAvatar,
@@ -193,6 +192,7 @@ export function GroupPicksSheet({
   const people = recipients.data ?? [];
   const slate = useGroupPicks(viewerId, confirmed ?? [], medium, confirmed !== null);
   const watchlist = useWatchlist(viewerId);
+  const myScores = useMyScores(viewerId, confirmed !== null);
   const savedIds = new Set((watchlist.data ?? []).map((row) => row.mediaItemId));
 
   /**
@@ -635,6 +635,7 @@ export function GroupPicksSheet({
                 </Text>
               ) : null}
               {picks.map((pick, index) => {
+                const mine = myScores.data?.get(pick.item.mediaItemId);
                 const isSaved = savedIds.has(pick.item.mediaItemId);
                 return (
                   <TitleRow
@@ -646,14 +647,7 @@ export function GroupPicksSheet({
                     wrapDetails={page}
                     trailing={
                       <View style={styles.trailing}>
-                        {/* The bingd. community score, or the same empty circle the
-                            title page shows below its sample floor. Never the group's
-                            internal ranking. */}
-                        {pick.communityScore == null ? (
-                          <EmptyScoreBadge size="sm" />
-                        ) : (
-                          <ScoreBadge score={pick.communityScore} size="sm" />
-                        )}
+                        {mine ? <ScoreBadge score={mine.score} bucket={mine.bucket} size="sm" /> : null}
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={

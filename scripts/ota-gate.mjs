@@ -68,7 +68,7 @@ const LANES = {
     onMain: false,
     migrations: 'report',
   },
-  preview: { platforms: ['android'], releaseChecks: false, onMain: true, migrations: null },
+  preview: { platforms: ['android', 'ios'], releaseChecks: false, onMain: true, migrations: null },
 };
 
 /** Which runs can stand for a commit. A fork's pull request can carry any head SHA. */
