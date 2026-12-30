@@ -4540,27 +4540,50 @@ describe('the refresh after a first log', () => {
     expect(callsTo('save_note')).toHaveLength(2);
     expect(callsTo('save_note')[1][1]).toMatchObject({p_note:'First impressions',p_note_visibility:'public'});
   });
-  it.each(['movie','series'] as const)('respects a private %s note when opened via Write a review',async kind=>{
+  it.each(['movie','series'] as const)('keeps a private %s note separate when opened via Write a review',async kind=>{
     stubReads({bucket:'loved',note:'private text',note_visibility:'private',note_updated_at:'v1'},{bucket:'loved'});
     const sheet=await open({...filmA,kind},{openWriting:'public',noteIntent:'review'});
-    expect((await sheet.findByPlaceholderText('What did you think?')).props.value).toBe('private text');
+    expect((await sheet.findByPlaceholderText('What did you think?')).props.value).toBe('');
+    await fireEvent.changeText(sheet.note(),'Public review');
+    await fireEvent.press(sheet.getByLabelText('Contains spoilers'));
+    await fireEvent.press(sheet.getByText('Save review'));
+    await waitFor(()=>expect(callsTo('save_watch_writing')).toHaveLength(1));
+    expect(callsTo('save_watch_writing')[0][1]).toMatchObject({
+      p_review:'Public review',p_private_note:'private text',p_spoilers:true,p_expected_public:false,
+    });
+    expect(callsTo('save_note')).toHaveLength(0);
+    expect(callsTo('log_title')).toHaveLength(0);
+  });
+  it('opens an empty private note beside a saved review and preserves spoilers',async()=>{
+    stubReads({bucket:'loved',note:'Published',note_visibility:'public',note_has_spoilers:true,note_updated_at:'v1'},{bucket:'loved'});
+    const sheet=await open(filmA);
+    await fireEvent.press(await sheet.findByRole('button',{name:'Private note'}));
+    expect(sheet.note().props.value).toBe('');
     expect(sheet.queryByLabelText('Contains spoilers')).toBeNull();
-    await fireEvent.press(sheet.getByLabelText('Close editor'));
-    const alert=jest.spyOn(Alert,'alert').mockImplementation(()=>{});
-    try {
-      await fireEvent.press(sheet.getByRole('button',{name:'bingd review'}));
-      expect(alert.mock.calls[0]?.[0]).toMatch(/Use this private note/);
-      expect(sheet.queryByPlaceholderText('What did you think?')).toBeNull();
-      expect(callsTo('save_note')).toHaveLength(0);
-      const consent=alert.mock.calls[0]![2]!.find(button=>button.text==='Continue')!;
-      await act(async()=>{consent.onPress?.()});
-      await fireEvent.press(sheet.getByLabelText('Contains spoilers'));
-      expect(callsTo('save_note')).toHaveLength(0);
-      await fireEvent.press(sheet.getByText('Save review'));
-      await waitFor(()=>expect(callsTo('save_note')).toHaveLength(1));
-      expect(callsTo('save_note')[0][1]).toMatchObject({p_note:'private text',p_note_visibility:'public',p_note_spoilers:true,p_base_updated_at:'v1'});
-      expect(callsTo('log_title')).toHaveLength(0);
-    }finally{alert.mockRestore();}
+    await fireEvent.changeText(sheet.note(),'Our anniversary');
+    await fireEvent.press(sheet.getByText('Save private note'));
+    await waitFor(()=>expect(callsTo('save_watch_writing')).toHaveLength(1));
+    expect(callsTo('save_watch_writing')[0][1]).toMatchObject({
+      p_review:'Published',p_private_note:'Our anniversary',p_spoilers:true,p_expected_public:true,
+    });
+    expect(callsTo('save_note')).toHaveLength(0);
+  });
+  it('holds both pieces of writing until the first rating',async()=>{
+    const onRank=jest.fn();
+    const sheet=await open(filmA,{onRank});
+    await fireEvent.press(await sheet.findByRole('button',{name:'bingd review'}));
+    await fireEvent.changeText(sheet.note(),'Favorite film');
+    await fireEvent.press(sheet.getByText('Save review'));
+    await fireEvent.press(sheet.getByRole('button',{name:'Private note'}));
+    await fireEvent.changeText(sheet.note(),'My birthday');
+    await fireEvent.press(sheet.getByText('Save private note'));
+    expect(callsTo('save_watch_writing')).toHaveLength(0);
+    await fireEvent.press(sheet.bucket('I liked it'));
+    await waitFor(()=>expect(onRank).toHaveBeenCalledTimes(1));
+    expect(callsTo('log_title')).toHaveLength(1);
+    expect(callsTo('save_watch_writing')[0][1]).toMatchObject({
+      p_review:'Favorite film',p_private_note:'My birthday',p_expected_note:null,
+    });
   });
   it('cancelling the draft leaves no watch and no persisted text',async()=>{
     const sheet=await open(filmA,{onRank:jest.fn()});

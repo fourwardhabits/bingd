@@ -2098,7 +2098,7 @@ function ViewingDetails({item,id,user,finishRef}:{item:string;id:string;user:str
  <Button label="Reload watch details" kind="secondary" onPress={()=>void history.refetch()}/>;
  return <View style={{alignSelf:'stretch'}}><WatchEditor key={id} event={event}
    context={viewingLabel((history.data?.events.indexOf(event)??-1)+1)??'First watch'} finishRef={finishRef}
-   note={details?.note??null} companions={details?.companions??[]} shared={details?.shared??false}
+   note={details?.note??null} memory={details?.memory} companions={details?.companions??[]} shared={details?.shared??false}
    sharedSpoilers={details?.spoilers??false} startSharing={false} holdsTitleReview={history.data?.titleReviewWatchId===id}
    people={people.data??[]} peopleLoading={people.isPending} onlyWatch={false} busy={false}
    onCancel={()=>{}} onRemove={()=>{}}

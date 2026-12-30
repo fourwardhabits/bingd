@@ -34,6 +34,7 @@ import {
 } from '@/ui/components';
 
 import { LogPageHead } from './LogPageHead';
+import { saveWriting, type Writing } from './watch-writing';
 import { WatchWriting } from './WatchWriting';
 import { RankReceipt } from './RankReceipt';
 import { NoteClaims, NoteInput, NoteShareRow } from './NoteComposer';
@@ -628,7 +629,10 @@ function Body({
   const createdRow = useRef(false);
   // A first-watch draft is local until log_title confirms the watch. Subsequent
   // retries use the same acknowledgement and never create another watch.
-  const draftWriting=useRef<{note:string;visibility:NoteVisibility;spoilers:boolean}|null>(null);
+  const draftWriting = useRef<Writing | null>(null);
+  const [memoryEdit, setMemoryEdit] = useState<string | null>(null);
+  const knownMemory = useRef<string | null>(null);
+  const memory = memoryEdit ?? state.memory ?? '';
   const savingWriting=useRef<Promise<void>|null>(null);
   const [writingBusy,setWritingBusy]=useState(false);
   const resumeRank=useRef<(()=>Promise<void>)|null>(null);
@@ -1175,6 +1179,7 @@ function Body({
    * whenever it has been touched or a note exists.
    */
   const saveDetails = async (next: {
+    memory?: string;
     note?: string;
     date?: string | null;
     visibility?: NoteVisibility;
@@ -1198,7 +1203,11 @@ function Body({
     // A held seed is not the reader's writing yet (`seedNote`): a date written meanwhile
     // goes on its own, and the draft and its claims wait for *Share as a review*.
     const held = holdingSeed.current || (draftWriting.current!==null && next.note===undefined);
-    const noteChanged = !held && notesReady && trimmed !== (knownNote.current ?? state.note);
+    const beforeMemory = knownMemory.current ?? state.memory ?? '';
+    const nextMemory = next.memory ?? memory;
+    const paired = !seeded && Boolean(beforeMemory || nextMemory);
+    const noteChanged = !held && notesReady &&
+      (trimmed !== (knownNote.current ?? state.note) || nextMemory !== beforeMemory);
     const dateChanged = nextDate != null && nextDate !== state.watchedOn;
     // The two claims travel with the note and are meaningless without one, so a
     // toggle flipped against an empty field is held locally and written by the
@@ -1248,7 +1257,8 @@ function Body({
      * which can clear and which carries the base version.
      */
     const rowExists = state.exists || createdRow.current;
-    const writesNoteHere = (noteChanged || claimsChanged) && !rowExists;
+    const createForPair = paired && noteChanged && !rowExists;
+    const writesNoteHere = !paired && (noteChanged || claimsChanged) && !rowExists;
 
     // On the shared lane, so a date written here cannot overtake — or be overtaken by —
     // a clear the reader tapped a moment earlier. See `queueDateWrite`.
@@ -1289,7 +1299,7 @@ function Body({
           ok = report(result);
         }
         touched = touched || mustReconcile(result);
-      } else if (dateChanged || writesNoteHere) {
+      } else if (dateChanged || writesNoteHere || createForPair) {
         const result = await logWatched({
           operationId: newOperationId(),
           mediaItemId: title.id,
@@ -1322,14 +1332,18 @@ function Body({
         // A first note that failed to land is still unsaved writing — the same
         // re-arm the save_note branch below carries. Without it, only a note on an
         // already-existing row ever retried.
-        if (!ok && writesNoteHere && noteChanged) dirtyNote.current = true;
+        if (!ok && (writesNoteHere || createForPair) && noteChanged) dirtyNote.current = true;
       }
 
       // An existing note goes through save_note, which assigns rather than coalesces.
       // log_watched cannot clear one: it treats an empty string as "no change", so a
       // deleted note would reappear on the next read.
-      if (ok && (noteChanged || claimsChanged) && rowExists) {
-        const result = await saveNote({
+      if (ok && (noteChanged || claimsChanged) && (rowExists || createForPair)) {
+        const result = paired ? await saveWriting({ mediaItemId: title.id }, {
+          before: { note: knownNote.current ?? state.note, visibility: storedVisibility,
+            spoilers: storedSpoilers, memory: beforeMemory },
+          after: { note: trimmed, visibility: nextVisibility, spoilers: nextSpoilers, memory: nextMemory },
+        }) : await saveNote({
           operationId: newOperationId(),
           mediaItemId: title.id,
           note: trimmed,
@@ -1345,6 +1359,7 @@ function Body({
         });
         if (result.outcome !== 'failed') {
           if (result.noteVersion) knownNoteVersion.current = result.noteVersion;
+          knownMemory.current = nextMemory;
           knownNote.current = trimmed;
           knownClaims.current = { visibility: nextVisibility, spoilers: nextSpoilers };
         }
@@ -1354,9 +1369,11 @@ function Body({
           // is really there. The typed text stays in the overlay — the problem line
           // says what happened, and silently discarding writing is the one thing
           // this sheet must never do.
-          knownNoteVersion.current = null;
-          knownNote.current = null;
-          knownClaims.current = null;
+          if (!paired) {
+            knownNoteVersion.current = null;
+            knownNote.current = null;
+            knownClaims.current = null;
+          }
           touched = true;
         }
         ok = report(result);
@@ -1364,7 +1381,11 @@ function Body({
         // A failed note write is still unsaved writing: re-arm the dirty flag so the
         // next flush — the next keystroke, blur or close — retries rather than
         // treating the failure as the end of the story.
-        if (!ok && (noteChanged || claimsChanged)) dirtyNote.current = true;
+        // A stale pair requires an explicit review. Never retry it automatically
+        // against a newer baseline during blur, close or a date update.
+        if (!ok && (noteChanged || claimsChanged)) {
+          dirtyNote.current = !(paired && result.outcome === 'failed' && result.conflict);
+        }
       }
     });
 
@@ -2117,11 +2138,12 @@ function Body({
               sheet's shape, and having them appear a beat after the buckets would
               make the sheet resize under the thumb that just tapped one. What is
               withheld is the ability to act on a baseline that is not there yet. */}
-          {HONEY && !seeded ? <>
-            {notesReady ? <WatchWriting key="loaded" disabledReason={committingRating||writingBusy?"Saving":undefined} note={note} visibility={visibility} spoilers={spoilers}
+          {(HONEY || memory || state.memory) && !seeded ? <>
+            {notesReady ? <WatchWriting key="loaded" memory={memory} initialTarget={openWriting} disabledReason={committingRating||writingBusy?"Saving":undefined} note={note} visibility={visibility} spoilers={spoilers}
               start={expanded==='notes'} context={multipleWatches?'This watch':'First watch'}
               hint={draftWriting.current?.note.trim()?'Draft · Saved when you choose a rating.':undefined}
               onSave={draft=>{
+                setMemoryEdit(draft.memory ?? '');
                 setNoteEdit(draft.note);setVisibilityEdit(draft.visibility);setSpoilersEdit(draft.spoilers);
                 setExpanded(null);
                 void rememberShareChoice(profile.id,draft.visibility);

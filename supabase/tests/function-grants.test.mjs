@@ -234,6 +234,10 @@ const ALLOWED = {
   // the Watch History pencil. Both definer writers that establish ownership of the viewing
   // and call assert_can_write; companions follow _can_tag, like set_watch_tags. The
   // details are owner-only reads (RLS through watch_events), never on any public surface.
+  // An authenticated owner can save both texts on their own log or viewing in one
+  // transaction. Neither RPC accepts an owner id or returns any private writing.
+  'save_watch_writing(uuid,uuid,uuid,text,text,boolean,text,text,boolean,boolean,uuid[])': ['authenticated'],
+  'log_rewatch_with_writing(uuid,uuid,date,watch_date_basis,text,text,boolean,uuid[])': ['authenticated'],
   'log_rewatch_with_details(uuid,uuid,date,watch_date_basis,text,uuid[])': ['authenticated'],
   'set_watch_details(uuid,uuid,text,uuid[],text)': ['authenticated'],
   // The same migration. A feed card's own viewing's score, for title_ranked posts on a

@@ -565,6 +565,7 @@ export default function WatchHistoryScreen() {
                 label={labelOf(item)}
                 score={score}
                 note={details?.note}
+                memory={details?.memory}
                 companions={details?.companions}
                 shared={details?.shared}
                 sharedSpoilers={details?.spoilers}

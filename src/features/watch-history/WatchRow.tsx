@@ -1,3 +1,4 @@
+import type { PairChange } from '../collection/watch-writing';
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
@@ -29,6 +30,7 @@ const NOTE_PREVIEW = 140;
 const EDIT_WATCH_ICON = EDIT_ICON_NAME;
 
 export type WatchEdit = {
+  writing?: PairChange & { companionIds?: string[] };
   /** Present only when the date was changed; null clears it. */
   watchedOn?: string | null;
   /**
@@ -67,6 +69,7 @@ export type WatchRowProps = {
   score?: WatchScore | null;
   /** THIS watch's own note (`watch_events.note`): the card draws it and the editor edits it. */
   note?: string | null;
+  memory?: string;
   companions?: Person[];
   /** THIS watch's saved sharing (B403R): its note is its own public review. */
   shared?: boolean;
@@ -80,7 +83,7 @@ export type WatchRowProps = {
    * R22): labelled apart from this watch's own note, and edited with `onEditTitleReview`
    * in the title's review composer, never in this watch's editor.
    */
-  titleReview?: { text: string; visibility: 'public' | 'private'; spoilers: boolean } | null;
+  titleReview?: { memory?: string; text: string; visibility: 'public' | 'private'; spoilers: boolean } | null;
   onEditTitleReview?: () => void;
   /** The reader's mutual follows, for the editor's picker. */
   people: Person[];
@@ -155,6 +158,7 @@ export function WatchRow({
   label,
   score = null,
   note,
+  memory,
   companions = [],
   shared = false,
   sharedSpoilers = false,
@@ -281,7 +285,7 @@ export function WatchRow({
           disabledReason={busy ? 'Saving' : undefined}
         />
       ) : null}
-      {note && onShareNote ? (
+      {!memory && note && onShareNote ? (
         <CardAction
           testID={`watch-share-${event.id}`}
           icon="people-outline"
@@ -398,8 +402,16 @@ export function WatchRow({
         </View>
       ) : null}
 
+      {[titleReview?.memory, memory].map((text, index) => text ? (
+        <View key={index} style={styles.noteBlock}>
+          <Text variant="footnote" tone="secondary">Private note · Only you</Text>
+          <Text variant="bodySecondary" tone="secondary">{text}</Text>
+        </View>
+      ) : null)}
+
       {editing ? (
         <WatchEditor
+          memory={memory}
           event={event}
           note={note ?? null}
           companions={companions}
@@ -476,7 +488,7 @@ function CardAction({
 
 /** Said when sharing moved on the server while the reader was changing it here (L1m). */
 export const SHARING_CONFLICT =
-  'Sharing on this watch changed while you were editing. Check Share as a review, then save again.';
+  'Sharing on this watch changed while you were editing. Check your review and private note, then save again.';
 
 /**
  * Said when Rerank's "Save changes?" was answered after the watch changed under it (L1p):
@@ -530,6 +542,7 @@ export function WatchEditor({
   finishRef,
   event,
   note,
+  memory,
   companions,
   shared,
   sharedSpoilers,
@@ -549,6 +562,7 @@ export function WatchEditor({
   event: WatchEvent;
   /** THIS watch's saved note, the same value the card above draws. */
   note: string | null;
+  memory?: string;
   companions: Person[];
   /** THIS watch's saved sharing: the editor opens as it is, not as it was once. */
   shared: boolean;
@@ -574,6 +588,8 @@ export function WatchEditor({
    * and never on the title's review. It is written by Save, through `set_watch_details`,
    * on this `watch_event_id` only; Cancel drops it. The review is not read or written here.
    */
+  const [initialMemory] = useState(memory ?? '');
+  const [memoryDraft, setMemoryDraft] = useState(initialMemory);
   const [noteDraft, setNoteDraft] = useState(() => note ?? '');
   const [selected, setSelected] = useState(() => companions.map((person) => person.id));
   /**
@@ -674,6 +690,19 @@ export function WatchEditor({
     const companionsChanged = before !== after;
     const nextNote = normalWatchNote(noteDraft);
     const noteChanged = nextNote !== normalWatchNote(note);
+    if (initialMemory || memoryDraft || memory) {
+      if (noteChanged || companionsChanged || memoryDraft !== initialMemory ||
+          shareAsReview !== basis.shared || spoilers !== basis.spoilers) {
+        edit.writing = {
+          before: { note: basis.note ?? '', visibility: basis.shared ? 'public' : 'private',
+            spoilers: basis.spoilers, memory: initialMemory },
+          after: { note: nextNote ?? '', visibility: shareAsReview ? 'public' : 'private',
+            spoilers, memory: memoryDraft },
+          ...(companionsChanged ? { companionIds: selected } : {}),
+        };
+      }
+      return edit;
+    }
     // `set_watch_details` always writes the note, so it carries the draft whichever of the
     // two changed; companions travel only when they changed, and absent leaves them.
     if (noteChanged || companionsChanged) {
@@ -698,7 +727,7 @@ export function WatchEditor({
   };
 
   const nothingToWrite = (edit: WatchEdit) =>
-    edit.watchedOn === undefined && !edit.details && !edit.sharing;
+    edit.watchedOn === undefined && !edit.details && !edit.sharing && !edit.writing;
 
   /**
    * Whether this editor is still the one open. A save that lands after the reader has
@@ -895,7 +924,7 @@ export function WatchEditor({
 
       <WatchDetailsRows
         context={context}
-        layout={finishRef ? "log" : undefined}
+        layout={finishRef || memory || memoryDraft ? "log" : undefined}
         ruled={false}
         disabled={submitting}
         date={date}
@@ -912,6 +941,8 @@ export function WatchEditor({
         note={{
           kind: 'watch',
           value: noteDraft,
+          memory: memoryDraft,
+          onMemory: setMemoryDraft,
           onChangeText: setNoteDraft,
           maxLength: WATCH_NOTE_MAX_LENGTH,
           privateHint: holdsTitleReview

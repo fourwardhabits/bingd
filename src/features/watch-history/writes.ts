@@ -109,10 +109,23 @@ export async function logRewatch(input: {
    * lines the reader typed. The title-level note — the review — is not touched.
    */
   note?: string | null;
+  memory?: string;
+  spoilers?: boolean;
   companionIds?: string[];
 }): Promise<WriteResult & { watchEventId?: string; watchCount?: number; posted?: boolean }> {
   const detailed = input.note !== undefined || input.companionIds !== undefined;
-  const { data, error } = detailed
+  const { data, error } = input.memory
+    ? await supabase.rpc('log_rewatch_with_writing', {
+        p_operation_id: input.operationId,
+        p_media_item_id: input.mediaItemId,
+        p_watched_on: input.watchedOn,
+        p_basis: input.basis,
+        p_review: input.note,
+        p_private_note: input.memory,
+        p_spoilers: !!input.spoilers,
+        p_companion_ids: input.companionIds ?? null,
+      })
+    : detailed
     ? await supabase.rpc('log_rewatch_with_details', {
         p_operation_id: input.operationId,
         p_media_item_id: input.mediaItemId,

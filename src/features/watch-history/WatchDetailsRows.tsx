@@ -34,6 +34,8 @@ export type WatchDetailsNote =
   | {
       kind: 'watch';
       value: string;
+      memory?: string;
+      onMemory?: (value: string) => void;
       onChangeText: (next: string) => void;
       /** The column's limit; typing stops here. */
       maxLength: number;
@@ -305,33 +307,37 @@ export function WatchDetailsRows({
     </>
   );
 
+  // In History retain the inline editor for the existing entry and offer
+  // the missing one separately. A pair opens with both independent rows.
+  const writing = note.kind === 'watch' && (log || (note.share && written && !initialOpen)) ? (
+    <WatchWriting
+      maxLength={note.maxLength}
+      context={context}
+      memory={note.memory}
+      note={note.value}
+      visibility={note.share?.visibility ?? 'private'}
+      spoilers={note.share?.spoilers ?? false}
+      allowReview={!!note.share && (log || note.share.visibility !== 'public')}
+      allowPrivate={log || note.share?.visibility === 'public'}
+      start={log && initialOpen === 'note'}
+      disabledReason={disabled && !note.share?.enabled ? 'Saving' : undefined}
+      readOnly={disabled}
+      hint={log ? note.share?.caption ?? note.privateHint : undefined}
+      onSave={(draft) => {
+        if (disabled) return;
+        note.onChangeText(clampWatchNote(draft.note, note.maxLength));
+        note.onMemory?.(draft.memory ?? '');
+        note.share?.onVisibility(draft.visibility);
+        note.share?.onSpoilers(draft.spoilers);
+      }}
+    />
+  ) : null;
   return (
     <View style={[styles.rows, !ruled && styles.unruled, log && styles.logRows]}>
       {log ? dateRow : whoRow}
       {log ? whoRow : noteRow}
-      {!log ? (
-        dateRow
-      ) : note.kind === 'watch' ? (
-        <WatchWriting
-          maxLength={note.maxLength}
-          context={context}
-          note={note.value}
-          visibility={note.share?.visibility ?? 'private'}
-          spoilers={note.share?.spoilers ?? false}
-          allowReview={!!note.share}
-          start={initialOpen === 'note'}
-          disabledReason={disabled && !note.share?.enabled ? 'Saving' : undefined}
-          readOnly={disabled}
-          hint={note.share?.caption ?? note.privateHint}
-          onSave={(draft) => {
-            if (!disabled) note.onChangeText(clampWatchNote(draft.note, note.maxLength));
-            note.share?.onVisibility(draft.visibility);
-            note.share?.onSpoilers(draft.spoilers);
-          }}
-        />
-      ) : (
-        noteRow
-      )}
+      {writing}
+      {!log ? dateRow : note.kind === 'title' ? noteRow : null}
     </View>
   );
 }

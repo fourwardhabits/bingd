@@ -1,3 +1,4 @@
+import { saveWriting } from '../collection/watch-writing';
 import { editWatchEvent, setWatchSharing, newOperationId, setWatchDetails } from './writes';
 import type { WriteResult } from '../collection/writes';
 import type { WatchEdit, WatchSaveResult } from './WatchRow';
@@ -6,7 +7,7 @@ export const saveWatchEdit = async (
   edit: WatchEdit,
   reconcile: () => void,
 ): Promise<WatchSaveResult> => {
-  if (edit.watchedOn === undefined && !edit.details && !edit.sharing) return { ok: true };
+  if (edit.watchedOn === undefined && !edit.details && !edit.sharing && !edit.writing) return { ok: true };
 
   const results: WriteResult[] = [];
   /** Set when this watch's own writes landed and only its sharing did not. */
@@ -29,6 +30,14 @@ export const saveWatchEdit = async (
       );
     }
     // A refused date stops here: the note and companions are not written behind it.
+    if (edit.writing && !results.some((result) => result.outcome === 'failed')) {
+      const saved = await saveWriting(
+        { watchEventId: eventId, companionIds: edit.writing.companionIds },
+        edit.writing,
+      );
+      results.push(saved);
+      if (saved.outcome === 'failed' && saved.conflict) shareStale = true;
+    }
     if (edit.details && !results.some((result) => result.outcome === 'failed')) {
       const details = await setWatchDetails({
         operationId: newOperationId(),

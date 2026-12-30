@@ -31,6 +31,7 @@ export type Placement = {
 
 /** A viewing's own details (20261014000100): private to the owner, like its date. */
 export type WatchDetails = {
+  memory?: string;
   note: string | null;
   companions: Person[];
   /** This watch's note is shared as its own review (B403R). Absent on an older backend. */
@@ -66,6 +67,7 @@ export type WatchHistory = {
 
 /** The title's review, on the watch it was written at. */
 export type TitleReviewOnWatch = {
+  memory?: string;
   watchEventId: string;
   text: string;
   visibility: 'public' | 'private';
@@ -75,6 +77,7 @@ export type TitleReviewOnWatch = {
 type ReviewRow = {
   note_watch_event_id?: string | null;
   note?: string | null;
+  private_memory?: string | null;
   note_visibility?: 'public' | 'private' | null;
   note_has_spoilers?: boolean | null;
 };
@@ -86,6 +89,7 @@ type EventRow = {
   import_ref: string | null;
   recorded_at: string;
   note?: string | null;
+  private_memory?: string | null;
   note_visibility?: 'public' | 'private' | null;
   note_has_spoilers?: boolean | null;
   companions?: { companion: ProfileShape | ProfileShape[] | null }[] | null;
@@ -148,8 +152,15 @@ export function useWatchHistory(userId: string, mediaItemId: string) {
     queryKey: queryKeys.watchHistory(userId, mediaItemId),
     enabled: Boolean(userId && mediaItemId),
     queryFn: async (): Promise<WatchHistory> => {
-      const [detailed, placements, posts, anchor] = await Promise.all([
-        readEvents(mediaItemId, SHARE_COLUMNS),
+      const anchorColumns = 'note_watch_event_id, note, note_visibility, note_has_spoilers';
+      const readAnchor = (columns: string) => supabase
+        .from('user_media')
+        .select(columns)
+        .eq('user_id', userId)
+        .eq('media_item_id', mediaItemId)
+        .limit(1);
+      const [full, placements, posts, current] = await Promise.all([
+        readEvents(mediaItemId, `${SHARE_COLUMNS}, private_memory`),
         supabase
           .from('ranking_placements')
           .select(
@@ -166,14 +177,11 @@ export function useWatchHistory(userId: string, mediaItemId: string) {
           .eq('type', 'title_ranked')
           .order('created_at', { ascending: true }),
         // The reader's own collection row: their title review, and which watch it belongs to.
-        supabase
-          .from('user_media')
-          .select('note_watch_event_id, note, note_visibility, note_has_spoilers')
-          .eq('user_id', userId)
-          .eq('media_item_id', mediaItemId)
-          .limit(1),
+        readAnchor(`${anchorColumns}, private_memory`),
       ]);
 
+      const anchor = current.error?.code === '42703' ? await readAnchor(anchorColumns) : current;
+      const detailed = full.error?.code === '42703' ? await readEvents(mediaItemId, SHARE_COLUMNS) : full;
       const withDetails = missingDetails(detailed.error)
         ? await readEvents(mediaItemId, DETAIL_COLUMNS)
         : detailed;
@@ -196,9 +204,10 @@ export function useWatchHistory(userId: string, mediaItemId: string) {
             name: p.display_name || p.username,
             avatarUri: avatarUri(p.avatar_path),
           }));
-        if (row.note || companions.length) {
+        if (row.note || row.private_memory || companions.length) {
           details.set(row.id, {
             note: row.note ?? null,
+            ...(row.private_memory ? { memory: row.private_memory } : {}),
             companions,
             shared: row.note_visibility === 'public',
             spoilers: row.note_has_spoilers === true,
@@ -253,6 +262,7 @@ export function useWatchHistory(userId: string, mediaItemId: string) {
             ? {
                 watchEventId: review.note_watch_event_id,
                 text: review.note,
+                ...(review.private_memory ? { memory: review.private_memory } : {}),
                 visibility: review.note_visibility === 'public' ? 'public' : 'private',
                 spoilers: review.note_has_spoilers === true,
               }
