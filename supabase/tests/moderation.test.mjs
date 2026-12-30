@@ -629,6 +629,9 @@ describe('the guard is wired in, not merely present', () => {
     // read what was sent to them, and hiding a pending follow request from a
     // suspended account would leave it unanswerable if the suspension is lifted.
     'my_notifications',
+    // The caller's own notification resolves only to a still-visible feed post.
+    // Viewing its ID writes nothing. Commenting still goes through the write guard.
+    'watchlist_social_post',
     // 20260817001300. security invoker, so it can only ever return rows
     // title_recommendations_recipient already admits — which is the caller's own
     // delivered inbox. Suspension is about what an account may do to other people; it
@@ -868,6 +871,15 @@ describe('the guard is wired in, not merely present', () => {
     );
     return rows.map((r) => r.proname);
   };
+
+  it('keeps the watchlist notification lookup a stable SQL read', async () => {
+    const { rows } = await t.sql(`
+      select p.provolatile = 's' and l.lanname = 'sql' as read_only
+        from pg_proc p join pg_language l on l.oid = p.prolang
+       where p.oid = 'public.watchlist_social_post(uuid)'::regprocedure
+    `);
+    assert.deepEqual(rows, [{ read_only: true }]);
+  });
 
   it('has every client-callable function either guarded or declared read-only', async () => {
     assert.deepEqual(
