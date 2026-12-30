@@ -18,7 +18,8 @@ import {
   rememberToken,
 } from './push';
 import { recordNotificationOpen } from './open-telemetry';
-import { pushDestination } from './routing';
+import { hrefFor, pushDestination } from './routing';
+import { useWatchlistPost } from './use-watchlist-post';
 
 /**
  * The push lifecycle, as one hook mounted once under the auth provider.
@@ -55,6 +56,7 @@ export function usePush() {
   const userId = auth.status === 'ready' ? auth.userId : null;
   const queryClient = useQueryClient();
   const router = useRouter();
+  const watchlistPost = useWatchlistPost(userId);
 
   // ---------------------------------------------------------------------------
   // 1. Register, when there is already permission to
@@ -224,18 +226,23 @@ export function usePush() {
 
     const data = response.notification.request.content.data as Record<string, unknown> | null;
     Notifications.clearLastNotificationResponse();
-    // One resolution for both: where to go, and the kind of screen that is.
-    const { href, destination } = pushDestination(data);
-    // 20261028000100. The tap is recorded against its own notification, once, server-side
-    // — the only record that can say whether a push led anywhere. Never awaited.
-    recordNotificationOpen({
-      notificationId: data?.notificationId,
-      kind: data?.kind,
-      channel: 'push',
-      destination,
-    });
-    router.push(href);
-  }, [response, userId, router]);
+    const open = async () => {
+      const post = data?.kind === 'watchlist_social'
+        ? await watchlistPost(data.notificationId)
+        : null;
+      if (post === 'cancelled') return;
+      const fallback = pushDestination(data);
+      const href = post && hrefFor(post);
+      recordNotificationOpen({
+        notificationId: data?.notificationId,
+        kind: data?.kind,
+        channel: 'push',
+        destination: href ? 'activity' : fallback.destination,
+      });
+      router.push(href ?? fallback.href);
+    };
+    void open();
+  }, [response, userId, router, watchlistPost]);
 
   // ---------------------------------------------------------------------------
   // 5. Standing in for a scheduler

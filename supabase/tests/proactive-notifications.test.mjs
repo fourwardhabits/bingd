@@ -404,7 +404,7 @@ describe('the generation switch (seeded off)', () => {
     const f = await user('genonf');
     await friends(r, f);
     const m = await movie('Generation On');
-    await save(r, m);
+    await save(r, m, new Date().toISOString());
     await activity(f, m);
     assert.equal((await candidates(r, 'watchlist_social')).length, 1);
   });
@@ -866,7 +866,7 @@ describe('watchlist social: who qualifies (through the real trigger)', () => {
     const f = await user('soc1f');
     await friends(r, f);
     const m = await movie('Dune');
-    await save(r, m);
+    await save(r, m, new Date().toISOString());
 
     await activity(f, m, 'title_ranked');
 
@@ -889,7 +889,7 @@ describe('watchlist social: who qualifies (through the real trigger)', () => {
     await friends(r, a);
     await friends(r, b);
     const m = await movie('Arrival');
-    await save(r, m);
+    await save(r, m, new Date().toISOString());
 
     await activity(a, m, 'title_logged');
     await activity(b, m, 'title_ranked');
@@ -904,7 +904,7 @@ describe('watchlist social: who qualifies (through the real trigger)', () => {
     const a = await user('soc3a');
     await friends(r, a);
     const m = await movie('Heat');
-    await save(r, m);
+    await save(r, m, new Date().toISOString());
 
     await activity(a, m, 'title_logged');
     await activity(a, m, 'title_ranked');
@@ -925,7 +925,7 @@ describe('watchlist social: who qualifies (through the real trigger)', () => {
     await follow(r, oneWay); // r follows, not followed back
     const m = await movie('Ronin');
     const other = await movie('Unsaved');
-    await save(r, m);
+    await save(r, m, new Date().toISOString());
 
     await activity(oneWay, m);
     await activity(stranger, m);
@@ -942,7 +942,7 @@ describe('watchlist social: who qualifies (through the real trigger)', () => {
     const f = await user('soc5f');
     await friends(r, f);
     const m = await movie('Seen');
-    await save(r, m);
+    await save(r, m, new Date().toISOString());
     await markWatched(r, m);
     await activity(f, m);
     assert.equal((await candidates(r)).length, 0);
@@ -953,7 +953,7 @@ describe('watchlist social: who qualifies (through the real trigger)', () => {
     const f = await user('soc6f');
     await friends(r, f);
     const m = await movie('Sitting');
-    await save(r, m);
+    await save(r, m, new Date().toISOString());
 
     await activity(f, m, 'watchlist_added');
     await t.sql(
@@ -974,7 +974,7 @@ describe('watchlist social: who qualifies (through the real trigger)', () => {
     const f = await user('soc7f');
     await friends(r, f);
     const m = await movie('Imported');
-    await save(r, m);
+    await save(r, m, new Date().toISOString());
 
     await t.sql(`do $$ begin
       perform set_config('bingd.import_running', txid_current()::text, true);
@@ -993,7 +993,7 @@ describe('watchlist social: who qualifies (through the real trigger)', () => {
     const f = await user('soc8f');
     await friends(r, f);
     const m = await movie('Paused');
-    await save(r, m);
+    await save(r, m, new Date().toISOString());
     await setConfig('proactive.generation_enabled', false);
     const ev = await activity(f, m);
     assert.ok(ev);
@@ -1005,7 +1005,7 @@ describe('watchlist social: who qualifies (through the real trigger)', () => {
     const f = await user('soc9f');
     await friends(r, f);
     const m = await movie('Ranked For Real');
-    await save(r, m);
+    await save(r, m, new Date().toISOString());
     await t.actAs(f);
     try {
       await t.rankToCompletion(m, 'loved', (pivot, subject) => subject);
@@ -1173,7 +1173,7 @@ describe('watchlist social: the seven-day cluster', () => {
     const f = await user('deletedf');
     await friends(r, f);
     const m = await movie('Deleted');
-    await save(r, m);
+    await save(r, m, new Date().toISOString());
     const ev = await activity(f, m);
     assert.equal((await inbox(r)).filter((n) => n.kind === 'watchlist_social').length, 1);
     await t.sql(`delete from feed_events where id = $1`, [ev]);
@@ -1461,7 +1461,7 @@ describe('the resurfacing switch (operator-only, seeded off)', () => {
     const f = await user('resofff');
     await friends(r, f);
     const m = await movie('Social Still On');
-    await save(r, m);
+    await save(r, m, new Date().toISOString());
     const film = await armedFilm('Theatrical Still On');
     await save(r, film);
 

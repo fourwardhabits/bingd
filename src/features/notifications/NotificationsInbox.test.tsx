@@ -35,6 +35,7 @@ const mockCommentTable: { id: string; parent_id: string | null; author_id: strin
 jest.mock('@/lib/supabase', () => ({
   supabase: {
     rpc: (name: string) => {
+      if (name === 'watchlist_social_post') return Promise.resolve({ data: '11111111-1111-4111-8111-111111111111', error: null });
       if (name === 'my_notifications') {
         return Promise.resolve({ data: mockNotifications, error: null });
       }
@@ -325,10 +326,11 @@ describe('proactive rows', () => {
       ...overrides,
     });
 
-  it('names the friends in a cluster, counts the rest, and says why it is for the reader', async () => {
+  it('names the friends in a cluster, counts the rest, and opens the conversation', async () => {
     mockNotifications.length = 0;
     mockNotifications.push(
       proactiveRow({
+        id: '22222222-2222-4222-8222-222222222222',
         kind: 'watchlist_social',
         type: 'watchlist_social',
         cluster_count: 6,
@@ -341,12 +343,12 @@ describe('proactive rows', () => {
     );
     const view = await renderWithProviders(<NotificationsScreen />);
     await waitFor(() => expect(view.getByText('Ravi, Eric and 4 others')).toBeTruthy());
-    expect(view.getByText('On your Watchlist')).toBeTruthy();
-    const label = /Ravi, Eric and 4 others watched Dune\. On your Watchlist/;
+    expect(view.getByText('Ask what they thought')).toBeTruthy();
+    const label = /Ravi, Eric and 4 others watched Dune\. Ask what they thought/;
     expect(view.getByLabelText(label)).toBeTruthy();
 
     fireEvent.press(view.getByLabelText(label));
-    expect(mockPush).toHaveBeenCalledWith('/title/dune');
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/activity/11111111-1111-4111-8111-111111111111'));
   });
 
   it('draws a film opening with its date, read now', async () => {

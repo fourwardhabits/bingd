@@ -543,7 +543,7 @@ function proactiveContent(job: PushJob): PushContent | null {
     }
     case 'watchlist_social': {
       const who = watchersPhrase(facts.actor_names, facts.actor_count);
-      body = who ? `${who} watched it. It’s on your Watchlist.` : null;
+      body = who ? `${who} watched it. Ask what they thought.` : null;
       break;
     }
     case 'watchlist_resurface':

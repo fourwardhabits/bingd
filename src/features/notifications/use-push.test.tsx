@@ -15,6 +15,8 @@ import { usePush } from './use-push';
 
 let mockAuth: { status: string; userId?: string } = { status: 'signed-out' };
 const mockRouterPush = jest.fn();
+const mockPost = jest.fn();
+jest.mock('./use-watchlist-post', () => ({ useWatchlistPost: () => mockPost }));
 
 jest.mock('expo-notifications', () => ({
   __esModule: true,
@@ -182,6 +184,19 @@ describe('what it does', () => {
 describe('a tap', () => {
   const response = (data: Record<string, unknown>) => ({
     notification: { request: { content: { data } } },
+  });
+
+  it('opens the friend post from the notification, falling back to the saved title', async () => {
+    signedIn();
+    mockPost.mockResolvedValueOnce({ kind: 'activity', eventId: 'post' }).mockResolvedValueOnce(null);
+    const data = {kind:'watchlist_social',notificationId:'notice', mediaItemId:'film'};
+    notifications.useLastNotificationResponse.mockReturnValue(response(data));
+    const view = await renderHookWithProviders(() => usePush());
+    await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/activity/post'));
+    expect(mockPost).toHaveBeenCalledWith('notice');
+    notifications.useLastNotificationResponse.mockReturnValue(response({...data, notificationId:'old'}));
+    await view.rerender(undefined);
+    await waitFor(() => expect(mockRouterPush).toHaveBeenCalledWith('/title/film'));
   });
 
   it('routes to the destination the payload resolves to', async () => {

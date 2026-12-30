@@ -23,6 +23,7 @@ import { createTestDb } from './harness.mjs';
 
 /** Every function a client role may execute, and which roles may execute it. */
 const ALLOWED = {
+  'watchlist_social_post(uuid)': ['authenticated'],
   // Called from inside RLS policies, which are evaluated as the querying role, so
   // these grants are unavoidable. What matters is the *signature*: neither takes
   // an identity to check, so a caller can only ask about themselves or about a row

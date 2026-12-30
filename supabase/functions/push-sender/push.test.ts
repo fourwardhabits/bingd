@@ -940,9 +940,9 @@ Deno.test('theatrical: on or after the day there is nothing to say', () => {
 Deno.test('watchlist social: two names at most, counted as sent', () => {
   const say = (names: string[], count: number) =>
     contentFor(proactive('watchlist_social', { actor_names: names, actor_count: count }))?.body ?? null;
-  assertEquals(say(['Ravi', 'Eric'], 2), 'Ravi and Eric watched it. It’s on your Watchlist.');
-  assertEquals(say(['Ravi', 'Eric'], 3), 'Ravi, Eric and 1 other watched it. It’s on your Watchlist.');
-  assertEquals(say(['Ravi', 'Eric'], 6), 'Ravi, Eric and 4 others watched it. It’s on your Watchlist.');
+  assertEquals(say(['Ravi', 'Eric'], 2), 'Ravi and Eric watched it. Ask what they thought.');
+  assertEquals(say(['Ravi', 'Eric'], 3), 'Ravi, Eric and 1 other watched it. Ask what they thought.');
+  assertEquals(say(['Ravi', 'Eric'], 6), 'Ravi, Eric and 4 others watched it. Ask what they thought.');
   assertEquals(say(['Ravi'], 1), null, 'one friend is never a push');
 });
 

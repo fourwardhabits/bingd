@@ -8,6 +8,7 @@ import { AwardBadge } from '@/features/awards/AwardBadge';
 import { badgeFor } from '@/features/awards/badges';
 import { GOAL_LABEL, goalAchievement } from '@/features/goals/goals';
 import { recordNotificationOpen } from '@/features/notifications/open-telemetry';
+import { useWatchlistPost } from '@/features/notifications/use-watchlist-post';
 import { hintFor, hrefFor, targetFor } from '@/features/notifications/routing';
 import {
   availablePhrase,
@@ -253,6 +254,7 @@ export default function NotificationsScreen() {
   const profile = useCurrentProfile();
   const router = useRouter();
   const notifications = useNotifications(profile.id);
+  const watchlistPost = useWatchlistPost(profile.id);
   const markRead = useMarkNotificationsRead(profile.id);
   const { follow, respondToRequest, busy } = useSocialWrites(profile.id, 'notifications');
 
@@ -412,9 +414,11 @@ export default function NotificationsScreen() {
    * blocked, or made private. The resolver returns an ordered chain whose last link
    * always survives, so a tap can land on a useful parent but never on a blank screen.
    */
-  const openRow = (row: Notification) => {
+  const openRow = async (row: Notification) => {
     readOne(row);
-    const target = targetFor(row);
+    const post = row.kind === 'watchlist_social' ? await watchlistPost(row.id) : null;
+    if (post === 'cancelled') return;
+    const target = post ?? targetFor(row);
     const href = hrefFor(target);
 
     // Nothing survived. Say so rather than absorbing the tap: a press that does
@@ -582,7 +586,7 @@ export default function NotificationsScreen() {
                                 )
                               : row.kind === 'watchlist_social'
                                 ? // The people are the cluster, not an actor.
-                                  `${clusterPhrase(row.cluster) ?? 'Friends'} ${spokenSentence(sentence)}. On your Watchlist`
+                                  `${clusterPhrase(row.cluster) ?? 'Friends'} ${spokenSentence(sentence)}. Ask what they thought`
                                 : row.kind === 'theatrical_release'
                                   ? `${spokenSentence(sentence)}. On your Watchlist`
                                   : row.kind === 'season_premiere'
@@ -902,9 +906,8 @@ export default function NotificationsScreen() {
                             </Text>
                           ) : row.kind === 'watchlist_social' ||
                             row.kind === 'theatrical_release' ? (
-                            // Why this is for them: they saved it.
                             <Text variant="caption" tone="secondary" numberOfLines={1}>
-                              On your Watchlist
+                              {row.kind === 'watchlist_social' ? 'Ask what they thought' : 'On your Watchlist'}
                             </Text>
                           ) : row.kind === 'season_premiere' ? (
                             // When, rather than why: a season premiere is for a reader
