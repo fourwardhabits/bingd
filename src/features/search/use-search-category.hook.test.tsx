@@ -5,7 +5,8 @@ import type { ReactNode } from 'react';
 import { queryKeys } from '@/lib/query';
 
 import { categoryById, type SearchCategory } from './categories';
-import { useSearchCategory, type CategoryShelf } from './use-search-category';
+import { emptyFilters } from '../collection/filters';
+import { orderedShelf, useSearchCategory, type CategoryShelf } from './use-search-category';
 
 /**
  * L1c: a shelf never shows another viewer's or another shelf's titles while its own request
@@ -124,10 +125,6 @@ it('keeps its own shelf through a same-key refetch', async () => {
 });
 
 it('uses only the current viewer’s unfiltered movie recommendations, preserving editorial ties and fallbacks', () => {
-  const { orderedShelf } =
-    require('./use-search-category') as typeof import('./use-search-category');
-  const { emptyFilters } =
-    require('../collection/filters') as typeof import('../collection/filters');
   const client = new QueryClient();
   const items = ['a', 'b', 'c', 'd'].map((id) => ({
     id,
@@ -163,4 +160,25 @@ it('does not reuse cached posters after a curated category changes its picks', a
   const hook = await renderHook(() => useSearchCategory(category, 'first'), { wrapper });
   await waitFor(() => expect(mockHeld.length).toBeGreaterThan(0));
   expect(hook.result.current.data).toBeUndefined();
+});
+
+describe('curated catalogue coverage', () => {
+  it.each([14, 0])('uses the available %i titles without a connection error', async (count) => {
+    const category: SearchCategory = {
+      ...food,
+      rule: { kind: 'curated', titles: Array.from({ length: 16 }, (_, i) => ({
+        kind: 'movie' as const, tmdbId: i + 1, title: 'Title ' + i,
+      })) },
+    };
+    const { wrapper } = setup({ category, viewer: 'first' });
+    const hook = await renderHook(() => useSearchCategory(category, 'first'), { wrapper });
+    await waitFor(() => expect(mockHeld.length).toBe(1));
+    await act(async () => mockHeld[0]!.resolve(Array.from({ length: count }, (_, i) => ({
+      kind: 'movie', tmdb_id: i + 1, id: String(i), title: 'Title ' + i,
+      release_date: null, poster_path: '/poster.jpg',
+    }))));
+    await waitFor(() => expect(hook.result.current.isSuccess).toBe(true));
+    expect(hook.result.current.data?.items).toHaveLength(count);
+    expect(hook.result.current.data?.empty).toBe(count === 0);
+  });
 });

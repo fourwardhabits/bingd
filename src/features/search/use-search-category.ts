@@ -395,9 +395,9 @@ export function useSearchCategory(
         ? (await client.fetchQuery({ queryKey: ['search-discovery-v2', viewerId, '15-21'], queryFn: readDiscovery, staleTime: Infinity }))[rule.id] ?? []
         : await readCategory(rule, viewerId);
       if (HONEY && rule.kind === 'curated') {
-        const available = items.filter(t => t.posterPath);
-        if (available.length < 15) throw new Error('Incomplete editorial shelf');
-        return { items: available.slice(0, 21), empty: false };
+        // The 15-title editorial goal must not turn missing titles into network failures.
+        const available = items.filter((item) => item.posterPath).slice(0, 21);
+        return { items: available, empty: available.length === 0 };
       }
       return { items, empty: items.length === 0 };
     },

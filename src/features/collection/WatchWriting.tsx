@@ -156,57 +156,72 @@ export function WatchWriting({
                 {count}/{maxLength}
               </Text>
             )}
-            {review && (
-              <Pressable
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: draft.spoilers }}
-                accessibilityLabel="Contains spoilers"
-                onPress={() => setDraft({ ...draft, spoilers: !draft.spoilers })}
-                style={({ pressed }) => ({
-                  alignSelf: 'flex-start',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 9,
-                  borderRadius: 10,
-                  borderWidth: 1,
-                  borderColor: theme.semantic.action,
-                  minHeight: 44,
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                  opacity: pressed ? 0.7 : 1,
-                })}
-              >
-                <View
-                  style={{
-                    width: 19,
-                    height: 19,
-                    borderRadius: 5,
-                    borderWidth: 1.5,
-                    borderColor: theme.semantic.action,
-                    backgroundColor: draft.spoilers ? theme.semantic.action : 'transparent',
-                    justifyContent: 'center',
+            <View
+              testID="writing-actions"
+              style={review ? { flexDirection: 'row', flexWrap: 'wrap', gap: 10 } : undefined}
+            >
+              {review && (
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: draft.spoilers }}
+                  accessibilityLabel="Contains spoilers"
+                  onPress={() => setDraft({ ...draft, spoilers: !draft.spoilers })}
+                  style={({ pressed }) => ({
+                    maxWidth: '100%',
+                    flexDirection: 'row',
                     alignItems: 'center',
-                  }}
+                    gap: 9,
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: theme.semantic.action,
+                    minHeight: theme.layout.buttonMinHeight,
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    opacity: pressed ? 0.7 : 1,
+                  })}
                 >
-                  {draft.spoilers && (
-                    <Text
-                      style={{ color: theme.surface.base, fontSize: 14, lineHeight: 16 }}
-                      allowFontScaling={false}
-                    >
-                      ✓
-                    </Text>
-                  )}
-                </View>
-                <Text variant="headline" tone="action" style={{ flexShrink: 1 }}>
-                  Contains spoilers
-                </Text>
-              </Pressable>
-            )}
-            <Button
-              label={review ? 'Save review' : 'Save private note'}
-              onPress={save}
-              disabled={overflow || !!disabledReason || (!written && !draft.note.trim())}
-            />
+                  <View
+                    style={{
+                      width: 19,
+                      height: 19,
+                      borderRadius: 5,
+                      borderWidth: 1.5,
+                      borderColor: theme.semantic.action,
+                      backgroundColor: draft.spoilers ? theme.semantic.action : 'transparent',
+                      justifyContent: 'center',
+                      alignItems: 'center',
+                    }}
+                  >
+                    {draft.spoilers && (
+                      <Text
+                        style={{ color: theme.surface.base, fontSize: 14, lineHeight: 16 }}
+                        allowFontScaling={false}
+                      >
+                        ✓
+                      </Text>
+                    )}
+                  </View>
+                  <Text
+                    variant="headline"
+                    tone="action"
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.85}
+                    style={{ flexShrink: 1 }}
+                  >
+                    Spoilers
+                  </Text>
+                </Pressable>
+              )}
+              <Button
+                stretch={review}
+                fit={review}
+                inset={review ? 'snug' : 'standard'}
+                label={review ? 'Save review' : 'Save private note'}
+                onPress={save}
+                disabled={overflow || !!disabledReason || (!written && !draft.note.trim())}
+              />
+            </View>
           </ScrollView>
         </Sheet>
       )}

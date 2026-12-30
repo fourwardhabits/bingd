@@ -619,78 +619,80 @@ export default function NotificationsScreen() {
                         onPress={() => openRow(row)}
                         style={({ pressed }) => [styles.row, pressed && styles.pressed]}
                       >
-                        {/* The award's own badge where every other row has a face —
-                            nobody did this to the reader, and an empty avatar chip
-                            says "somebody unnameable" rather than "your award". */}
-                        {IMPORT_KINDS.has(row.kind) ? (
-                          // The import's own mark. Nobody did this to the reader; they
-                          // started it, so the row carries the thing rather than a face.
-                          <View style={styles.goalMark}>
-                            <Ionicons
-                              name={
-                                row.kind === 'import_failed'
-                                  ? 'alert-circle-outline'
-                                  : 'download-outline'
-                              }
-                              size={theme.layout.icon.md}
-                              color={
-                                row.kind === 'import_failed'
-                                  ? theme.text.secondary
-                                  : theme.semantic.action
-                              }
+                        <View style={styles.rowMark} testID="notification-mark">
+                          {/* The award's own badge where every other row has a face —
+                              nobody did this to the reader, and an empty avatar chip
+                              says "somebody unnameable" rather than "your award". */}
+                          {IMPORT_KINDS.has(row.kind) ? (
+                            // The import's own mark. Nobody did this to the reader; they
+                            // started it, so the row carries the thing rather than a face.
+                            <View style={styles.goalMark}>
+                              <Ionicons
+                                name={
+                                  row.kind === 'import_failed'
+                                    ? 'alert-circle-outline'
+                                    : 'download-outline'
+                                }
+                                size={theme.layout.icon.md}
+                                color={
+                                  row.kind === 'import_failed'
+                                    ? theme.text.secondary
+                                    : theme.semantic.action
+                                }
+                              />
+                            </View>
+                          ) : row.kind === 'goal_completed' ? (
+                            // The same flag the feed row leads with, at avatar size. An
+                            // empty avatar chip would say "somebody unnameable" where the
+                            // truth is that nobody did this to them.
+                            <View style={styles.goalMark}>
+                              <Ionicons
+                                name="flag"
+                                size={theme.layout.icon.md}
+                                color={theme.semantic.action}
+                              />
+                            </View>
+                          ) : row.kind === 'award_earned' && row.award ? (
+                            <AwardBadge
+                              badge={badgeFor(row.award.key, row.award.tierKey)}
+                              earned
+                              size={theme.layout.avatar.sm}
                             />
-                          </View>
-                        ) : row.kind === 'goal_completed' ? (
-                          // The same flag the feed row leads with, at avatar size. An
-                          // empty avatar chip would say "somebody unnameable" where the
-                          // truth is that nobody did this to them.
-                          <View style={styles.goalMark}>
-                            <Ionicons
-                              name="flag"
-                              size={theme.layout.icon.md}
-                              color={theme.semantic.action}
+                          ) : row.kind === 'watchlist_social' ? (
+                            // The first friend's face: the row is about people, and the one
+                            // who started it is who the reader most likely recognises.
+                            <Avatar
+                              size="sm"
+                              uri={row.cluster?.actors[0]?.avatarUri ?? null}
+                              name={row.cluster?.actors[0]?.name ?? ''}
                             />
-                          </View>
-                        ) : row.kind === 'award_earned' && row.award ? (
-                          <AwardBadge
-                            badge={badgeFor(row.award.key, row.award.tierKey)}
-                            earned
-                            size={theme.layout.avatar.sm}
-                          />
-                        ) : row.kind === 'watchlist_social' ? (
-                          // The first friend's face: the row is about people, and the one
-                          // who started it is who the reader most likely recognises.
-                          <Avatar
-                            size="sm"
-                            uri={row.cluster?.actors[0]?.avatarUri ?? null}
-                            name={row.cluster?.actors[0]?.name ?? ''}
-                          />
-                        ) : row.kind === 'theatrical_release' ? (
-                          // About a film, not a person: the film's mark, not an empty face.
-                          <View style={styles.goalMark}>
-                            <Ionicons
-                              name="film-outline"
-                              size={theme.layout.icon.md}
-                              color={theme.semantic.action}
+                          ) : row.kind === 'theatrical_release' ? (
+                            // About a film, not a person: the film's mark, not an empty face.
+                            <View style={styles.goalMark}>
+                              <Ionicons
+                                name="film-outline"
+                                size={theme.layout.icon.md}
+                                color={theme.semantic.action}
+                              />
+                            </View>
+                          ) : row.kind === 'season_premiere' ? (
+                            // The same, for a season: the show's mark, not an empty face.
+                            <View style={styles.goalMark}>
+                              <Ionicons
+                                name="tv-outline"
+                                size={theme.layout.icon.md}
+                                color={theme.semantic.action}
+                              />
+                            </View>
+                          ) : (
+                            <Avatar
+                              size="sm"
+                              uri={row.actorAvatarUri}
+                              name={row.actorName ?? ''}
                             />
-                          </View>
-                        ) : row.kind === 'season_premiere' ? (
-                          // The same, for a season: the show's mark, not an empty face.
-                          <View style={styles.goalMark}>
-                            <Ionicons
-                              name="tv-outline"
-                              size={theme.layout.icon.md}
-                              color={theme.semantic.action}
-                            />
-                          </View>
-                        ) : (
-                          <Avatar
-                            size="sm"
-                            uri={row.actorAvatarUri}
-                            name={row.actorName ?? ''}
-                          />
-                        )}
-                        <View style={styles.rowCopy}>
+                          )}
+                        </View>
+                        <View style={styles.rowCopy} testID="notification-copy">
                           {/* The welcome is the one row whose sentence does not begin
                             with the actor. It is the first thing a new account ever
                             sees, so it greets before it reports, and the inviter's
@@ -1123,9 +1125,7 @@ const useStyles = createThemedStyles((theme) => ({
     height: 8,
     borderRadius: theme.radius.full,
     backgroundColor: theme.semantic.action,
-    // Honey rows are top-aligned, so the dot is centred on the avatar and the event's first
-    // line rather than left at the top of the row (§65.2 #07, J).
-    ...(HONEY ? { marginTop: (theme.layout.avatar.sm - 8) / 2 } : null),
+    ...(HONEY ? { marginTop: (theme.typography.callout.lineHeight - 8) / 2 } : null),
   },
   section: { paddingTop: theme.space[4], gap: theme.space[1] },
   /**
@@ -1189,17 +1189,16 @@ const useStyles = createThemedStyles((theme) => ({
     paddingHorizontal: theme.layout.gutter,
     paddingVertical: theme.space[2],
   },
-  rowCopy: HONEY
-    ? {
-        flex: 1,
-        gap: 2,
-        // The first line centred on the 'sm' mark, as a one-line row always was.
-        paddingTop: Math.max(
-          0,
-          (theme.layout.avatar.sm - theme.typography.callout.lineHeight) / 2,
-        ),
-        marginBottom: theme.space[1],
-      }
-    : { flex: 1, gap: 2 },
+  // Match the picture to the top of the first line's letters, including wrapped events.
+  rowMark: {
+    marginTop: HONEY
+      ? Math.max(0, Math.round((theme.typography.callout.lineHeight - theme.typography.callout.fontSize) / 2))
+      : 0,
+  },
+  rowCopy: {
+    flex: 1,
+    gap: 2,
+    ...(HONEY ? { marginBottom: theme.space[1] } : null),
+  },
   pressed: { opacity: 0.7 },
 }));

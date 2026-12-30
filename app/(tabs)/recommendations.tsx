@@ -18,6 +18,7 @@ import { useLoggedCollection, useWatchlist } from '@/features/collection/use-col
 import { useMyScores, type MyScore } from '@/features/collection/use-score';
 import { mustReconcile, newOperationId, setWatchlist } from '@/features/collection/writes';
 import { headlineFor, SLATE_SIZE } from '@/features/recommendations/rank';
+import { chooseFeature, rememberFeature } from '@/features/recommendations/featured-rotation';
 import { LeadTitle } from '@/features/recommendations/LeadTitle';
 import { languageName } from '@/lib/language';
 import { HONEY } from '@/ui/tokens/wine';
@@ -203,6 +204,12 @@ export default function RecommendationsScreen() {
    * extension granted for one narrow filter is not spent silently on the next broad one.
    */
   const [topRatedBudget, setTopRatedBudget] = useState(TOP_RATED_FILTER_PAGES);
+  // Only pulling to refresh adds a title to the viewer's per-medium feature history.
+  const [features, setFeatures] = useState<{ viewer: string; movies: string[]; tv: string[] }>(
+    () => ({ viewer: profile.id, movies: [], tv: [] }),
+  );
+  const history = features.viewer === profile.id ? features[medium] : [];
+
   /** The first chip. Not a tab: see the header. Never on while Top Rated is. */
   const [sentOnly, setSentOnly] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -462,7 +469,7 @@ export default function RecommendationsScreen() {
         return;
       }
       wallScroller.current?.scrollTo({ y: 0, animated: true });
-    }, [profile.id, medium, sentOnly, topMedium, groupPicking, reviewingRequests, closeGroupPicks]),
+    }, [profile.id, medium, sentOnly, topMedium, groupPicking, reviewingRequests, setReviewingRequests, closeGroupPicks]),
   );
 
   /** Whether the wall is the community's order rather than this reader's slate. */
@@ -797,6 +804,14 @@ export default function RecommendationsScreen() {
       void topRated.refetch();
       return;
     }
+    if (leadTile) {
+      setFeatures((previous) => {
+        const scoped = previous.viewer === profile.id
+          ? previous
+          : { viewer: profile.id, movies: [], tv: [] };
+        return { ...scoped, [medium]: rememberFeature(scoped[medium], leadTile.id) };
+      });
+    }
     refreshRecommendations();
     resetPages();
   };
@@ -918,20 +933,18 @@ export default function RecommendationsScreen() {
     // chipped onto a poster.
     ...(onTopRated ? ownScore(myScores.data?.get(item.mediaItemId)) : null),
   }));
-  /**
-   * **The lead recommendation** (§65.2 #06, new layout only). Recommended's first tile, drawn
-   * above the wall with its reason, Save and Not for me; the wall below starts at the second,
-   * so no title is on screen twice and paging still counts the whole slate. Top Rated and
-   * Sent to You have no lead: one is the community's order, the other a list of people.
-   */
-  const leadTile = HONEY && !onTopRated && wallTiles.length > 1 ? wallTiles[0]! : null;
+  // Keep the same slate, explanation, and pagination when another title takes the lead.
+  const leadIndex = HONEY && !onTopRated && wallTiles.length > 1
+    ? chooseFeature(wallTiles, history, SLATE_SIZE)
+    : -1;
+  const leadTile = wallTiles[leadIndex] ?? null;
   const leadItem = leadTile ? slateItems.find((item) => item.mediaItemId === leadTile.id) : undefined;
   const leadTaste = slate.data?.taste;
   const leadReason =
     leadItem && leadTaste
       ? headlineFor(leadItem.explanation, leadTaste, (code) => languageName(code) ?? code)
       : null;
-  const gridTiles = leadTile ? wallTiles.slice(1) : wallTiles;
+  const gridTiles = leadTile ? wallTiles.filter((tile) => tile.id !== leadTile.id) : wallTiles;
   const openTile = (tile: PosterTile) => router.push(`/title/${tile.id}`);
   const toggleSaveTile = (tile: PosterTile) => {
     const item = items.find((candidate) => candidate.mediaItemId === tile.id);

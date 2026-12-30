@@ -220,7 +220,7 @@ describe('the row geometry', () => {
     );
   });
 
-  it('centres the unread dot and the first line of the event on the avatar', async () => {
+  it('aligns pictures and the unread dot with the first line', async () => {
     const view = await open();
     const dot = StyleSheet.flatten(
       view.getByTestId('unread-dot', { includeHiddenElements: true }).props.style,
@@ -229,20 +229,20 @@ describe('the row geometry', () => {
       dot &&
         view.getByTestId('unread-dot', { includeHiddenElements: true }).parent?.props?.style,
     ) as ViewStyle;
-    const avatarCentre = theme.layout.avatar.sm / 2;
     if (HONEY) {
       expect(row.alignItems).toBe('flex-start');
-      expect(Number(dot.marginTop) + Number(dot.height) / 2).toBe(avatarCentre);
-      // The event's first line: the copy column's top padding plus half a callout line.
-      // The copy column is the nearest ancestor of the sentence that sets a top padding.
-      let node = view.getByText(/started following you/).parent;
-      while (node && StyleSheet.flatten(node.props?.style)?.paddingTop === undefined) {
-        node = node.parent;
+      const { lineHeight, fontSize } = theme.typography.callout;
+      expect(Number(dot.marginTop) + Number(dot.height) / 2).toBe(lineHeight / 2);
+      const opts = { includeHiddenElements: true };
+      const marks = view.getAllByTestId('notification-mark', opts);
+      const copies = view.getAllByTestId('notification-copy', opts);
+      expect(marks.length).toBe(copies.length);
+      for (const mark of marks) {
+        expect(StyleSheet.flatten(mark.props.style).marginTop).toBe(Math.round((lineHeight - fontSize) / 2));
       }
-      const copy = StyleSheet.flatten(node?.props?.style) as ViewStyle;
-      expect(Number(copy.paddingTop) + theme.typography.callout.lineHeight / 2).toBe(
-        avatarCentre,
-      );
+      for (const copy of copies) {
+        expect(StyleSheet.flatten(copy.props.style).paddingTop ?? 0).toBe(0);
+      }
     } else {
       // The minimal layout centres the whole row, which centres the dot with it.
       expect(row.alignItems).toBe('center');

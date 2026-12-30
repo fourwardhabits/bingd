@@ -350,6 +350,20 @@ describe('the lead recommendation (new layout)', () => {
     expect(view.getByLabelText(/^The Third Pick, 2019/)).toBeTruthy();
   });
 
+  it('rotates the actual feature on pull even when the ranked slate repeats', async () => {
+    const view = await open();
+    for (const title of ['The Second Pick', 'The Third Pick', 'A Personal Pick']) {
+      const owner = view.root!.queryAll(
+        (node) => node.props.refreshControl?.props?.testID === 'for-you-refresh',
+      )[0]!;
+      await act(async () => { owner.props.refreshControl.props.onRefresh(); });
+      expect(within(view.getByTestId('for-you-lead')).getByText(title)).toBeTruthy();
+      for (const item of mockSlateItems) {
+        expect(view.getAllByLabelText(new RegExp('^' + item.title))).toHaveLength(1);
+      }
+    }
+  });
+
   it('opens the title, saves it and dismisses it with the wall’s own handlers', async () => {
     const view = await open();
     const lead = await view.findByTestId('for-you-lead');

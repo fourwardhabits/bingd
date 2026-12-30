@@ -1,4 +1,4 @@
-import { View } from 'react-native';
+import { Text as NativeText, View } from 'react-native';
 
 import { Text } from '@/ui/components';
 import { createThemedStyles } from '@/ui/tokens';
@@ -33,9 +33,9 @@ export function StreakCelebrationCard({ weeks }: StreakCelebrationCardProps) {
       accessibilityRole="text"
       accessibilityLabel={`A ${weeks} week streak. You ranked something this week.`}
     >
-      <Text variant="title1" allowFontScaling={false} style={styles.flame}>
+      <NativeText testID="streak-flame" allowFontScaling={false} style={styles.flame}>
         🔥
-      </Text>
+      </NativeText>
       <Text variant="label" tone="secondary">
         STREAK CONTINUED
       </Text>
@@ -64,7 +64,7 @@ const useStyles = createThemedStyles((theme) => ({
     backgroundColor: theme.surface.base,
     ...theme.elevation.e2,
   },
-  // Sized to sit where an award's badge sits, so the two cards are the same shape.
-  flame: { fontSize: 56, lineHeight: 64, marginBottom: theme.space[2] },
+  // Use the OS emoji font and its natural line metrics to avoid clipping Android descenders.
+  flame: { fontSize: 56, includeFontPadding: true, paddingVertical: 4, textAlign: 'center' },
   centred: { textAlign: 'center' },
 }));
