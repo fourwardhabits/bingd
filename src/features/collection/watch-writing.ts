@@ -29,9 +29,19 @@ export function destination(saved: Writing, target: NoteVisibility): Writing {
 export function withEdit(saved: Writing, draft: Writing): Writing {
   const review = draft.visibility === 'public' ? draft : destination(saved, 'public');
   const personal = draft.visibility === 'private' ? draft : destination(saved, 'private');
-  if (!review.note.trim())
-    return { note: personal.note.trim(), visibility: 'private', spoilers: false, memory: '' };
-  return { ...review, note: review.note.trim(), memory: personal.note.trim() };
+  // Omit the extra key on a single entry. An explicit empty string is
+  // needed only when clearing a previously saved second field.
+  const publicText = review.note.trim();
+  const privateText = personal.note.trim();
+  const clear = saved.memory ? { memory: '' } : {};
+  if (!publicText)
+    return { note: privateText, visibility: 'private', spoilers: false, ...clear };
+  return {
+    note: publicText,
+    visibility: 'public',
+    spoilers: review.spoilers,
+    ...(privateText ? { memory: privateText } : clear),
+  };
 }
 
 export type PairChange = { before: Writing; after: Writing };
