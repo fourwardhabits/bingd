@@ -382,6 +382,33 @@ describe('the visitor header', () => {
     expect(measure.props.importantForAccessibility).toBe('no-hide-descendants');
     expect(view.getAllByLabelText(line.label)).toHaveLength(1);
   });
+
+  /**
+   * `aria-hidden` silences a screen reader and `pointerEvents` a finger, but neither stops a
+   * keyboard: the Match line is a `Pressable`, and a copy of it would be a tab stop on the
+   * web and a focus target for a hardware keyboard (2026-12-31 review). The copy draws the
+   * same words with nothing to focus or press.
+   */
+  it('keeps the measuring copies out of reach of a keyboard', async () => {
+    const view = await renderWithProviders(visitor({ socialLinks: two }));
+
+    const measure = view.getByTestId('profile-identity-measure', hidden);
+    expect(within(measure).getByText(line.label, hidden)).toBeTruthy();
+    const nodes: (typeof measure)[] = [];
+    const walk = (node: typeof measure) => {
+      nodes.push(node);
+      for (const child of node.children) if (typeof child !== 'string') walk(child);
+    };
+    walk(measure);
+    for (const node of nodes) {
+      expect(node.props.accessibilityRole).toBeUndefined();
+      expect(node.props.onPress ?? node.props.onClick ?? node.props.onResponderRelease).toBeUndefined();
+      expect(node.props.focusable).not.toBe(true);
+      expect(node.props.accessible).not.toBe(true);
+    }
+    // The real line is still the one control.
+    expect(view.getByRole('button', { name: line.label })).toBeTruthy();
+  });
 });
 
 describe('visitorIdentityLayout', () => {

@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Sheet, Text } from '@/ui/components';
 import { theme } from '@/ui/tokens';
 
+import { useIsMeasuringCopy } from './measuring-copy';
 import type { TasteMatchLine } from './use-taste-match';
 
 export type MatchExplainerProps = {
@@ -107,6 +108,17 @@ export function MatchLine({
   onPress: () => void;
   wrap?: boolean;
 }) {
+  // In the header's measuring copy: the same text in a plain box, never a second button.
+  const measuring = useIsMeasuringCopy();
+  if (measuring) {
+    return (
+      <View>
+        <Text variant="footnote" numberOfLines={wrap ? undefined : 1}>
+          {line.label}
+        </Text>
+      </View>
+    );
+  }
   return (
     <Pressable
       accessibilityRole="button"

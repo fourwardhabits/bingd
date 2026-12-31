@@ -6,6 +6,7 @@ import { createThemedStyles, useTheme } from '@/ui/tokens';
 import { drawnSize, longestWordFits } from '@/ui/reflow';
 import { HONEY } from '@/ui/tokens/wine';
 
+import { MeasuringCopy } from './measuring-copy';
 import { SocialLinkRow } from './SocialLinkRow';
 import { configuredSocialLinks, type ProfileSocialLinks } from './social-links';
 
@@ -337,7 +338,9 @@ export function ProfileIdentity({
               onLayout={measure('match')}
               testID="profile-measure-match"
             >
-              {match}
+              {/* A copy to measure, not a second Match control: nothing in it can take
+                  a press or keyboard focus (`measuring-copy.ts`). */}
+              <MeasuringCopy.Provider value>{match}</MeasuringCopy.Provider>
             </View>
           ) : null}
         </View>
