@@ -113,7 +113,7 @@ const calls = (name: string) =>
 
 const openChooser = async () => {
   const view = await renderWithProviders(<ImportScreen surface="settings" chooser />);
-  await waitFor(() => expect(view.getByText('Add more to your collection')).toBeTruthy());
+  await waitFor(() => expect(view.getByText('Import your watch history')).toBeTruthy());
   return view;
 };
 
@@ -127,7 +127,7 @@ const openImdb = async () => {
 describe('the choice of service', () => {
   it('says the founder’s words and offers exactly Letterboxd and IMDb, with their marks', async () => {
     const view = await openChooser();
-    expect(view.getByText('Tap titles you’ve seen or import your watch history.')).toBeTruthy();
+    expect(view.getByText('Choose where to import from.')).toBeTruthy();
     expect(view.getByRole('button', { name: /^Letterboxd\./ })).toBeTruthy();
     expect(view.getByRole('button', { name: /^IMDb\./ })).toBeTruthy();
     expect(view.getByTestId('logo-letterboxd', { includeHiddenElements: true })).toBeTruthy();
@@ -172,7 +172,7 @@ describe('the choice of service', () => {
   it('no longer offers a way back to the choice from a service page', async () => {
     const view = await openImdb();
     expect(view.queryByRole('button', { name: 'Choose a different service' })).toBeNull();
-    expect(view.queryByText('Add more to your collection')).toBeNull();
+    expect(view.queryByText('Import your watch history')).toBeNull();
   });
 
   it('shows an import already running instead of the choice', async () => {
@@ -182,7 +182,7 @@ describe('the choice of service', () => {
     };
     const view = await renderWithProviders(<ImportScreen surface="settings" chooser />);
     await waitFor(() => expect(view.getByText('Importing your IMDb history')).toBeTruthy());
-    expect(view.queryByText('Add more to your collection')).toBeNull();
+    expect(view.queryByText('Import your watch history')).toBeNull();
     // The lookup asks for the job's provider, so its words can be the right ones.
     expect(mockSelected.some((columns) => columns.includes('provider'))).toBe(true);
     // Nobody chose, so the open is counted on the running job, with its provider.
@@ -426,6 +426,25 @@ describe('the IMDb summary', () => {
    * made the recognised kinds notes, *Couldn't match* the expandable *Unmatched*, and
    * `failed` a warning note that is never folded into a row.
    */
+  it('returns to both providers when reopened after Done and clears visit counts only on ranking', async () => {
+    finished({ watched: 5 });
+    const onBeforeRank = jest.fn();
+    const summary = () => renderWithProviders(
+      <ImportScreen surface="settings" chooser jobId={JOB} onBeforeRank={onBeforeRank} />,
+    );
+    const v = await summary();
+    await fireEvent.press(await v.findByRole('button', { name: 'Done' }));
+    expect(onBeforeRank).not.toHaveBeenCalled();
+    await v.unmount();
+    const chooser = await openChooser();
+    expect(chooser.getByTestId('choose-letterboxd')).toBeTruthy();
+    expect(chooser.getByTestId('choose-imdb')).toBeTruthy();
+    await chooser.unmount();
+    const again = await summary();
+    await fireEvent.press(await again.findByRole('button', { name: 'Start ranking' }));
+    expect(onBeforeRank).toHaveBeenCalledTimes(1);
+  });
+
   it('reports one card, with the recognised kinds and failures as notes', async () => {
     finished({
       watched: 640,
@@ -465,35 +484,10 @@ describe('the IMDb summary', () => {
       ),
     ).toBeTruthy();
     expect(view.getByText(/1 title couldn’t be saved/)).toBeTruthy();
-    expect(view.getByRole('button', { name: 'Rank titles' })).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Start ranking' })).toBeTruthy();
     expect(view.getByRole('button', { name: 'Done' })).toBeTruthy();
-    // Codex review (#289): a summary on screen is a way back to a fresh import.
-    expect(view.getByRole('button', { name: 'Import another file' })).toBeTruthy();
-  });
-
-  /**
-   * **Codex review, #289.** *Done* and *Rank titles* only navigate, so a reader on a finished
-   * summary (opened by its notification, or finished in front of them) needs a way to start
-   * another import, of another file or from the other service. *Import another file* is the
-   * existing `reset`: the job leaves the screen and the choice of service is back. Was:
-   * reached through the 24-hour restore, which QA 11-14 §6 removed.
-   */
-  it('lets a reader on a finished import start a fresh one', async () => {
-    finished({ watched: 5 });
-    const view = await renderWithProviders(
-      <ImportScreen surface="settings" chooser jobId={JOB} />,
-    );
-    await waitFor(() => expect(view.getByText('Import complete')).toBeTruthy());
-
-    await fireEvent.press(view.getByRole('button', { name: 'Import another file' }));
-
-    await waitFor(() => expect(view.getByText('Add more to your collection')).toBeTruthy());
-    expect(view.queryByText(/added to bingd\./)).toBeNull();
-    // The existing reset, which on a finished job is answered `running` and deletes nothing.
-    expect(calls('import_discard')).toEqual([{ p_job_id: JOB }]);
-    // And the other service is one tap away.
-    await fireEvent.press(view.getByTestId('choose-letterboxd'));
-    await waitFor(() => expect(view.queryByText('Add more to your collection')).toBeNull());
+    expect(view.queryByRole('button', { name: 'Import another file' })).toBeNull();
+    expect(calls('import_discard')).toEqual([]);
   });
 
   it('says already here when a re-import changed nothing, and still offers ranking', async () => {
@@ -509,8 +503,8 @@ describe('the IMDb summary', () => {
     expect(view.getByLabelText('Newly imported, 0')).toBeTruthy();
     expect(view.queryByText('Unmatched')).toBeNull();
     // The 640 are the import's and still unranked, so ranking them is still the way on
-    // (IMP1113-UI: *Rank titles* is offered whenever the import owns unranked titles).
-    expect(view.getByRole('button', { name: 'Rank titles' })).toBeTruthy();
+    // (IMP1113-UI: *Start ranking* is offered whenever the import owns unranked titles).
+    expect(view.getByRole('button', { name: 'Start ranking' })).toBeTruthy();
   });
 
   it('says nothing new came in when nothing matched and nothing was already here', async () => {
@@ -532,7 +526,7 @@ describe('the IMDb summary', () => {
     expect(view.getByRole('button', { name: 'Unmatched, 4 titles' })).toBeTruthy();
     expect(view.getByText(/We found 2 TV shows from your file in bingd/)).toBeTruthy();
     expect(view.getByText(/1 TV episode didn’t come in/)).toBeTruthy();
-    expect(view.queryByRole('button', { name: 'Rank titles' })).toBeNull();
+    expect(view.queryByRole('button', { name: 'Start ranking' })).toBeNull();
     expect(view.getByRole('button', { name: 'Done' })).toBeTruthy();
   });
 
@@ -547,7 +541,7 @@ describe('the IMDb summary', () => {
       ).toBeTruthy(),
     );
     expect(view.getByLabelText('Already in bingd, 5')).toBeTruthy();
-    expect(view.queryByRole('button', { name: 'Rank titles' })).toBeNull();
+    expect(view.queryByRole('button', { name: 'Start ranking' })).toBeNull();
   });
 });
 

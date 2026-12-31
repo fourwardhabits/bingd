@@ -1,3 +1,4 @@
+import { CollectionMenu } from '@/features/import/CollectionMenu';
 import { editorial } from '@/ui/tokens/color';
 import { useIsFocused, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -129,21 +130,16 @@ function Returning({ userId, pendingLink }: { userId: string; pendingLink: boole
               What’s new
             </Text>
             <Text variant="title1" accessibilityRole="header">
-              Add movies and TV shows you’ve seen
+              Build your collection faster
             </Text>
-            <Text>
-              Tap posters to build your collection. Rank your picks whenever you’re ready.
-            </Text>
+            <Text>Tap movies and shows you’ve already seen. Rank them whenever you’re ready.</Text>
+            <CollectionMenu open={(href) => {
+              setShow(false);
+              router.push(href);
+            }} />
             <Text variant="footnote" tone="secondary">
-              Settings → Manage Collection
+              Available anytime in Settings → Manage collection.
             </Text>
-            <Button
-              label="Try Quick Add"
-              onPress={() => {
-                setShow(false);
-                router.push('/settings/import');
-              }}
-            />
             <Button label="Got it" kind="secondary" onPress={() => setShow(false)} />
           </ScrollView>
         </View>

@@ -1,6 +1,6 @@
 import { editorial } from '@/ui/tokens/color';
 import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
-import { Alert, Dimensions, StyleSheet } from 'react-native';
+import { Dimensions, StyleSheet } from 'react-native';
 
 import { hitRect, parentView, type Host } from '@/test-utils/hit-rect';
 import { renderWithProviders } from '@/test-utils/render';
@@ -1268,17 +1268,10 @@ describe('the backlog and Refine cards', () => {
   });
 
   const hideReminder = async (v: View, choice: 'Not now' | 'Don’t show again' | 'Cancel') => {
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-    try {
-      await fireEvent.press(await v.findByRole('button', { name: 'Hide ranking reminder' }));
-      const [, message, buttons] = alert.mock.calls[0]!;
-      expect(message).toContain('Unranked');
-      const button = buttons?.find((b) => b.text === choice);
-      expect(button).toBeDefined();
-      await act(async () => { button?.onPress?.(); });
-    } finally {
-      alert.mockRestore();
-    }
+    await fireEvent.press(await v.findByRole('button', { name: 'Hide ranking reminder' }));
+    expect(await v.findByText(/You can always.*Unranked/)).toBeTruthy();
+    await fireEvent.press(v.getByRole('button', { name: choice }));
+    await waitFor(() => expect(v.queryByText(/You can always.*Unranked/)).toBeNull());
   };
 
   it('reopens the Watched prompt for Quick Add after a previous dismissal and starts the movie queue', async () => {
@@ -1300,6 +1293,23 @@ describe('the backlog and Refine cards', () => {
     expect(shown(v)).toBe('Watched');
     expect(mockPush).toHaveBeenCalledTimes(1);
     expect(mockPush).toHaveBeenCalledWith('/rank-session?medium=movies&start=backlog');
+  });
+
+  it('keeps the reminder sheet mounted through a fast Cancel during presentation', async () => {
+    mockTables.user_media = [watched('film', 'movie')];
+    mockRpcAnswers.ranking_backlog = backlog(1);
+    const v = await open();
+    const shows = (globalThis as unknown as {
+      __modalShows: { hold: boolean; pending: (() => void)[]; refused: number };
+    }).__modalShows;
+    shows.hold = true;
+    await fireEvent.press(await v.findByRole('button', { name: 'Hide ranking reminder' }));
+    await fireEvent.press(await v.findByText('Cancel'));
+    expect(v.getByText(/You can always.*Unranked/)).toBeTruthy();
+    await act(async () => { shows.pending.shift()!(); });
+    await waitFor(() => expect(v.queryByText(/You can always.*Unranked/)).toBeNull());
+    expect(shows.refused).toBe(0);
+    expect(v.getByText('Start ranking')).toBeTruthy();
   });
 
   it('Not now hides the movie card across tab changes this launch and leaves TV available', async () => {

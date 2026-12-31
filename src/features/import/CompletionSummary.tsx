@@ -50,18 +50,8 @@ export const failedNote = (failed: number) =>
  * **notes**, never rows, and never folded into *Imported* or *Unmatched*: a show the import
  * found is neither. `failed` is a warning note of its own, never folded in.
  *
- * **The way on.** *Rank titles* opens Collection on Unranked (`unrankedMovies()`), and never
- * runs the importer again; it is offered only when the import owns unranked titles. With
- * nothing to rank there is only *Done*. On the onboarding step there is only *Continue*,
- * because the flow guard would send Collection straight back.
- *
- * **Import another file** (Codex review, #289). A summary on screen is a job this screen is
- * holding: one that finished in front of the reader, or one a link named (`?job=`). Settings
- * never reopens on a finished job by itself (QA 11-14, §6), but *Done* and *Rank titles*
- * only navigate, so without a way to clear the one on screen the reader could not start
- * another import, of a newer file or from the other service, from here. A quiet tertiary
- * action under the pair calls `reset`, which drops the job from the screen (on a finished
- * job `import_discard` deletes nothing). Not on the onboarding step, whose only way is on.
+ * Start ranking opens the movie backlog. Done leaves this job intact. Another
+ * file can be selected by reopening Import from in Settings. Onboarding only continues.
  */
 export function CompletionSummary({
   counts,
@@ -70,7 +60,6 @@ export function CompletionSummary({
   onRank,
   onDone,
   onContinue,
-  onReset,
 }: {
   counts: ImportCounts;
   provider: ImportProvider;
@@ -80,8 +69,6 @@ export function CompletionSummary({
   onDone: () => void;
   /** The onboarding step's way on, which replaces the pair. */
   onContinue?: () => void;
-  /** Clear the finished job and open the importer again. Off onboarding only. */
-  onReset?: () => void;
 }) {
   const styles = useStyles();
   const model = resultModel(counts, provider);
@@ -95,7 +82,7 @@ export function CompletionSummary({
     [counts, session, unresolved],
   );
 
-  // Rank titles is offered for every unranked title the import owns, this run's and an
+  // Start ranking is offered for every unranked title the import owns, this run's and an
   // earlier run's: both are in the collection and both still need a ranking. The rows above
   // say which of them are new; this only decides whether there is anything to rank.
   const rankable = importedTitles(model);
@@ -151,9 +138,9 @@ export function CompletionSummary({
         <ActionPair
           secondary={{ label: 'Done', onPress: onDone, testID: 'result-done' }}
           primary={{
-            label: 'Rank titles',
+            label: 'Start ranking',
             onPress: onRank,
-            accessibilityHint: 'Opens your unranked movies in Collection',
+            accessibilityHint: 'Starts ranking your unranked movies',
             testID: 'result-rank',
           }}
           testID="result-actions"
@@ -161,14 +148,6 @@ export function CompletionSummary({
       ) : (
         <Button label="Done" onPress={onDone} testID="result-done" />
       )}
-      {!onContinue && onReset ? (
-        <Button
-          label="Import another file"
-          kind="tertiary"
-          onPress={onReset}
-          testID="result-import-another"
-        />
-      ) : null}
     </View>
   );
 }

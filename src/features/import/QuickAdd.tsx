@@ -43,7 +43,13 @@ async function catalog(kind: Kind, start = 0) {
   if (tail.error) throw tail.error;
   return broad(kind, [...(opening.data ?? []), ...tail.data] as Option[]);
 }
-type Props = { user: string; kind: Kind; onClose: (added: number, skipped: number) => void };
+type Props = {
+  user: string;
+  kind: Kind;
+  onClose: (added: number, skipped: number) => void;
+  /** A direct route hosts the grid inline. Only a completed save opens its sheet. */
+  onSaved?: (added: number, skipped: number) => void;
+};
 export function QuickAdd(props: Props) {
   const { user, kind, onClose } = props;
   const client = useQueryClient();
@@ -181,7 +187,7 @@ export function QuickAdd(props: Props) {
     update({ ...current, items: [...map.values()] });
     if (!map.size || !picks.size) setReview(false);
   };
-  const close = () => {
+  const close = (completed = false) => {
     if (!alive.current) return;
     alive.current = false;
     const d = latest.current ?? empty();
@@ -190,7 +196,8 @@ export function QuickAdd(props: Props) {
     if (d.added || d.skipped) {
       void persist(user, kind, d.items.length ? { ...d, added: 0, skipped: 0 } : null);
     }
-    onClose(d.added, d.skipped);
+    const report = completed && props.onSaved ? props.onSaved : onClose;
+    report(d.added, d.skipped);
   };
   const save = async () => {
     const current = latest.current;
@@ -274,7 +281,7 @@ export function QuickAdd(props: Props) {
         };
         latest.current = d;
       }
-      close();
+      close(true);
     } catch {
       if (alive.current) {
         update(d);
@@ -318,11 +325,10 @@ export function QuickAdd(props: Props) {
     logged.isPending ||
     deeper.isFetching ||
     (!reviewing && (searching ? search.isPending : list.isPending));
-  return (
-    <Modal visible animationType="slide" statusBarTranslucent onRequestClose={close}>
+  const grid = (
       <Screen masthead includeBottomInset>
         <AppHeader
-          back={{ onPress: close }}
+          back={{ onPress: () => close() }}
           right={
             picks.size > 0 ? (
               <Pressable
@@ -508,6 +514,10 @@ export function QuickAdd(props: Props) {
           />
         </View>
       </Screen>
+  );
+  return props.onSaved ? grid : (
+    <Modal visible animationType="slide" statusBarTranslucent onRequestClose={() => close()}>
+      {grid}
     </Modal>
   );
 }

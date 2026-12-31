@@ -566,7 +566,7 @@ describe('when it is over', () => {
     );
     expect(screen.queryByText(/added to bingd\./)).toBeNull();
     // Nothing the import owns is unranked, so Done is the only way on.
-    expect(screen.queryByText('Rank titles')).toBeNull();
+    expect(screen.queryByText('Start ranking')).toBeNull();
     expect(screen.getByText('Done')).toBeTruthy();
   });
 
@@ -603,7 +603,7 @@ describe('when it is over', () => {
     expect(screen.queryByText(/added to bingd\./)).toBeNull();
     // The unmatched count is still there to say why.
     expect(screen.getByRole('button', { name: 'Unmatched, 2 titles' })).toBeTruthy();
-    expect(screen.queryByText('Rank titles')).toBeNull();
+    expect(screen.queryByText('Start ranking')).toBeNull();
   });
 });
 
@@ -1003,7 +1003,7 @@ describe('an import that ended while they were away', () => {
 });
 
 describe('the way on', () => {
-  it('offers Rank titles beside Done, which opens Collection on Unranked', async () => {
+  it('offers Start ranking beside Done, which opens the movie backlog directly', async () => {
     mockRpcResults = {
       import_status: {
         status: 'done',
@@ -1013,14 +1013,11 @@ describe('the way on', () => {
     };
     const screen = await renderWithProviders(<ImportScreen surface="settings" jobId={JOB} />);
 
-    await waitFor(() => expect(screen.getByText('Rank titles')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Start ranking')).toBeTruthy());
     expect(screen.getByText('Done')).toBeTruthy();
 
-    await fireEvent.press(screen.getByText('Rank titles'));
-    expect(mockDismissTo).toHaveBeenCalledWith({
-      pathname: '/(tabs)/collection',
-      params: { show: 'unranked' },
-    });
+    await fireEvent.press(screen.getByText('Start ranking'));
+    expect(mockReplace).toHaveBeenCalledWith('/rank-session?medium=movies&start=backlog');
   });
 
   it('lets somebody leave a running import without stopping it', async () => {

@@ -39,11 +39,16 @@ beforeEach(() => {
       jest.useRealTimers();
     }
   });
-  it('offers a direct path to both pickers when the previous tour is already claimed', async () => {
+  it.each([
+    ['Quick Add Movies', '/settings/import?quick=movie'],
+    ['Quick Add TV Shows', '/settings/import?quick=series'],
+    ['Import from Letterboxd or IMDb', '/settings/import'],
+  ])('opens %s directly once the prior tour is claimed', async (label, destination) => {
     mockClaim.mockResolvedValueOnce({ data: false }).mockResolvedValueOnce({ data: true });
     await renderWithProviders(<RefreshTour userId="returning" pendingLink={false} />);
-    await fireEvent.press(await screen.findByText('Try Quick Add'));
-    expect(mockNavigate).toHaveBeenCalledWith('/settings/import');
+    await fireEvent.press(await screen.findByLabelText(label));
+    expect(mockNavigate).toHaveBeenCalledWith(destination);
+    expect(screen.queryByText('Got it')).toBeNull();
     expect(mockClaim).toHaveBeenLastCalledWith('claim_quick_add', {
       p_viewer: 'returning',
       p_dismiss: false,
@@ -62,7 +67,7 @@ beforeEach(() => {
     await first.unmount();
     finish({ data: true });
     const next = await home();
-    await next.findByText('Try Quick Add');
+    await next.findByText('Quick Add Movies');
     expect(mockClaim).toHaveBeenCalledTimes(2);
   });
   it('keeps all four screenshots inside the tour until Done', async () => {
