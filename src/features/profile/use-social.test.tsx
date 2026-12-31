@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 
-import { useSocialWrites } from './use-social';
+import { useRelationships, useSocialWrites } from './use-social';
 
 /**
  * What a follow makes stale, asserted as a set rather than one key at a time.
@@ -22,12 +22,26 @@ import { useSocialWrites } from './use-social';
  */
 
 const mockRpcCalls: { name: string; args: Record<string, unknown> }[] = [];
+/** What the next `follow` reports the edge became. */
+let mockFollowState: 'approved' | 'pending' = 'approved';
 
 jest.mock('@/lib/supabase', () => ({
   supabase: {
     rpc: (name: string, args: Record<string, unknown>) => {
       mockRpcCalls.push({ name, args });
-      return Promise.resolve({ data: { status: 'ok', state: 'approved' }, error: null });
+      if (name === 'follow_state_with') {
+        // One row per id asked about, which is the function's own contract.
+        return Promise.resolve({
+          data: (args.p_user_ids as string[]).map((id) => ({
+            user_id: id,
+            following: id === 'anna-id' ? 'approved' : null,
+            followed_by: null,
+            blocked: false,
+          })),
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: { status: 'ok', state: mockFollowState }, error: null });
     },
     auth: { getSession: () => Promise.resolve({ data: { session: null } }) },
   },
@@ -43,6 +57,7 @@ jest.mock('@/features/notifications/push-permission', () => ({
 
 beforeEach(() => {
   mockRpcCalls.length = 0;
+  mockFollowState = 'approved';
 });
 
 /**
@@ -193,5 +208,89 @@ describe('an unfollow or a block', () => {
     await waitFor(() =>
       expect(client.getQueryState(['taggable', 'viewer'])?.isInvalidated).toBe(true),
     );
+  });
+});
+
+/**
+ * **What the follow reports back** (2026-12-31). The inbox's follower row keeps drawing
+ * the edge the server said it created if the refetch after the write fails, so the result
+ * carries the server's own state — and nothing the server did not say.
+ */
+describe('what a follow reports', () => {
+  const followOnce = async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = await renderHook(() => useSocialWrites('viewer', 'notifications'), {
+      wrapper,
+    });
+    let outcome: Awaited<ReturnType<ReturnType<typeof useSocialWrites>['follow']>> | undefined;
+    await act(async () => {
+      outcome = await result.current.follow({ userId: 'anna-id', priorState: 'none' });
+    });
+    return outcome;
+  };
+
+  it('says the edge landed approved on a public account', async () => {
+    expect(await followOnce()).toEqual({ ok: true, state: 'approved' });
+  });
+
+  it('says the edge landed pending on a private one', async () => {
+    mockFollowState = 'pending';
+    expect(await followOnce()).toEqual({ ok: true, state: 'pending' });
+  });
+});
+
+/**
+ * **One read for a whole screen's worth of accounts**, and what `keepPrevious` hands back
+ * while that set changes: the previous answer, which has no entry for the new account —
+ * never an invented "no relationship" for it.
+ */
+describe('the relationship read', () => {
+  const read = async (keepPrevious: boolean) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    return renderHook(
+      ({ ids }: { ids: string[] }) => useRelationships(ids, 'viewer', { keepPrevious }),
+      { wrapper, initialProps: { ids: ['anna-id', 'ben-id'] } },
+    );
+  };
+
+  it('asks once for every account, and answers each one', async () => {
+    const { result } = await read(false);
+
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    const reads = mockRpcCalls.filter((call) => call.name === 'follow_state_with');
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.args.p_user_ids).toEqual(['anna-id', 'ben-id']);
+    expect(result.current.data?.get('anna-id')?.following).toBe('approved');
+    // Asked about and not followed is an entry with no edge, not an absent one.
+    expect(result.current.data?.has('ben-id')).toBe(true);
+    expect(result.current.data?.get('ben-id')?.following).toBeNull();
+  });
+
+  it('keeps the previous answer while a new account is read, with no entry for it', async () => {
+    const { result, rerender } = await read(true);
+    await waitFor(() => expect(result.current.data?.has('anna-id')).toBe(true));
+
+    await rerender({ ids: ['anna-id', 'ben-id', 'cara-id'] });
+
+    // Straight after the key changes: the old map, still saying Anna is followed, and
+    // saying nothing at all about Cara.
+    expect(result.current.data?.get('anna-id')?.following).toBe('approved');
+    expect(result.current.data?.has('cara-id')).toBe(false);
+    await waitFor(() => expect(result.current.data?.has('cara-id')).toBe(true));
+  });
+
+  it('keeps nothing across a key change unless asked to', async () => {
+    const { result, rerender } = await read(false);
+    await waitFor(() => expect(result.current.data?.has('anna-id')).toBe(true));
+
+    await rerender({ ids: ['anna-id', 'ben-id', 'cara-id'] });
+
+    expect(result.current.data).toBeUndefined();
   });
 });

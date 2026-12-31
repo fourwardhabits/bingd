@@ -1,12 +1,24 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
-import { Fragment, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 
 import { useCurrentProfile } from '@/features/auth';
 import { AwardBadge } from '@/features/awards/AwardBadge';
 import { badgeFor } from '@/features/awards/badges';
 import { GOAL_LABEL, goalAchievement } from '@/features/goals/goals';
+import {
+  followerActionFitsInline,
+  followerActionWidth,
+} from '@/features/notifications/follower-action-layout';
 import { recordNotificationOpen } from '@/features/notifications/open-telemetry';
 import { useWatchlistPost } from '@/features/notifications/use-watchlist-post';
 import { hintFor, hrefFor, targetFor } from '@/features/notifications/routing';
@@ -14,6 +26,7 @@ import {
   availablePhrase,
   canRankFromRow,
   clusterPhrase,
+  followerActionFor,
   relationshipActionFor,
   sectionFor,
   sentenceFor,
@@ -24,6 +37,7 @@ import {
   verbFor,
   withCommentShape,
   IMPORT_KINDS,
+  type FollowerAction,
   type InboxSection,
   type Notification,
 } from '@/features/notifications/use-notifications';
@@ -376,16 +390,27 @@ export default function NotificationsScreen() {
         .filter(Boolean),
     ),
   ] as string[];
-  const relationships = useRelationships(followActors, profile.id);
+  /**
+   * `keepPrevious`: a newly arrived row changes the actor set and so the query key, and
+   * without it every settled Following on the screen would blank while the new set is
+   * read. The previous answer has no entry for the new actor, which is exactly how
+   * `followerActionFor` and the `resolved` check below know that one row is still being
+   * looked up — an absent entry is never read as "no edge" (`useRelationships`).
+   */
+  const relationships = useRelationships(followActors, profile.id, { keepPrevious: true });
+  /** Whether this particular actor's edge has been answered, rather than the read at all. */
+  const answeredFor = (actorId: string | null) =>
+    Boolean(actorId && relationships.data?.has(actorId));
 
   const followBack = async (row: Notification) => {
     if (!row.actorId) return;
-    // Three states, not two: `relationships` may not have resolved, and "nobody has
-    // looked" is not "there was no edge". Unknown emits nothing (`use-social.ts`).
+    // Three states, not two: `relationships` may not have resolved for this actor, and
+    // "nobody has looked" is not "there was no edge". Unknown emits nothing
+    // (`use-social.ts`).
     const known = relationships.data?.get(row.actorId);
     const result = await follow({
       userId: row.actorId,
-      priorState: !relationships.data ? 'unknown' : known?.following ? 'existing' : 'none',
+      priorState: known === undefined ? 'unknown' : known.following ? 'existing' : 'none',
     });
     if (!result.ok) {
       Alert.alert('Could not follow', result.message);
@@ -393,6 +418,78 @@ export default function NotificationsScreen() {
     }
     await Promise.all([notifications.refetch(), relationships.refetch()]);
   };
+
+  /**
+   * **The follower row's Follow, which now stays on the row** (founder, 2026-12-31).
+   *
+   * One write per actor at a time, held by a ref rather than by state: two taps inside
+   * one frame both see the same render, and `useSocialWrites`' own `busy` is state, so
+   * only a synchronous check can refuse the second. The control stays disabled until the
+   * write has been reconciled — `useSocialWrites` has already refetched on any outcome
+   * that might have committed before it returns, and a success refetches again here —
+   * so there is never a moment where Follow can be pressed against a stale answer.
+   *
+   * **What the server said the edge became is kept until a later read speaks.** A follow
+   * that commits and is followed by a failed refetch would otherwise leave the old answer
+   * — no edge — on screen, and the row would offer Follow for a follow that exists. The
+   * server's own `{status: 'ok', state}` is drawn instead, until any successful read
+   * completes after it: from then on that read is the truth, including an unfollow made
+   * on the profile afterwards.
+   */
+  const savingFollow = useRef(new Set<string>());
+  const [savingActors, setSavingActors] = useState<ReadonlySet<string>>(() => new Set());
+  const [landed, setLanded] = useState<
+    Readonly<Record<string, { state: 'approved' | 'pending'; at: number }>>
+  >({});
+
+  const followFromRow = async (row: Notification) => {
+    const actorId = row.actorId;
+    if (!actorId || savingFollow.current.has(actorId)) return;
+    savingFollow.current.add(actorId);
+    setSavingActors(new Set(savingFollow.current));
+    try {
+      const known = relationships.data?.get(actorId);
+      const result = await follow({
+        userId: actorId,
+        // The control only offers Follow on an answered read with no edge, so this is
+        // 'none' in practice; spelled out so it can never claim more than was known.
+        priorState: known === undefined ? 'unknown' : known.following ? 'existing' : 'none',
+      });
+      if (!result.ok) {
+        /**
+         * Reconciled before the control comes back. A reply lost after the commit is
+         * reported as a failure, and `useSocialWrites` has already invalidated on it; this
+         * read is the one the row will draw from, and if it shows the edge the follow did
+         * land — saying "Could not follow" beside a Following would be the false message.
+         */
+        const fresh = await relationships.refetch();
+        if (!fresh.data?.get(actorId)?.following) Alert.alert('Could not follow', result.message);
+        return;
+      }
+      const state = result.state;
+      if (state) setLanded((prev) => ({ ...prev, [actorId]: { state, at: Date.now() } }));
+      await Promise.all([notifications.refetch(), relationships.refetch()]);
+    } finally {
+      savingFollow.current.delete(actorId);
+      setSavingActors(new Set(savingFollow.current));
+    }
+  };
+
+  /** The reader's outgoing edge to a follower, with a just-landed follow kept visible. */
+  const followerEdge = (actorId: string | null) => {
+    if (!actorId) return undefined;
+    const edge = relationships.data?.get(actorId);
+    const mine = landed[actorId];
+    if (mine && relationships.dataUpdatedAt <= mine.at && !edge?.following && !edge?.blocked) {
+      return { ...edge, following: mine.state };
+    }
+    return edge;
+  };
+  const relationshipReadFailed = relationships.isError && !relationships.isFetching;
+
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const followerInline = followerActionFitsInline(windowWidth, fontScale);
+  const followerSlotWidth = followerActionWidth(fontScale);
 
   const answer = async (row: Notification, approve: boolean) => {
     if (!row.actorId) return;
@@ -442,6 +539,88 @@ export default function NotificationsScreen() {
 
   /** The person on a follow request, which is the same chain by another entry point. */
   const openActor = (row: Notification) => openRow(row);
+
+  /**
+   * The follower row's control, in each of its five states.
+   *
+   * **A sibling of the row's own Pressable, never inside it**, so a press on Follow can
+   * only follow and a press on the sentence can only open the profile. The Follow fill is
+   * the primary Maroon `FollowControl` uses on the profile; Following and Requested wear
+   * its Maroon outline and open the profile the row opens — where unfollowing and
+   * withdrawing live, behind their confirmation — and never write anything themselves.
+   *
+   * All three share one fixed width (`followerActionWidth`), and the box around them is
+   * the full 44pt target with the `sm` button's slop inside it, so Android cannot clip
+   * the target and the slop cannot reach the neighbouring row.
+   */
+  const renderFollowerControl = (row: Notification, action: FollowerAction) => {
+    const name = row.actorName ?? row.actorUsername ?? 'them';
+    const actorId = row.actorId ?? '';
+    if (action === 'checking') {
+      return (
+        <View
+          testID="follower-status-checking"
+          style={[styles.followerSlotBox, { width: followerSlotWidth }]}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          <ActivityIndicator size="small" color={theme.text.tertiary} />
+        </View>
+      );
+    }
+    if (action === 'retry') {
+      return (
+        <View style={[styles.followerSlotBox, { width: followerSlotWidth }]}>
+          <Button
+            label="Retry"
+            kind="secondary"
+            size="sm"
+            stretch
+            accessibilityHint={`Checks again whether you follow ${name}`}
+            onPress={() => void relationships.refetch()}
+            disabled={relationships.isFetching}
+            disabledReason="Checking again"
+          />
+        </View>
+      );
+    }
+    if (action === 'follow') {
+      const saving = savingActors.has(actorId);
+      return (
+        <View style={[styles.followerSlotBox, { width: followerSlotWidth }]}>
+          <Button
+            label="Follow"
+            kind="primary"
+            size="sm"
+            stretch
+            accessibilityHint={`Follow ${name}`}
+            accessibilityState={{ busy: saving }}
+            onPress={() => void followFromRow(row)}
+            disabled={saving || busy || relationships.isFetching}
+            disabledReason={
+              saving
+                ? 'Saving your follow'
+                : busy
+                  ? 'One at a time'
+                  : `Checking whether you follow ${name}`
+            }
+          />
+        </View>
+      );
+    }
+    return (
+      <View style={[styles.followerSlotBox, { width: followerSlotWidth }]}>
+        <Button
+          label={action === 'following' ? 'Following' : 'Requested'}
+          kind="outline"
+          size="sm"
+          stretch
+          accessibilityHint={hintFor(row)}
+          onPress={() => void openRow(row)}
+        />
+      </View>
+    );
+  };
 
   return (
     /**
@@ -546,8 +725,18 @@ export default function NotificationsScreen() {
                 const relationshipAction = relationshipActionFor(
                   row,
                   relationships.data?.get(row.actorId ?? ''),
-                  Boolean(relationships.data),
+                  answeredFor(row.actorId),
                 );
+                const followerAction = followerActionFor(
+                  row,
+                  profile.id,
+                  followerEdge(row.actorId),
+                  relationshipReadFailed,
+                );
+                const followerControl = followerAction
+                  ? renderFollowerControl(row, followerAction)
+                  : null;
+                const beside = Boolean(followerControl) && followerInline;
 
                 return (
                   <Fragment key={row.id}>
@@ -560,391 +749,414 @@ export default function NotificationsScreen() {
                     {index > 0 ? (
                       <View testID="notification-divider" style={styles.divider} />
                     ) : null}
-                    <View style={[styles.entry, !row.readAt && styles.unread]}>
-                      <Pressable
-                        accessibilityRole="button"
-                        // The award row is the first actorless sentence: templating a
-                        // null actor into the label read "null You earned…" aloud, so
-                        // the actor's name joins the sentence only when there is one.
-                        accessibilityLabel={`${row.readAt ? '' : 'Unread. '}${
-                          row.kind === 'invite_welcome' ? 'Welcome to bingd. ' : ''
-                        }${
-                          row.kind === 'award_earned'
-                            ? // The earned tier, from the same function the row's own
-                              // sentence and the Awards sheet read.
-                              `You earned ${row.award?.title ?? 'a new Award'}`
-                            : row.kind === 'goal_completed' || IMPORT_KINDS.has(row.kind)
-                              ? // The second actorless sentence. `verbFor` returns the
-                                // whole clause here, so there is no name to template in
-                                // and no "null" to read aloud.
-                                verbFor(
+                    <View
+                      testID="notification-entry"
+                      style={[styles.entry, !row.readAt && styles.unread]}
+                    >
+                      {/* The follower row's control sits beside the sentence where it
+                        fits, as a sibling of the row's Pressable — two targets, never one
+                        inside the other — and under the sentence where it does not. */}
+                      <View style={beside ? styles.besideRow : undefined}>
+                        <Pressable
+                          accessibilityRole="button"
+                          // The award row is the first actorless sentence: templating a
+                          // null actor into the label read "null You earned…" aloud, so
+                          // the actor's name joins the sentence only when there is one.
+                          accessibilityLabel={`${row.readAt ? '' : 'Unread. '}${
+                            row.kind === 'invite_welcome' ? 'Welcome to bingd. ' : ''
+                          }${
+                            row.kind === 'award_earned'
+                              ? // The earned tier, from the same function the row's own
+                                // sentence and the Awards sheet read.
+                                `You earned ${row.award?.title ?? 'a new Award'}`
+                              : row.kind === 'goal_completed' || IMPORT_KINDS.has(row.kind)
+                                ? // The second actorless sentence. `verbFor` returns the
+                                  // whole clause here, so there is no name to template in
+                                  // and no "null" to read aloud.
+                                  verbFor(
+                                    row.kind,
+                                    row.mediaKind,
+                                    row.goal,
+                                    undefined,
+                                    row.importProvider,
+                                  )
+                                : row.kind === 'watchlist_social'
+                                  ? // The people are the cluster, not an actor.
+                                    `${clusterPhrase(row.cluster) ?? 'Friends'} ${spokenSentence(sentence)}. Ask what they thought`
+                                  : row.kind === 'theatrical_release'
+                                    ? `${spokenSentence(sentence)}. On your Watchlist`
+                                    : row.kind === 'season_premiere'
+                                      ? // Not "On your Watchlist": the reader may have
+                                        // only watched the season before it.
+                                        `${spokenSentence(sentence)}. ${
+                                          availablePhrase(row.availableOn) ??
+                                          'Now available in the US'
+                                        }`
+                                      : `${row.actorName} ${spokenSentence(sentence)}`
+                          }${
+                            /* Only when the title is *not* already inside the clause.
+                               Appending it to "watched 100 Meters with you" is how a
+                               screen reader comes to say the film's name twice. */
+                            subject && !sentence.subject ? `, ${subject}` : ''
+                          }${
+                            /* The preview is drawn inside this Pressable, and a label on a
+                               Pressable replaces its children rather than joining them —
+                               so a line a sighted reader can see would be silent without
+                               this. `previewHidden` speaks for itself. */
+                            row.preview
+                              ? `. ${row.preview}`
+                              : row.previewHidden
+                                ? '. Contains spoilers'
+                                : ''
+                          }`}
+                          // From the same chain the tap uses, so the hint cannot promise a
+                          // title and then open a profile.
+                          accessibilityHint={hintFor(row)}
+                          onPress={() => openRow(row)}
+                          style={({ pressed }) => [
+                            styles.row,
+                            beside && styles.rowBeside,
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <View style={styles.rowMark} testID="notification-mark">
+                            {/* The award's own badge where every other row has a face —
+                                nobody did this to the reader, and an empty avatar chip
+                                says "somebody unnameable" rather than "your award". */}
+                            {IMPORT_KINDS.has(row.kind) ? (
+                              // The import's own mark. Nobody did this to the reader; they
+                              // started it, so the row carries the thing rather than a face.
+                              <View style={styles.goalMark}>
+                                <Ionicons
+                                  name={
+                                    row.kind === 'import_failed'
+                                      ? 'alert-circle-outline'
+                                      : 'download-outline'
+                                  }
+                                  size={theme.layout.icon.md}
+                                  color={
+                                    row.kind === 'import_failed'
+                                      ? theme.text.secondary
+                                      : theme.semantic.action
+                                  }
+                                />
+                              </View>
+                            ) : row.kind === 'goal_completed' ? (
+                              // The same flag the feed row leads with, at avatar size. An
+                              // empty avatar chip would say "somebody unnameable" where the
+                              // truth is that nobody did this to them.
+                              <View style={styles.goalMark}>
+                                <Ionicons
+                                  name="flag"
+                                  size={theme.layout.icon.md}
+                                  color={theme.semantic.action}
+                                />
+                              </View>
+                            ) : row.kind === 'award_earned' && row.award ? (
+                              <AwardBadge
+                                badge={badgeFor(row.award.key, row.award.tierKey)}
+                                earned
+                                size={theme.layout.avatar.sm}
+                              />
+                            ) : row.kind === 'watchlist_social' ? (
+                              // The first friend's face: the row is about people, and the one
+                              // who started it is who the reader most likely recognises.
+                              <Avatar
+                                size="sm"
+                                uri={row.cluster?.actors[0]?.avatarUri ?? null}
+                                name={row.cluster?.actors[0]?.name ?? ''}
+                              />
+                            ) : row.kind === 'theatrical_release' ? (
+                              // About a film, not a person: the film's mark, not an empty face.
+                              <View style={styles.goalMark}>
+                                <Ionicons
+                                  name="film-outline"
+                                  size={theme.layout.icon.md}
+                                  color={theme.semantic.action}
+                                />
+                              </View>
+                            ) : row.kind === 'season_premiere' ? (
+                              // The same, for a season: the show's mark, not an empty face.
+                              <View style={styles.goalMark}>
+                                <Ionicons
+                                  name="tv-outline"
+                                  size={theme.layout.icon.md}
+                                  color={theme.semantic.action}
+                                />
+                              </View>
+                            ) : (
+                              <Avatar
+                                size="sm"
+                                uri={row.actorAvatarUri}
+                                name={row.actorName ?? ''}
+                              />
+                            )}
+                          </View>
+                          <View style={styles.rowCopy} testID="notification-copy">
+                            {/* The welcome is the one row whose sentence does not begin
+                              with the actor. It is the first thing a new account ever
+                              sees, so it greets before it reports, and the inviter's
+                              name still carries the emphasis every other row gives the
+                              person who did something.
+
+                              The emoji lives here and not in `verbFor`, which supplies
+                              the spoken label — "party popper" in the middle of that
+                              sentence helps nobody, and the celebration is the part
+                              that survives being dropped. */}
+                            {row.kind === 'invite_welcome' ? (
+                              <Text variant="callout" numberOfLines={2}>
+                                <Text variant="callout" tone="secondary">
+                                  Welcome to bingd.{' '}
+                                </Text>
+                                <Text variant="callout">{row.actorName}</Text>
+                                <Text variant="callout" tone="secondary">
+                                  {' '}
+                                  invited you 🎉
+                                </Text>
+                              </Text>
+                            ) : row.kind === 'award_earned' ? (
+                              /* The congratulations, named: "You earned Whisper 🎉" — the
+                               founder's copy. The award takes the emphasis every other row
+                               gives the actor, because it is the subject; the emoji stays
+                               out of the spoken label, same as the welcome's.
+
+                               **The name is the tier that was earned** (2026-08-29), from
+                               `awardAnnouncement` — the same function the feed post and the
+                               Awards sheet row read. It was `payload.award_name`, the
+                               track's family name, which is how the founder came to be
+                               congratulated for "Comment Gremlin" and then find a row
+                               headed "Whisper". */
+                              <Text variant="callout" numberOfLines={2}>
+                                <Text variant="callout" tone="secondary">
+                                  You earned{' '}
+                                </Text>
+                                <Text variant="callout">{row.award?.title ?? 'a new Award'}</Text>
+                                <Text variant="callout" tone="secondary">
+                                  {' '}
+                                  🎉
+                                </Text>
+                              </Text>
+                            ) : IMPORT_KINDS.has(row.kind) ? (
+                              /* The same headline the push and the import screen use. */
+                              <Text variant="callout" numberOfLines={2}>
+                                {verbFor(
                                   row.kind,
-                                  row.mediaKind,
-                                  row.goal,
+                                  undefined,
+                                  undefined,
                                   undefined,
                                   row.importProvider,
-                                )
-                              : row.kind === 'watchlist_social'
-                                ? // The people are the cluster, not an actor.
-                                  `${clusterPhrase(row.cluster) ?? 'Friends'} ${spokenSentence(sentence)}. Ask what they thought`
-                                : row.kind === 'theatrical_release'
-                                  ? `${spokenSentence(sentence)}. On your Watchlist`
-                                  : row.kind === 'season_premiere'
-                                    ? // Not "On your Watchlist": the reader may have
-                                      // only watched the season before it.
-                                      `${spokenSentence(sentence)}. ${
-                                        availablePhrase(row.availableOn) ??
-                                        'Now available in the US'
-                                      }`
-                                    : `${row.actorName} ${spokenSentence(sentence)}`
-                        }${
-                          /* Only when the title is *not* already inside the clause.
-                             Appending it to "watched 100 Meters with you" is how a
-                             screen reader comes to say the film's name twice. */
-                          subject && !sentence.subject ? `, ${subject}` : ''
-                        }${
-                          /* The preview is drawn inside this Pressable, and a label on a
-                             Pressable replaces its children rather than joining them —
-                             so a line a sighted reader can see would be silent without
-                             this. `previewHidden` speaks for itself. */
-                          row.preview
-                            ? `. ${row.preview}`
-                            : row.previewHidden
-                              ? '. Contains spoilers'
-                              : ''
-                        }`}
-                        // From the same chain the tap uses, so the hint cannot promise a
-                        // title and then open a profile.
-                        accessibilityHint={hintFor(row)}
-                        onPress={() => openRow(row)}
-                        style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-                      >
-                        <View style={styles.rowMark} testID="notification-mark">
-                          {/* The award's own badge where every other row has a face —
-                              nobody did this to the reader, and an empty avatar chip
-                              says "somebody unnameable" rather than "your award". */}
-                          {IMPORT_KINDS.has(row.kind) ? (
-                            // The import's own mark. Nobody did this to the reader; they
-                            // started it, so the row carries the thing rather than a face.
-                            <View style={styles.goalMark}>
-                              <Ionicons
-                                name={
-                                  row.kind === 'import_failed'
-                                    ? 'alert-circle-outline'
-                                    : 'download-outline'
-                                }
-                                size={theme.layout.icon.md}
-                                color={
-                                  row.kind === 'import_failed'
-                                    ? theme.text.secondary
-                                    : theme.semantic.action
-                                }
-                              />
-                            </View>
-                          ) : row.kind === 'goal_completed' ? (
-                            // The same flag the feed row leads with, at avatar size. An
-                            // empty avatar chip would say "somebody unnameable" where the
-                            // truth is that nobody did this to them.
-                            <View style={styles.goalMark}>
-                              <Ionicons
-                                name="flag"
-                                size={theme.layout.icon.md}
-                                color={theme.semantic.action}
-                              />
-                            </View>
-                          ) : row.kind === 'award_earned' && row.award ? (
-                            <AwardBadge
-                              badge={badgeFor(row.award.key, row.award.tierKey)}
-                              earned
-                              size={theme.layout.avatar.sm}
-                            />
-                          ) : row.kind === 'watchlist_social' ? (
-                            // The first friend's face: the row is about people, and the one
-                            // who started it is who the reader most likely recognises.
-                            <Avatar
-                              size="sm"
-                              uri={row.cluster?.actors[0]?.avatarUri ?? null}
-                              name={row.cluster?.actors[0]?.name ?? ''}
-                            />
-                          ) : row.kind === 'theatrical_release' ? (
-                            // About a film, not a person: the film's mark, not an empty face.
-                            <View style={styles.goalMark}>
-                              <Ionicons
-                                name="film-outline"
-                                size={theme.layout.icon.md}
-                                color={theme.semantic.action}
-                              />
-                            </View>
-                          ) : row.kind === 'season_premiere' ? (
-                            // The same, for a season: the show's mark, not an empty face.
-                            <View style={styles.goalMark}>
-                              <Ionicons
-                                name="tv-outline"
-                                size={theme.layout.icon.md}
-                                color={theme.semantic.action}
-                              />
-                            </View>
-                          ) : (
-                            <Avatar
-                              size="sm"
-                              uri={row.actorAvatarUri}
-                              name={row.actorName ?? ''}
-                            />
-                          )}
-                        </View>
-                        <View style={styles.rowCopy} testID="notification-copy">
-                          {/* The welcome is the one row whose sentence does not begin
-                            with the actor. It is the first thing a new account ever
-                            sees, so it greets before it reports, and the inviter's
-                            name still carries the emphasis every other row gives the
-                            person who did something.
-
-                            The emoji lives here and not in `verbFor`, which supplies
-                            the spoken label — "party popper" in the middle of that
-                            sentence helps nobody, and the celebration is the part
-                            that survives being dropped. */}
-                          {row.kind === 'invite_welcome' ? (
-                            <Text variant="callout" numberOfLines={2}>
-                              <Text variant="callout" tone="secondary">
-                                Welcome to bingd.{' '}
+                                )}
                               </Text>
-                              <Text variant="callout">{row.actorName}</Text>
-                              <Text variant="callout" tone="secondary">
-                                {' '}
-                                invited you 🎉
+                            ) : row.kind === 'goal_completed' ? (
+                              /* "You hit your 2026 Movies goal 🎉" — the founder's copy.
+                               The goal takes the emphasis every other row gives the actor,
+                               because it is the subject; the emoji stays out of the spoken
+                               label for the same reason the welcome's and the award's do. */
+                              <Text variant="callout" numberOfLines={2}>
+                                <Text variant="callout" tone="secondary">
+                                  You hit your{' '}
+                                </Text>
+                                <Text variant="callout">
+                                  {row.goal
+                                    ? `${row.goal.year} ${GOAL_LABEL[row.goal.category]}`
+                                    : 'annual'}{' '}
+                                  goal
+                                </Text>
+                                <Text variant="callout" tone="secondary">
+                                  {' '}
+                                  🎉
+                                </Text>
                               </Text>
-                            </Text>
-                          ) : row.kind === 'award_earned' ? (
-                            /* The congratulations, named: "You earned Whisper 🎉" — the
-                             founder's copy. The award takes the emphasis every other row
-                             gives the actor, because it is the subject; the emoji stays
-                             out of the spoken label, same as the welcome's.
-
-                             **The name is the tier that was earned** (2026-08-29), from
-                             `awardAnnouncement` — the same function the feed post and the
-                             Awards sheet row read. It was `payload.award_name`, the
-                             track's family name, which is how the founder came to be
-                             congratulated for "Comment Gremlin" and then find a row
-                             headed "Whisper". */
-                            <Text variant="callout" numberOfLines={2}>
-                              <Text variant="callout" tone="secondary">
-                                You earned{' '}
-                              </Text>
-                              <Text variant="callout">{row.award?.title ?? 'a new Award'}</Text>
-                              <Text variant="callout" tone="secondary">
-                                {' '}
-                                🎉
-                              </Text>
-                            </Text>
-                          ) : IMPORT_KINDS.has(row.kind) ? (
-                            /* The same headline the push and the import screen use. */
-                            <Text variant="callout" numberOfLines={2}>
-                              {verbFor(
-                                row.kind,
-                                undefined,
-                                undefined,
-                                undefined,
-                                row.importProvider,
-                              )}
-                            </Text>
-                          ) : row.kind === 'goal_completed' ? (
-                            /* "You hit your 2026 Movies goal 🎉" — the founder's copy.
-                             The goal takes the emphasis every other row gives the actor,
-                             because it is the subject; the emoji stays out of the spoken
-                             label for the same reason the welcome's and the award's do. */
-                            <Text variant="callout" numberOfLines={2}>
-                              <Text variant="callout" tone="secondary">
-                                You hit your{' '}
-                              </Text>
-                              <Text variant="callout">
-                                {row.goal
-                                  ? `${row.goal.year} ${GOAL_LABEL[row.goal.category]}`
-                                  : 'annual'}{' '}
-                                goal
-                              </Text>
-                              <Text variant="callout" tone="secondary">
-                                {' '}
-                                🎉
-                              </Text>
-                            </Text>
-                          ) : row.kind === 'watchlist_social' ? (
-                            /* "Ravi, Eric and 4 others watched Dune", then "On your
-                             Watchlist" underneath. The people take the emphasis an actor
-                             gets, and the count is read now, so it grows with the row. */
-                            <Text variant="callout" numberOfLines={2}>
-                              <Text variant="callout">{clusterPhrase(row.cluster) ?? 'Friends'}</Text>
-                              <Text
-                                variant="callout"
-                                tone="secondary"
-                              >{` ${sentence.lead}`}</Text>
-                              {sentence.subject ? (
-                                <Text variant="callout">{` ${sentence.subject}`}</Text>
-                              ) : null}
-                            </Text>
-                          ) : row.kind === 'theatrical_release' ? (
-                            /* "Dune: Part Three opens Fri, May 16". The date is rendered
-                             from the payload at read time, so a row opened after the day
-                             says "opened" rather than something untrue. */
-                            <Text variant="callout" numberOfLines={2}>
-                              {sentence.subject ? (
-                                <Text variant="callout">{sentence.subject}</Text>
-                              ) : null}
-                              <Text
-                                variant="callout"
-                                tone="secondary"
-                              >{` ${sentence.tail ?? ''}`}</Text>
-                            </Text>
-                          ) : row.kind === 'season_premiere' ? (
-                            /* "Severance, Season 3", the season alone on the line: the
-                             date it became available is the line under it, read now. */
-                            <Text variant="callout" numberOfLines={2}>
-                              {sentence.subject ?? sentence.lead}
-                            </Text>
-                          ) : row.kind === 'friendship' && row.mutual ? (
-                            /* The mutual acceptance is the other sentence that does not
-                             begin with the actor: it is about the pair, and "You and
-                             Abisola are now friends" is the founder's copy for it. The
-                             one-way case falls through to the ordinary shape, where
-                             `verbFor` says "now follows you". */
-                            <Text variant="callout" numberOfLines={2}>
-                              <Text variant="callout" tone="secondary">
-                                You and{' '}
-                              </Text>
-                              <Text variant="callout">{row.actorName}</Text>
-                              <Text variant="callout" tone="secondary">
-                                {' '}
-                                are now friends
-                              </Text>
-                            </Text>
-                          ) : (
-                            /**
-                             * The ordinary shape, and since 2026-08-29 it is what draws
-                             * every row that names a title: "Suraj commented on your
-                             * Marty Supreme watch", "Suraj watched 100 Meters with you",
-                             * "Suraj ranked The Martian from your recommendation".
-                             *
-                             * Four inline special cases used to live here, two of them
-                             * with matching branches in the accessibility label above.
-                             * `sentenceFor` is those cases as data, so the emphasis and
-                             * the spoken string cannot disagree — the title takes the
-                             * same weight the actor does, because the sentence is about
-                             * the two of them and the thing.
-                             *
-                             * Two lines, so a long season name wraps rather than eating
-                             * the tail of the sentence.
-                             */
-                            <Text variant="callout" numberOfLines={2}>
-                              <Text variant="callout">{row.actorName}</Text>
-                              <Text
-                                variant="callout"
-                                tone="secondary"
-                              >{` ${sentence.lead}`}</Text>
-                              {sentence.subject ? (
-                                <Text variant="callout">{` ${sentence.subject}`}</Text>
-                              ) : null}
-                              {sentence.tail ? (
+                            ) : row.kind === 'watchlist_social' ? (
+                              /* "Ravi, Eric and 4 others watched Dune", then "On your
+                               Watchlist" underneath. The people take the emphasis an actor
+                               gets, and the count is read now, so it grows with the row. */
+                              <Text variant="callout" numberOfLines={2}>
+                                <Text variant="callout">{clusterPhrase(row.cluster) ?? 'Friends'}</Text>
                                 <Text
                                   variant="callout"
                                   tone="secondary"
-                                >{` ${sentence.tail}`}</Text>
-                              ) : null}
+                                >{` ${sentence.lead}`}</Text>
+                                {sentence.subject ? (
+                                  <Text variant="callout">{` ${sentence.subject}`}</Text>
+                                ) : null}
+                              </Text>
+                            ) : row.kind === 'theatrical_release' ? (
+                              /* "Dune: Part Three opens Fri, May 16". The date is rendered
+                               from the payload at read time, so a row opened after the day
+                               says "opened" rather than something untrue. */
+                              <Text variant="callout" numberOfLines={2}>
+                                {sentence.subject ? (
+                                  <Text variant="callout">{sentence.subject}</Text>
+                                ) : null}
+                                <Text
+                                  variant="callout"
+                                  tone="secondary"
+                                >{` ${sentence.tail ?? ''}`}</Text>
+                              </Text>
+                            ) : row.kind === 'season_premiere' ? (
+                              /* "Severance, Season 3", the season alone on the line: the
+                               date it became available is the line under it, read now. */
+                              <Text variant="callout" numberOfLines={2}>
+                                {sentence.subject ?? sentence.lead}
+                              </Text>
+                            ) : row.kind === 'friendship' && row.mutual ? (
+                              /* The mutual acceptance is the other sentence that does not
+                               begin with the actor: it is about the pair, and "You and
+                               Abisola are now friends" is the founder's copy for it. The
+                               one-way case falls through to the ordinary shape, where
+                               `verbFor` says "now follows you". */
+                              <Text variant="callout" numberOfLines={2}>
+                                <Text variant="callout" tone="secondary">
+                                  You and{' '}
+                                </Text>
+                                <Text variant="callout">{row.actorName}</Text>
+                                <Text variant="callout" tone="secondary">
+                                  {' '}
+                                  are now friends
+                                </Text>
+                              </Text>
+                            ) : (
+                              /**
+                               * The ordinary shape, and since 2026-08-29 it is what draws
+                               * every row that names a title: "Suraj commented on your
+                               * Marty Supreme watch", "Suraj watched 100 Meters with you",
+                               * "Suraj ranked The Martian from your recommendation".
+                               *
+                               * Four inline special cases used to live here, two of them
+                               * with matching branches in the accessibility label above.
+                               * `sentenceFor` is those cases as data, so the emphasis and
+                               * the spoken string cannot disagree — the title takes the
+                               * same weight the actor does, because the sentence is about
+                               * the two of them and the thing.
+                               *
+                               * Two lines, so a long season name wraps rather than eating
+                               * the tail of the sentence.
+                               */
+                              <Text variant="callout" numberOfLines={2}>
+                                <Text variant="callout">{row.actorName}</Text>
+                                <Text
+                                  variant="callout"
+                                  tone="secondary"
+                                >{` ${sentence.lead}`}</Text>
+                                {sentence.subject ? (
+                                  <Text variant="callout">{` ${sentence.subject}`}</Text>
+                                ) : null}
+                                {sentence.tail ? (
+                                  <Text
+                                    variant="callout"
+                                    tone="secondary"
+                                  >{` ${sentence.tail}`}</Text>
+                                ) : null}
+                              </Text>
+                            )}
+                            {/* The title on its own line rather than after a separator.
+                              "Suraj recommended a movie" and then "Inception" is the
+                              founder's shape, and it is also what stops a long name
+                              pushing the verb off the row. Not on a fulfilment, whose
+                              sentence already carries the title inline. */}
+                            {subject && !sentence.subject ? (
+                              <Text variant="callout" tone="secondary" numberOfLines={1}>
+                                {subject}
+                              </Text>
+                            ) : null}
+                            {/**
+                             * **What was actually said** (founder, 2026-08-30).
+                             *
+                             * "Ravi commented on your activity" does not tell you whether
+                             * to open it. One line does.
+                             *
+                             * `numberOfLines={1}` is a shape contract as much as a style:
+                             * a comment is up to a thousand characters, and a row that
+                             * grew with it would break the scan rhythm of the whole
+                             * inbox. The server sends at most 140, so this is the last of
+                             * two bounds rather than the only one.
+                             *
+                             * **The text is never withheld here**, and that is deliberate:
+                             * a spoiler-marked or retracted comment arrives as `preview:
+                             * null` from `my_notifications`, so there is no string in this
+                             * component to leak. `previewHidden` is the server saying
+                             * *why*, and "Contains spoilers" is a useful thing to know
+                             * before tapping — where an absent second line reads as a
+                             * rendering bug.
+                             *
+                             * Caption rather than callout, so it sits under the sentence
+                             * as context and does not compete with it.
+                             */}
+                            {/**
+                             * **What was actually achieved**, on the two actorless rows
+                             * (founder, 2026-08-29).
+                             *
+                             * "You earned Whisper 🎉" does not say what Whisper was for,
+                             * and the feed row beside it used to answer with "Bronze",
+                             * which says less. Both lines now come from the same two
+                             * functions the feed reads — `awardAnnouncement` off the
+                             * canonical thresholds, `goalAchievement` off the target the
+                             * completion froze — so the inbox and the feed cannot quote
+                             * different numbers for one event.
+                             *
+                             * Caption and secondary, in the slot a comment preview uses
+                             * on the rows that have one: these two never do.
+                             */}
+                            {row.kind === 'award_earned' && row.award?.achievement ? (
+                              <Text variant="caption" tone="secondary" numberOfLines={1}>
+                                {row.award.achievement}
+                              </Text>
+                            ) : row.kind === 'goal_completed' && row.goal ? (
+                              <Text variant="caption" tone="secondary" numberOfLines={1}>
+                                {goalAchievement(row.goal.category, row.goal.target)}
+                              </Text>
+                            ) : row.kind === 'watchlist_social' ||
+                              row.kind === 'theatrical_release' ? (
+                              <Text variant="caption" tone="secondary" numberOfLines={1}>
+                                {row.kind === 'watchlist_social' ? 'Ask what they thought' : 'On your Watchlist'}
+                              </Text>
+                            ) : row.kind === 'season_premiere' ? (
+                              // When, rather than why: a season premiere is for a reader
+                              // who saved the show or watched the season before, and the
+                              // row does not claim to know which.
+                              <Text variant="caption" tone="secondary" numberOfLines={1}>
+                                {availablePhrase(row.availableOn) ?? 'Now available in the US'}
+                              </Text>
+                            ) : null}
+                            {row.preview ? (
+                              <Text variant="caption" tone="secondary" numberOfLines={1}>
+                                {row.preview}
+                              </Text>
+                            ) : row.previewHidden ? (
+                              <Text variant="caption" tone="tertiary" numberOfLines={1}>
+                                Contains spoilers
+                              </Text>
+                            ) : null}
+                            {/* "2d ago" rather than "23/08/2026". Recency is half of what
+                              an inbox row is telling you, and a bare date makes the
+                              reader do the subtraction — the same argument the
+                              recommendations list already settled, through the same
+                              helper so the two cannot drift. */}
+                            <Text variant="caption" tone="tertiary">
+                              {relativeTime(row.createdAt)}
                             </Text>
-                          )}
-                          {/* The title on its own line rather than after a separator.
-                            "Suraj recommended a movie" and then "Inception" is the
-                            founder's shape, and it is also what stops a long name
-                            pushing the verb off the row. Not on a fulfilment, whose
-                            sentence already carries the title inline. */}
-                          {subject && !sentence.subject ? (
-                            <Text variant="callout" tone="secondary" numberOfLines={1}>
-                              {subject}
-                            </Text>
-                          ) : null}
-                          {/**
-                           * **What was actually said** (founder, 2026-08-30).
-                           *
-                           * "Ravi commented on your activity" does not tell you whether
-                           * to open it. One line does.
-                           *
-                           * `numberOfLines={1}` is a shape contract as much as a style:
-                           * a comment is up to a thousand characters, and a row that
-                           * grew with it would break the scan rhythm of the whole
-                           * inbox. The server sends at most 140, so this is the last of
-                           * two bounds rather than the only one.
-                           *
-                           * **The text is never withheld here**, and that is deliberate:
-                           * a spoiler-marked or retracted comment arrives as `preview:
-                           * null` from `my_notifications`, so there is no string in this
-                           * component to leak. `previewHidden` is the server saying
-                           * *why*, and "Contains spoilers" is a useful thing to know
-                           * before tapping — where an absent second line reads as a
-                           * rendering bug.
-                           *
-                           * Caption rather than callout, so it sits under the sentence
-                           * as context and does not compete with it.
-                           */}
-                          {/**
-                           * **What was actually achieved**, on the two actorless rows
-                           * (founder, 2026-08-29).
-                           *
-                           * "You earned Whisper 🎉" does not say what Whisper was for,
-                           * and the feed row beside it used to answer with "Bronze",
-                           * which says less. Both lines now come from the same two
-                           * functions the feed reads — `awardAnnouncement` off the
-                           * canonical thresholds, `goalAchievement` off the target the
-                           * completion froze — so the inbox and the feed cannot quote
-                           * different numbers for one event.
-                           *
-                           * Caption and secondary, in the slot a comment preview uses
-                           * on the rows that have one: these two never do.
-                           */}
-                          {row.kind === 'award_earned' && row.award?.achievement ? (
-                            <Text variant="caption" tone="secondary" numberOfLines={1}>
-                              {row.award.achievement}
-                            </Text>
-                          ) : row.kind === 'goal_completed' && row.goal ? (
-                            <Text variant="caption" tone="secondary" numberOfLines={1}>
-                              {goalAchievement(row.goal.category, row.goal.target)}
-                            </Text>
-                          ) : row.kind === 'watchlist_social' ||
-                            row.kind === 'theatrical_release' ? (
-                            <Text variant="caption" tone="secondary" numberOfLines={1}>
-                              {row.kind === 'watchlist_social' ? 'Ask what they thought' : 'On your Watchlist'}
-                            </Text>
-                          ) : row.kind === 'season_premiere' ? (
-                            // When, rather than why: a season premiere is for a reader
-                            // who saved the show or watched the season before, and the
-                            // row does not claim to know which.
-                            <Text variant="caption" tone="secondary" numberOfLines={1}>
-                              {availablePhrase(row.availableOn) ?? 'Now available in the US'}
-                            </Text>
-                          ) : null}
-                          {row.preview ? (
-                            <Text variant="caption" tone="secondary" numberOfLines={1}>
-                              {row.preview}
-                            </Text>
-                          ) : row.previewHidden ? (
-                            <Text variant="caption" tone="tertiary" numberOfLines={1}>
-                              Contains spoilers
-                            </Text>
-                          ) : null}
-                          {/* "2d ago" rather than "23/08/2026". Recency is half of what
-                            an inbox row is telling you, and a bare date makes the
-                            reader do the subtraction — the same argument the
-                            recommendations list already settled, through the same
-                            helper so the two cannot drift. */}
-                          <Text variant="caption" tone="tertiary">
-                            {relativeTime(row.createdAt)}
-                          </Text>
+                          </View>
+                          <UnreadDot show={!row.readAt} />
+                        </Pressable>
+                        {beside ? (
+                          <View style={styles.followerBeside} testID="follower-action-beside">
+                            {followerControl}
+                          </View>
+                        ) : null}
+                      </View>
+                      {followerControl && !beside ? (
+                        <View style={styles.followerBelow} testID="follower-action-below">
+                          {followerControl}
                         </View>
-                        <UnreadDot show={!row.readAt} />
-                      </Pressable>
+                      ) : null}
                       {/* The relationship control, on the rows that name somebody the
                         reader has an edge to or could have one to, and nowhere else.
 
-                        **On `follow` and `friendship` it is still an offer that
-                        disappears once taken**, because a control for a relationship
-                        that already exists is a control that can only mislead.
+                        **On `friendship` it is still an offer that disappears once
+                        taken.** `follow` has its own persistent control above
+                        (`followerActionFor`), which reports Following or Requested
+                        instead of vanishing (founder, 2026-12-31).
 
                         **On the two invite rows it is a statement.** Those rows exist
                         to introduce two accounts, and `redeem_invite` creates the
@@ -1169,6 +1381,35 @@ const useStyles = createThemedStyles((theme) => ({
     paddingLeft: theme.layout.gutter + theme.layout.avatar.sm + theme.space[3],
     paddingRight: theme.layout.gutter,
     paddingBottom: theme.space[2],
+  },
+  /**
+   * The follower row with its control beside the sentence: the row's Pressable takes what
+   * is left and the control is centred on the whole text block, sentence and time alike.
+   */
+  besideRow: { flexDirection: 'row', alignItems: 'center', gap: theme.space[3] },
+  // The Pressable's own trailing gutter moves to the control, which is now the row's end.
+  rowBeside: { flex: 1, paddingRight: 0 },
+  followerBeside: { paddingRight: theme.layout.gutter },
+  /**
+   * Under the sentence on a narrow window or at large text, at the text's leading edge —
+   * the inset `rowAction` states for the same reason.
+   */
+  followerBelow: {
+    flexDirection: 'row',
+    paddingLeft: theme.layout.gutter + theme.layout.avatar.sm + theme.space[3],
+    paddingRight: theme.layout.gutter,
+    paddingBottom: theme.space[1],
+  },
+  /**
+   * The full 44pt target as the control's own box: the 36pt `sm` button is centred in it
+   * and its 4pt slop stays inside, so Android cannot clip it and it cannot reach the row
+   * above or below. The width is set per text scale (`followerActionWidth`).
+   */
+  followerSlotBox: {
+    minHeight: theme.layout.minTapTarget,
+    maxWidth: '100%',
+    justifyContent: 'center',
+    alignItems: 'stretch',
   },
   personCopy: { flex: 1, gap: 2 },
   answers: { flexDirection: 'row', gap: theme.space[3] },

@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { invalidateAwards } from '@/features/awards/invalidate';
@@ -49,13 +49,27 @@ type RelationshipRow = {
  * Keyed by the viewer, like every other viewer-relative key here. The answer is
  * *entirely* about who is asking, so a key without the account would be the same
  * defect reviews 6, 10 and 10b each found somewhere else.
+ *
+ * **Every id asked about comes back**, with `following: null` where there is no edge:
+ * the function selects over `unnest(p_user_ids)`. So a successful answer that does not
+ * contain an id is an answer to a *different* question — which is what `keepPrevious`
+ * hands back while the id set changes. A caller that opts into it must read an absent
+ * entry as "not asked yet", never as "no relationship" (`followerActionFor`).
+ *
+ * `keepPrevious` exists for the inbox, whose actor set grows whenever a new row lands:
+ * without it every settled Following on the screen would blank while the new set is read.
  */
-export function useRelationships(userIds: string[], viewerId: string) {
+export function useRelationships(
+  userIds: string[],
+  viewerId: string,
+  options: { keepPrevious?: boolean } = {},
+) {
   const key = [...userIds].sort().join(',');
 
   return useQuery({
     queryKey: ['relationships', viewerId, key],
     enabled: userIds.length > 0,
+    placeholderData: options.keepPrevious ? keepPreviousData : undefined,
     queryFn: async (): Promise<Map<string, Relationship>> => {
       const { data, error } = await supabase.rpc('follow_state_with', { p_user_ids: userIds });
       if (error) throw error;
@@ -117,7 +131,13 @@ export function useMyBlocks(viewerId: string) {
   });
 }
 
-export type SocialWriteResult = { ok: true } | { ok: false; message: string };
+/**
+ * `state` is only ever set by `follow`, and only from the server's own `{status: 'ok',
+ * state}` body: whether the edge landed approved or pending. Absent on every other writer,
+ * and on a replayed follow (`already_applied`), which carries no state.
+ */
+export type SocialWriteResult =
+  { ok: true; state?: 'approved' | 'pending' } | { ok: false; message: string };
 
 /**
  * Follow, unfollow, block, unblock, and answering a request.
@@ -370,17 +390,22 @@ export function useSocialWrites(viewerId: string, surface: Surface) {
      * the database is frozen for this tranche, and this closes the case that actually
      * occurs.
      */
-    follow: ({
+    follow: async ({
       userId,
       priorState,
     }: {
       userId: string;
       priorState: 'none' | 'existing' | 'unknown';
-    }) =>
-      rpc('follow', { p_followee_id: userId }, (data) => {
+    }): Promise<SocialWriteResult> => {
+      // What the server said the edge became, for a caller that has to keep drawing it
+      // if the refetch after the write fails (the inbox's follower row). Additive: every
+      // other caller reads `ok` and `message` exactly as before.
+      const landed: { state?: 'approved' | 'pending' } = {};
+      const result = await rpc('follow', { p_followee_id: userId }, (data) => {
         const body = data as { status?: string; state?: string } | null;
         if (body?.status !== 'ok') return;
         if (body.state !== 'approved' && body.state !== 'pending') return;
+        landed.state = body.state;
 
         // Their phone, if they have one: the recipient's `follow` or `follow_request`
         // notification was written by the statement that just returned. Before the
@@ -405,7 +430,9 @@ export function useSocialWrites(viewerId: string, surface: Surface) {
          */
         void offerPushPermission('follow');
         track({ name: 'follow_created', props: { surface, state: body.state } });
-      }),
+      });
+      return result.ok && landed.state ? { ok: true, state: landed.state } : result;
+    },
     unfollow: ({ userId }: { userId: string }) => rpc('unfollow', { p_followee_id: userId }),
     block: ({ userId }: { userId: string }) => rpc('block', { p_blocked_id: userId }),
     unblock: ({ userId }: { userId: string }) => rpc('unblock', { p_blocked_id: userId }),
