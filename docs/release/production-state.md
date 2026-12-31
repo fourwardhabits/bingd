@@ -1,10 +1,23 @@
 # Production state
 
-**What is live right now.** One page, updated at every production release. Last updated
-**2026-11-26**: the production client is OTA 9, from `main` `3245b91e` (2026-11-25); the database
-is at 217 migrations, head `20261130001300` (#376), equal to `main`. The store table is
-unchanged since the public listings of 2026-11-08. Rows not re-read on 2026-11-26 keep their
-own read dates.
+## Quick Add release on December 31, 2026
+
+[Production](https://expo.dev/accounts/fourward/projects/bingd/branches/production) runs [`9f9bc29a`](https://github.com/fourwardhabits/bingd/commit/9f9bc29a2ba89b81cdd0ae6d03273ce8f361e9c4) on the two runtimes below. [PR #412](https://github.com/fourwardhabits/bingd/pull/412) merged as `e313d179` with identical files. The [release gate](https://github.com/fourwardhabits/bingd/actions/runs/52912798628) and [production workflow](https://expo.dev/accounts/fourward/projects/bingd/workflows/01a2cac8-0d72-7d82-b810-e995a6ba6ab8) passed.
+
+| Platform | Target build | Runtime | Update | Previous group |
+|---|---|---|---|---|
+| iOS | 1.2.0 (18) | `7a1da5b9d20fc1b75a51924dd934fa66220b82ed` | [`01a2cacd-1c79-7d31-a304-50876a2453cd`](https://expo.dev/accounts/fourward/projects/bingd/updates/04413ea3-b264-4cc0-a3c0-0e01fd0d2d13/ios) | [`e14db15c`](https://expo.dev/accounts/fourward/projects/bingd/updates/e14db15c-9c12-4387-bf28-d683d0a221c4) |
+| Android | 1.2.0 (18) | `7bd60b4c1ee0744538d9f407d0b4c19aa38f9ce9` | [`01a2cacd-1c79-7719-90dc-c4c1fbac1ebf`](https://expo.dev/accounts/fourward/projects/bingd/updates/c7538e64-22ce-4f6c-ae1a-d66d622666e3/android) | [`6c75d97d`](https://expo.dev/accounts/fourward/projects/bingd/updates/6c75d97d-8cff-4e82-b053-e8e287ffa042) |
+
+Both Expo groups match the released commit and the [recorded runtimes](../../config/live-runtimes.json). This OTA left store listings and binaries unchanged. Staging phone QA covered saving titles and entering ranking from Watched. The last alignment change passed automated tests. Physical device checks on this production update are unconfirmed.
+
+Quick Add saves movies and shows separately as watched and unranked. Users can rank directly from Watched or through Unranked. Dismissing the reminder leaves the queue available. The ranking queue was enabled at release.
+
+Production has 230 migrations through [`20261231053703`](./production-2026-12-31-quick-add.md). If a rollback is authorized, restore the previous update for each platform from `2b3207b1` and retain the database migration.
+
+## Historical snapshot through November 26, 2026
+
+The sections below describe earlier builds and backend readings on their stated dates. Use the table above for the December 31 release.
 
 This exists because the release documentation was all *runbooks* — how a cutover was done
 on a particular day — and none of it answered "what is production, today". The 2026-09-25
