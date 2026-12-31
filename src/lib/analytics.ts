@@ -1013,6 +1013,8 @@ export type AnalyticsEvent =
    * guess the provider. It is counted when a service is chosen, or when the screen shows
    * an import that is already running (whose provider is the job's).
    */
+  | { name: 'quick_add_opened'; props: { surface: ImportSurface; media_kind: MediaKind; list_version: number } }
+  | { name: 'quick_add_closed'; props: { surface: ImportSurface; media_kind: MediaKind; list_version: number; applied: number; elapsed_seconds: number } }
   | { name: 'import_opened'; props: { surface: ImportSurface; provider?: ImportProviderName } }
   /**
    * The "how to export from Letterboxd" instructions were opened.
@@ -1391,6 +1393,8 @@ export const ANALYTICS_EVENTS = [
   'similar_tab_opened',
   'similar_title_opened',
   // 2026-09-11, the Letterboxd import (Contract V3 §9).
+  'quick_add_opened',
+  'quick_add_closed',
   'import_opened',
   'import_instructions_opened',
   'import_archive_selected',
@@ -1578,6 +1582,8 @@ export const ALLOWED_PROPERTY_KEYS: readonly string[] = [
   // than a measurement of it.
   'films',
   'viewings',
+  'list_version',
+  'elapsed_seconds',
   'applied',
   'unresolved',
   /**

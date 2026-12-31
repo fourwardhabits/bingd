@@ -497,7 +497,13 @@ describe('the profile counts', () => {
   });
 });
 
-describe('after a Letterboxd import ends', () => {
+describe('after Quick Add or a file import ends', () => {
+  it('refreshes all three queues even when the previous queue was empty', () => {
+    const keys = ['movies', 'tv_shows', 'tv_seasons'].map((k) => queryKeys.rankingBacklog(USER, k));
+    const set = invalidatedBy(keys, invalidateAfterImport);
+    for (const key of keys) expect(has(set, key)).toBe(true);
+  });
+
   const touched = () =>
     invalidatedBy([...all, ['profile-stats', USER] as const], invalidateAfterImport);
 

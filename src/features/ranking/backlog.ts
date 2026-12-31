@@ -25,7 +25,7 @@ export type BacklogTarget = {
   mediaItemId: string;
   title: string;
   posterPath: string | null;
-  kind: 'movie' | 'season';
+  kind: 'movie' | 'season' | 'series';
   /** The bucket the reader already chose in bingd. Null: ask "How was it?" first. */
   bucket: BucketId | null;
   /** An open first-ranking session that will come back with its answers. */
@@ -86,7 +86,7 @@ export function parseBacklog(data: unknown): Backlog {
       mediaItemId: row.media_item_id as string,
       title: row.title as string,
       posterPath: row.poster_path ?? null,
-      kind: row.kind === 'season' ? 'season' : 'movie',
+      kind: row.kind === 'series' ? 'series' : row.kind === 'season' ? 'season' : 'movie',
       bucket: (row.bucket && BUCKETS[row.bucket]) || null,
       resume: Boolean(row.resume),
     }));
@@ -123,10 +123,10 @@ export async function rankingBacklog(
  * The backlog's standing in one medium, for Collection: whether it is on, and the exact
  * count the Unranked tab names. One title is read, not the queue.
  */
-export function useRankingBacklog(userId: string, category: RankingCategory) {
+export function useRankingBacklog(userId: string, category: RankingCategory, enabled = true) {
   return useQuery({
     queryKey: queryKeys.rankingBacklog(userId, category),
-    enabled: Boolean(userId),
+    enabled: enabled && Boolean(userId),
     staleTime: 60_000,
     retry: false,
     queryFn: () => rankingBacklog(category, { limit: 1 }),

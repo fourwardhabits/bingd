@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { warmTitle } from '@/features/title/warm-title';
 import { useCurrentProfile } from '@/features/auth';
@@ -48,14 +48,16 @@ type Segment = 'watched' | 'watchlist' | 'unranked';
 /** Movies or TV; TV draws two rankings, seasons and shows (`CollectionMedium`). */
 type Medium = CollectionMedium;
 
-type UnrankedNudgePref = {
-  dismissedAt: string;
-  rankedCountAtDismissal: number;
-  dismissCount: number;
+// The JS runtime survives tab changes, title visits and backgrounding.
+const REMINDER_LAUNCH = Date.now();
+type UnrankedNudgePref = 'never' | { launch: number; latestHistoryAt: number };
+type NudgePrefs = Partial<Record<Medium, UnrankedNudgePref>>;
+type NudgeState = {
+  profileId: string;
+  prefs: NudgePrefs;
 };
 
 const NUDGE_PREF_KEY = 'collection.unranked-nudge';
-const NUDGE_COOLDOWN_DAYS = 14;
 
 /**
  * Which side of the Movies/TV selector this reader was last on, per account.
@@ -158,6 +160,8 @@ const isSegment = (value: unknown): value is Segment =>
  * exist yet — see `client.md` §3.
  */
 export default function CollectionScreen() {
+  const theme = useTheme();
+  const { fontScale } = useWindowDimensions();
   const styles = useStyles();
   const profile = useCurrentProfile();
   /** The side a navigation asked for, if any. See the effect that applies it. */
@@ -203,14 +207,15 @@ export default function CollectionScreen() {
     medium: isMedium(mediumParam) ? mediumParam : 'movies',
   }));
   const medium: Medium = mediumPref.profileId === profile.id ? mediumPref.medium : 'movies';
-  const [nudgePref, setNudgePref] = useState<UnrankedNudgePref | null>(null);
+  const [nudgeState, setNudgeState] = useState<NudgeState | null>(null);
+  const nudgePrefs = nudgeState?.profileId === profile.id ? nudgeState.prefs : null;
+  const nudgePref = nudgePrefs?.[medium] ?? null;
   /**
    * Filters, sort, view mode and shuffle seed, owned here rather than by either
    * section, so they survive switching between Watched and Watchlist. A filter that
    * resets every time you glance at your watchlist is one nobody sets twice.
    */
   const [viewState, setViewState] = useState<CollectionViewState>(initialViewState);
-  const [nudgePrefLoaded, setNudgePrefLoaded] = useState(false);
   /** Whether this reader has touched the selector since their preference was read. */
   const chosenMedium = useRef(false);
   /** The same guard for the view control, for the same race. */
@@ -219,10 +224,18 @@ export default function CollectionScreen() {
   const chosenSegment = useRef(false);
 
   useEffect(() => {
-    readPref<UnrankedNudgePref>(`${profile.id}.${NUDGE_PREF_KEY}`)
-      .then(setNudgePref)
-      .catch(() => setNudgePref(null))
-      .finally(() => setNudgePrefLoaded(true));
+    let cancelled = false;
+    void readPref<NudgePrefs>(`${profile.id}.${NUDGE_PREF_KEY}`)
+      .catch(() => null)
+      .then((stored) => {
+        if (cancelled) return;
+        // Old dismissals were temporary and have no per-medium key.
+        // Never convert one of those into a permanent opt-out.
+        const prefs = stored && typeof stored === 'object' && !('dismissedAt' in stored)
+          ? stored : {};
+        setNudgeState({ profileId: profile.id, prefs });
+      });
+    return () => { cancelled = true; };
   }, [profile.id]);
 
   /**
@@ -421,7 +434,17 @@ export default function CollectionScreen() {
    */
   const unrankedFor = (which: Medium) =>
     filterByMedium(loggedSummary?.unranked ?? [], which).length;
-  const unrankedCount = unrankedFor(medium);
+  const unranked = filterByMedium(loggedSummary?.unranked ?? [], medium);
+  const unrankedCount = unranked.length;
+  // File imports can carry diary dates. Quick Add records a past watch
+  // with neither a date nor a bucket. Only a new, still-unranked title counts.
+  // Remember the server's addition time, so a relaunch, reordering the list
+  // or ranking a title cannot make the same batch look new again.
+  const latestHistoryAt = unranked.reduce((latest, item) => {
+    if (item.kind === 'season' || !item.addedAt) return latest;
+    if (!item.imported && (item.watchedOn || item.bucket)) return latest;
+    return Math.max(latest, Date.parse(item.addedAt) || 0);
+  }, 0);
   const rankedCount = loggedSummary?.rankedCount ?? 0;
 
   const segments: { id: Segment; label: string }[] = useMemo(
@@ -445,8 +468,8 @@ export default function CollectionScreen() {
   /**
    * **A segment the reader chose**, remembered for next time.
    *
-   * Every way a reader moves the segment comes through here: the marquee, the two cards'
-   * View unranked and Rank, the medium switch's fall back to Watched, and a re-press of the
+   * Segment changes come through here from the marquee, the legacy Rank action,
+   * the medium switch's fall back to Watched, and a re-press of the
    * tab. That last one is a choice too (founder, 2026-11-12): what the reader sees after it
    * is Watched, and a restart should show what they last saw rather than revive a Watchlist
    * they just pressed their way out of.
@@ -522,16 +545,19 @@ export default function CollectionScreen() {
    * backend predates it) everything here is exactly as it was.
    */
   const backlog = useRankingBacklog(profile.id, medium);
-  const backlogOn = backlog.data !== undefined && backlog.data.status !== 'disabled';
-  const backlogTotal = backlogOn ? (backlog.data?.total ?? 0) : 0;
+  const seriesQueue = useRankingBacklog(profile.id, 'tv_shows', medium === 'tv_seasons');
+  const seriesTotal = medium === 'tv_seasons' ? (seriesQueue.data?.total ?? 0) : 0;
+  const backlogOn = (backlog.data !== undefined && backlog.data.status !== 'disabled') || seriesTotal > 0;
+  const regularTotal = backlog.data?.total ?? 0;
+  const backlogTotal = regularTotal + seriesTotal;
 
-  const showNudge = shouldShowUnrankedNudge({
-    unrankedCount: backlogOn ? backlogTotal : unrankedCount,
-    rankedCount,
-    pref: nudgePref,
-    loaded: nudgePrefLoaded,
-    rankedCap: !backlogOn,
-  });
+  // Avoid offering the legacy action (or the wrong single TV action)
+  // between the collection read and the two ranking queue reads.
+  const queuesReady = !backlog.isPending && (medium === 'movies' || !seriesQueue.isPending);
+  const paused = nudgePref === 'never' ||
+    (nudgePref?.launch === REMINDER_LAUNCH && latestHistoryAt <= nudgePref.latestHistoryAt);
+  const showNudge = queuesReady && nudgePrefs !== null && !!loggedSummary && !paused &&
+    (backlogOn ? backlogTotal > 0 : unrankedCount > 0 && rankedCount < 50);
 
   /**
    * **My lists**, the one secondary way in (founder, UI cohesion pass, 2026-11-06): the
@@ -541,14 +567,24 @@ export default function CollectionScreen() {
    */
   const openLists = () => router.push('/lists?entry=collection');
 
-  const dismissNudge = async () => {
-    const next: UnrankedNudgePref = {
-      dismissedAt: new Date().toISOString(),
-      rankedCountAtDismissal: rankedCount,
-      dismissCount: (nudgePref?.dismissCount ?? 0) + 1,
-    };
-    setNudgePref(next);
-    await writePref(`${profile.id}.${NUDGE_PREF_KEY}`, next);
+  const dismissNudge = (forever: boolean) => {
+    const next: UnrankedNudgePref = forever ? 'never' : { launch: REMINDER_LAUNCH, latestHistoryAt };
+    const prefs = { ...nudgePrefs, [medium]: next };
+    setNudgeState({ profileId: profile.id, prefs });
+    void writePref(`${profile.id}.${NUDGE_PREF_KEY}`, prefs).catch(() => {});
+  };
+
+  const reminderOptions = () => {
+    Alert.alert(
+      medium === 'movies' ? 'Hide the movie ranking reminder?' : 'Hide the TV ranking reminder?',
+      '“Not now” hides it until your next app launch or import, including Quick Add. You can always start ranking from Collection → Watched ▾ → Unranked.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Don’t show again', onPress: () => dismissNudge(true) },
+        { text: 'Not now', onPress: () => dismissNudge(false) },
+      ],
+      { cancelable: true },
+    );
   };
 
   /**
@@ -578,6 +614,29 @@ export default function CollectionScreen() {
     />
   );
 
+  // Both entry points launch the same session. Pushing directly preserves
+  // the reader's current segment for the trip back from ranking.
+  const mixedTV = seriesTotal > 0 && regularTotal > 0;
+  const rankActions = (
+    <>
+      {seriesTotal > 0 ? (
+        <Button
+          label={!mixedTV ? 'Start ranking' : active === 'watched' ? 'Rank shows' : `Rank shows (${seriesTotal})`}
+          size="sm"
+          onPress={() => router.push('/rank-session?medium=tv_shows&start=backlog')}
+        />
+      ) : null}
+      {regularTotal > 0 ? (
+        <Button
+          label={!mixedTV ? 'Start ranking' : active === 'watched' ? 'Rank seasons' : `Rank seasons (${regularTotal})`}
+          size="sm"
+          onPress={() => router.push(`/rank-session?medium=${medium}&start=backlog`)}
+        />
+      ) : null}
+    </>
+  );
+  const subject = medium === 'movies' ? 'movies' : mixedTV ? 'shows and seasons' : seriesTotal ? 'shows' : 'seasons';
+
   /**
    * The cards under the toolbar, which scroll with it: Watched's unranked or refine prompt,
    * Unranked's Start ranking. Watchlist has none.
@@ -585,35 +644,34 @@ export default function CollectionScreen() {
   const lead =
     active === 'watched' ? (
       showNudge ? (
-        /* **Two answers to one question, side by side.** Rank and Dismiss are a pair, in
-           the order the question asks them, at the notifications screen's compact size.
-           One dismissal: `dismissNudge` records it, and the card stays away until fourteen
-           days have passed and something has been ranked since
-           (`shouldShowUnrankedNudge`). Dismissing hides this card only; Unranked stands as
-           long as anything is unranked.
-
-           **One card slot on Watched, and unranked wins** (unified design §1). The Refine
-           card is drawn only when this one is not. */
+        // Dismiss hides this medium's card. Unranked remains available.
         backlogOn ? (
           <View style={styles.nudge} testID="collection-unranked-card">
             {/* No count on Watched (founder decision 3): this view is a collection, not a
                 task list. The count lives on Unranked. */}
-            <Text variant="callout">You have titles left to rank</Text>
-            <Text variant="footnote" tone="secondary">
-              Finish placing the {medium === 'movies' ? 'movies' : 'seasons'} you’ve
-              already seen.
-            </Text>
-            <View style={styles.nudgeActions}>
-              <Button label="View unranked" size="sm" onPress={() => chooseSegment('unranked')} />
-              <Button
-                label="Dismiss"
-                kind="secondary"
-                size="sm"
-                onPress={() => {
-                  void dismissNudge().catch(() => {});
-                }}
-              />
+            <View style={styles.nudgeHeading}>
+              <View style={styles.nudgeCopy}>
+                <Text variant="callout">You have titles left to rank</Text>
+                <Text variant="footnote" tone="secondary">
+                  Finish placing the {subject} you’ve already seen.
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Hide ranking reminder"
+                onPress={reminderOptions}
+                style={styles.nudgeClose}
+              >
+                {/* Align to the first line even when the title wraps. The button stays 44pt. */}
+                <View
+                  testID="ranking-reminder-close-line"
+                  style={{ height: theme.typography.callout.lineHeight * fontScale, justifyContent: 'center' }}
+                >
+                  <Ionicons name="close" size={20} color={theme.text.secondary} />
+                </View>
+              </Pressable>
             </View>
+            <View style={styles.nudgeActions}>{rankActions}</View>
           </View>
         ) : (
           <View style={styles.nudge}>
@@ -624,34 +682,21 @@ export default function CollectionScreen() {
             </Text>
             <View style={styles.nudgeActions}>
               <Button label="Rank" size="sm" onPress={() => chooseSegment('unranked')} />
-              <Button
-                label="Dismiss"
-                kind="secondary"
-                size="sm"
-                onPress={() => {
-                  void dismissNudge().catch(() => {});
-                }}
-              />
+              <Button label="Dismiss" kind="secondary" size="sm" onPress={() => dismissNudge(false)} />
             </View>
           </View>
         )
       ) : (
         <RefineCard userId={profile.id} medium={medium} />
       )
-    ) : active === 'unranked' && backlogOn && backlogTotal > 0 ? (
+    ) : active === 'unranked' && queuesReady && backlogOn && backlogTotal > 0 ? (
       /* **Start ranking, persistent on Unranked** (unified design §1): no dismiss, and the
          ordinary one-title-at-a-time ranking stays below it. No count line: the segment's
          own count already says how many (founder QA 11-14, §8), so the action sits
          straight under the heading. */
       <View style={styles.nudge} testID="collection-start-ranking-card">
         <Text variant="callout">Rank your unranked titles</Text>
-        <View style={styles.nudgeActions}>
-          <Button
-            label="Start ranking"
-            size="sm"
-            onPress={() => router.push(`/rank-session?medium=${medium}&start=backlog`)}
-          />
-        </View>
+        <View style={styles.nudgeActions}>{rankActions}</View>
       </View>
     ) : null;
 
@@ -1017,6 +1062,15 @@ const useStyles = createThemedStyles((theme) => ({
   listsLinkLabel: { fontFamily: fontFamily.sansMedium },
   pressed: { opacity: 0.6 },
 
+  nudgeHeading: { flexDirection: 'row', alignItems: 'flex-start' },
+  nudgeCopy: { flex: 1, gap: theme.space[2] },
+  nudgeClose: {
+    width: theme.layout.minTapTarget,
+    height: theme.layout.minTapTarget,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+  },
+
   // A column now. As a row it put the copy and the dismissal at opposite edges,
   // which is what made them read as unrelated to each other.
   nudge: {
@@ -1043,6 +1097,7 @@ const useStyles = createThemedStyles((theme) => ({
    */
   nudgeActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: theme.space[2],
     paddingTop: theme.space[1],
     paddingBottom: theme.space[1],
@@ -1056,61 +1111,6 @@ const useStyles = createThemedStyles((theme) => ({
   list: { paddingBottom: theme.space[8] },
   padded: { padding: theme.layout.gutter },
 }));
-
-/**
- * Whether to draw the unranked card.
- *
- * **The one re-eligibility rule: once dismissed, the card comes back only when
- * fourteen days have passed *and* the reader has ranked something since.** Both
- * halves are needed and neither is enough. Time alone would make the card a
- * fortnightly tax on somebody who has decided they are not interested; progress
- * alone would put it back the moment they ranked a single title, which is the
- * one moment they have just demonstrated they do not need telling.
- *
- * Ahead of that sit three conditions that are about the collection rather than
- * about the dismissal: there is nothing to nudge about unless this side of the
- * Movies/TV selector actually holds an unranked title, a reader with fifty
- * ranked titles has the habit and does not need the prompt, and nothing is drawn
- * before the stored preference has been read — a card that appears and then
- * vanishes is worse than one that arrives a frame late.
- *
- * `dismissCount` is recorded but is deliberately not part of the rule. It used
- * to gate a third branch that could never change the answer, because "twice
- * dismissed and no progress since" is already false under the progress test
- * below. It stays in the stored shape as a signal for whoever tunes this next.
- *
- * Dismissal hides *this card only*. The Unranked tab is drawn from
- * `unrankedCount` and is unaffected, so the state stays reachable and clearing
- * the last unranked title removes the underlying condition on its own.
- *
- * `rankedCap` is the fifty-ranked rule, which the unified backlog drops (2026-09-21):
- * an import makes a large backlog common for exactly the reader who ranks a lot, so
- * "has the habit" is no longer a reason to stay quiet about it.
- */
-function shouldShowUnrankedNudge({
-  unrankedCount,
-  rankedCount,
-  pref,
-  loaded,
-  rankedCap = true,
-}: {
-  unrankedCount: number;
-  rankedCount: number;
-  pref: UnrankedNudgePref | null;
-  loaded: boolean;
-  rankedCap?: boolean;
-}) {
-  if (!loaded) return false;
-  if (unrankedCount <= 0) return false;
-  if (rankedCap && rankedCount >= 50) return false;
-  if (!pref) return true;
-
-  const lastDismissedAt = new Date(pref.dismissedAt).getTime();
-  const elapsedDays = (Date.now() - lastDismissedAt) / (1000 * 60 * 60 * 24);
-  if (elapsedDays < NUDGE_COOLDOWN_DAYS) return false;
-
-  return rankedCount > pref.rankedCountAtDismissal;
-}
 
 /** For the inline filter panel's Android Back (P17-4): only while this tab is on top. */
 function useScreenFocused() {

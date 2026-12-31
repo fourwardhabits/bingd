@@ -1,6 +1,6 @@
 import { editorial } from '@/ui/tokens/color';
 import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { Alert, Dimensions, StyleSheet } from 'react-native';
 
 import { hitRect, parentView, type Host } from '@/test-utils/hit-rect';
 import { renderWithProviders } from '@/test-utils/render';
@@ -36,11 +36,17 @@ const mockDelayMs: Record<string, number> = {};
 const mockRpcAnswers: Record<string, unknown> = {};
 /** Every RPC this screen made, by name, so an absence can be gated on the read happening. */
 const mockRpcCalls: string[] = [];
+const mockBacklogCategories: string[] = [];
+const mockCategoryBacklogs = new Map<string, unknown>();
 
 jest.mock('@/lib/supabase', () => ({
   supabase: {
-    rpc: (fn: string) => {
+    rpc: (fn: string, args?: { p_category?: string }) => {
+      if (fn === 'ranking_backlog' && args?.p_category) mockBacklogCategories.push(args.p_category);
       mockRpcCalls.push(fn);
+      if (fn === 'ranking_backlog' && args?.p_category && mockCategoryBacklogs.has(args.p_category)) {
+        return Promise.resolve({ data: mockCategoryBacklogs.get(args.p_category), error: null });
+      }
       return Promise.resolve({ data: mockRpcAnswers[fn] ?? null, error: null });
     },
     from: (table: string) => {
@@ -205,6 +211,8 @@ beforeEach(() => {
   delete mockParams.show;
   for (const key of Object.keys(mockRpcAnswers)) delete mockRpcAnswers[key];
   mockRpcCalls.length = 0;
+  mockBacklogCategories.length = 0;
+  mockCategoryBacklogs.clear();
   mockSetParams.mockClear();
   mockRouterSetParams.mockClear();
   mockPush.mockClear();
@@ -1259,15 +1267,165 @@ describe('the backlog and Refine cards', () => {
     cta: { show: true, count: 4, qualifying: 9, strong: 4, resurface_after: 3 },
   });
 
-  it('Watched: titles left to rank, with no count, and View unranked', async () => {
+  const hideReminder = async (v: View, choice: 'Not now' | 'Don’t show again' | 'Cancel') => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    try {
+      await fireEvent.press(await v.findByRole('button', { name: 'Hide ranking reminder' }));
+      const [, message, buttons] = alert.mock.calls[0]!;
+      expect(message).toContain('Unranked');
+      const button = buttons?.find((b) => b.text === choice);
+      expect(button).toBeDefined();
+      await act(async () => { button?.onPress?.(); });
+    } finally {
+      alert.mockRestore();
+    }
+  };
+
+  it('reopens the Watched prompt for Quick Add after a previous dismissal and starts the movie queue', async () => {
+    const before = Date.now() - 60_000;
+    mockPrefStore[NUDGE_KEY] = {
+      dismissedAt: new Date(before).toISOString(), rankedCountAtDismissal: 59, dismissCount: 1,
+    };
+    mockTables.rankings = Array.from({ length: 59 }, (_, i) => ranked('r' + i, 'movies'));
+    mockTables.user_media = [
+      ...mockTables.rankings.map((_, i) => watched('r' + i, 'movie')),
+      ...Array.from({ length: 22 }, (_, i) => ({
+        ...watched('m' + i, 'movie'),
+        created_at: new Date(before + (i < 13 ? -1000 : 1000)).toISOString(),
+      })),
+    ];
+    mockRpcAnswers.ranking_backlog = backlog(22);
+    const v = await open();
+    await fireEvent.press(await v.findByText('Start ranking'));
+    expect(shown(v)).toBe('Watched');
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledWith('/rank-session?medium=movies&start=backlog');
+  });
+
+  it('Not now hides the movie card across tab changes this launch and leaves TV available', async () => {
+    const added = new Date(Date.now() - 30_000).toISOString();
+    const series = watched('show', 'season');
+    mockTables.user_media = [
+      { ...watched('film', 'movie'), created_at: added },
+      { ...series, media_items: { ...series.media_items, kind: 'series' }, created_at: added },
+    ];
+    mockRpcAnswers.ranking_backlog = backlog(1);
+    const v = await open();
+    await hideReminder(v, 'Not now');
+    await switchTo(v, 'TV');
+    await fireEvent.press(await v.findByText('Rank shows'));
+    expect(shown(v)).toBe('Watched');
+    expect(mockPush).toHaveBeenCalledWith('/rank-session?medium=tv_shows&start=backlog');
+    await switchTo(v, 'Movies');
+    expect(v.queryByText('Start ranking')).toBeNull();
+    await v.unmount();
+    const again = await open();
+    await waitFor(async () => expect(await offered(again)).toContain('Unranked'));
+    expect(again.queryByText('Start ranking')).toBeNull();
+  });
+
+  it('keeps Not now during ordinary browsing but restores it next launch', async () => {
+    const before = Date.now() - 60_000;
+    mockTables.user_media = [
+      { ...watched('old', 'movie'), created_at: new Date(before - 1).toISOString() },
+    ];
+    mockRpcAnswers.ranking_backlog = backlog(1);
+    const v = await open();
+    await hideReminder(v, 'Cancel');
+    expect(v.getByText('Start ranking')).toBeTruthy();
+    await hideReminder(v, 'Not now');
+    await v.unmount();
+    mockTables.user_media.push({
+      ...watched('new', 'movie'), watched_on: '2026-01-01', created_at: new Date(before + 1).toISOString(),
+    });
+    mockRpcAnswers.ranking_backlog = backlog(2);
+    const again = await open();
+    await waitFor(async () => expect(await offered(again)).toContain('Unranked'));
+    expect(again.queryByText('Start ranking')).toBeNull();
+    await again.unmount();
+    const prefs = mockPrefStore[NUDGE_KEY] as {movies:{launch:number}};
+    prefs.movies.launch -= 1000;
+    const next = await open();
+    expect(await next.findByText('Start ranking')).toBeTruthy();
+  });
+
+  it.each([
+    ['Quick Add', 'in_app', null],
+    ['Letterboxd', 'imported', '2025-01-01'],
+    ['IMDb', 'imported', null],
+  ])('a new %s save brings back a snoozed card, but respects Don’t show again', async (_, source, date) => {
+    const now = Date.now();
+    mockTables.user_media = [{ ...watched('old', 'movie'), created_at: new Date(now - 5000).toISOString() }];
+    mockRpcAnswers.ranking_backlog = backlog(1);
+    const v = await open();
+    await hideReminder(v, 'Not now');
+    await v.unmount();
+    mockTables.user_media.push({
+      ...watched('fresh', 'movie'), created_at: new Date(now - 3000).toISOString(), source, watched_on: date,
+    });
+    mockRpcAnswers.ranking_backlog = backlog(2);
+    const fresh = await open();
+    await hideReminder(fresh, 'Don’t show again');
+    expect(fresh.queryByText('Start ranking')).toBeNull();
+    await fresh.unmount();
+    mockTables.user_media.push({ ...watched('last', 'movie'), created_at: new Date(now).toISOString() });
+    mockRpcAnswers.ranking_backlog = backlog(3);
+    const next = await open();
+    await waitFor(async () => expect(await offered(next)).toContain('Unranked'));
+    expect(next.queryByText('Start ranking')).toBeNull();
+    await choose(next, 'Unranked');
+    await fireEvent.press(await next.findByText('Start ranking'));
+    expect(mockPush).toHaveBeenCalledWith('/rank-session?medium=movies&start=backlog');
+  });
+
+  it.each([
+    ['tv_shows', 9, 0],
+    ['tv_seasons', 0, 2],
+  ] as const)('starts %s directly on Watched when only that queue is ready', async (category, shows, seasons) => {
+    mockParams.medium = 'tv_seasons';
+    const item = watched('tv1', 'season');
+    mockTables.user_media = [{
+      ...item, media_items: { ...item.media_items, kind: shows ? 'series' : 'season' },
+    }];
+    mockCategoryBacklogs.set('tv_shows', backlog(shows));
+    mockCategoryBacklogs.set('tv_seasons', backlog(seasons));
+    const v = await open();
+    await fireEvent.press(await v.findByText('Start ranking'));
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledWith('/rank-session?medium=' + category + '&start=backlog');
+    expect(shown(v)).toBe('Watched');
+  });
+
+  it('starts either TV ranking from Watched and retains the separate Unranked route', async () => {
+    mockParams.medium = 'tv_seasons';
+    const item = watched('tv1', 'season');
+    mockTables.user_media = [
+      item, { ...watched('tv2', 'season'), media_items: { ...item.media_items, kind: 'series' } },
+    ];
+    mockCategoryBacklogs.set('tv_shows', backlog(9));
+    mockCategoryBacklogs.set('tv_seasons', backlog(2));
+    const v = await open();
+    await fireEvent.press(await v.findByText('Rank shows'));
+    expect(mockPush).toHaveBeenLastCalledWith('/rank-session?medium=tv_shows&start=backlog');
+    await fireEvent.press(v.getByText('Rank seasons'));
+    expect(mockPush).toHaveBeenLastCalledWith('/rank-session?medium=tv_seasons&start=backlog');
+    expect(shown(v)).toBe('Watched');
+    await hideReminder(v, 'Not now');
+    expect(v.queryByText('Rank shows')).toBeNull();
+    await choose(v, 'Unranked');
+    expect(await v.findByText('Rank shows (9)')).toBeTruthy();
+    expect(v.getByText('Rank seasons (2)')).toBeTruthy();
+  });
+
+  it('Watched: titles left to rank, with no count, and Start ranking', async () => {
     mockTables.user_media = [watched('m1', 'movie'), watched('m2', 'movie')];
     mockRpcAnswers.ranking_backlog = backlog(327);
     const view = await open();
 
     await waitFor(() => expect(view.getByText('You have titles left to rank')).toBeTruthy());
     expect(view.getByText(/Finish placing the movies you.ve\s+already seen\./)).toBeTruthy();
-    expect(view.getByRole('button', { name: 'View unranked' })).toBeTruthy();
-    expect(view.getByRole('button', { name: 'Dismiss' })).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Start ranking' })).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Hide ranking reminder' })).toBeTruthy();
     expect(view.queryByText(/327/)).toBeNull();
     expect(view.queryByText('You have unranked titles')).toBeNull();
   });
@@ -1294,6 +1452,19 @@ describe('the backlog and Refine cards', () => {
       'Start ranking',
     ]);
     expect(view.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+  });
+
+  it('routes mixed TV queues to separate sessions', async () => {
+    mockTables.user_media = [watched('s1', 'season')];
+    mockRpcAnswers.ranking_backlog = backlog(1);
+    const view = await open();
+    await switchTo(view, 'TV');
+    await choose(view, 'Unranked');
+    await fireEvent.press(await view.findByText('Rank shows (1)'));
+    expect(mockBacklogCategories).toEqual(expect.arrayContaining(['tv_shows', 'tv_seasons']));
+    expect(mockPush).toHaveBeenCalledWith('/rank-session?medium=tv_shows&start=backlog');
+    await fireEvent.press(view.getByText('Rank seasons (1)'));
+    expect(mockPush).toHaveBeenCalledWith('/rank-session?medium=tv_seasons&start=backlog');
   });
 
   it('Start ranking opens the backlog session for this medium', async () => {
@@ -1381,12 +1552,20 @@ describe('the backlog and Refine cards', () => {
       expect(boxes.get(actions)!.height).toBe(TARGET);
     };
 
-    it('the unranked card (backlog on): View unranked and Dismiss', async () => {
+    it('the Watched ranking shortcut and close button both have a full touch target', async () => {
       mockTables.user_media = [watched('m1', 'movie'), watched('m2', 'movie')];
       mockRpcAnswers.ranking_backlog = backlog(3);
       const view = await open();
       await waitFor(() => expect(view.getByTestId('collection-unranked-card')).toBeTruthy());
-      check(view, ['View unranked', 'Dismiss']);
+      check(view, ['Start ranking']);
+      const hide = view.getByRole('button', { name: 'Hide ranking reminder' });
+      expect(hide).toHaveStyle({ width: TARGET, height: TARGET, justifyContent: 'flex-start' });
+      const title = view.getByText('You have titles left to rank');
+      const firstLine = StyleSheet.flatten(title.props.style).lineHeight * Dimensions.get('window').fontScale;
+      expect(within(hide).getByTestId('ranking-reminder-close-line')).toHaveStyle({
+        height: firstLine,
+        justifyContent: 'center',
+      });
     });
 
     it('the unranked card (backlog off): Rank and Dismiss', async () => {

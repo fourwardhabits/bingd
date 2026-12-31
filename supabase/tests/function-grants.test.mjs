@@ -826,6 +826,11 @@ const ALLOWED = {
   'claim_refresh21(uuid)': ['authenticated'],
   'read_inbox_rows(uuid[])': ['authenticated'],
 
+  // Quick Add saves only the caller's history or consumes their own announcement.
+  // Both check p_viewer against auth.uid() and keep the underlying tables private.
+  'quick_add(uuid,text,uuid[],uuid)': ['authenticated'],
+  'claim_quick_add(uuid,boolean)': ['authenticated'],
+
   // Added 2026-08-16 with yearly watch goals. The only writer for a table that has
   // a select policy and no write policies, for the usual reason: the clear path is
   // a delete and the set path is an upsert, and expressing "and only your own, and
@@ -989,6 +994,29 @@ test('no function outside the allow-list is executable by a client role', async 
         `Remember that "grant execute ... to authenticated" does not remove the\n` +
         `default PUBLIC grant — see 20260813001800.\n\n  ${unexpected.join('\n  ')}\n`,
     );
+  } finally {
+    await t.close();
+  }
+});
+
+test('Quick Add grants only the two signed-in entry points, with no direct table access', async () => {
+  const t = await createTestDb();
+  try {
+    const grants = await functionPrivileges(t);
+    for (const signature of ['quick_add(uuid,text,uuid[],uuid)', 'claim_quick_add(uuid,boolean)']) {
+      assert.deepEqual(grants.find((fn) => fn.signature === signature), {
+        signature, anon: false, authenticated: true,
+      });
+    }
+    for (const role of ['anon', 'authenticated']) {
+      for (const table of ['quick_add_receipts', 'quick_add_returning']) {
+        const result = await t.sql(
+          "select has_table_privilege($1::name, $2::text, 'SELECT, INSERT, UPDATE, DELETE') as allowed",
+          [role, 'public.' + table],
+        );
+        assert.equal(result.rows[0].allowed, false);
+      }
+    }
   } finally {
     await t.close();
   }

@@ -1,3 +1,4 @@
+import { HONEY } from '@/ui/tokens/wine';
 import { fireEvent, waitFor } from '@testing-library/react-native';
 import { strToU8, zipSync } from 'fflate';
 
@@ -215,7 +216,7 @@ describe('before a file is chosen', () => {
     expect(screen.queryByText(/Titles join your collection/)).toBeNull();
     expect(
       StyleSheet.flatten(screen.getByText('Bring over your Letterboxd history').props.style),
-    ).toMatchObject(theme.typography.title1);
+    ).toMatchObject({...theme.typography.title1,...(HONEY?{fontFamily:'PlayfairDisplay_700Bold'}:{})});
     expect(screen.getByRole('button', { name: 'Letterboxd Export' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Upload Letterboxd file' })).toBeTruthy();
     expect(screen.queryByText(/ZIP stays on your phone/)).toBeNull();

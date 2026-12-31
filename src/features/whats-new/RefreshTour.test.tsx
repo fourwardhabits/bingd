@@ -39,6 +39,32 @@ beforeEach(() => {
       jest.useRealTimers();
     }
   });
+  it('offers a direct path to both pickers when the previous tour is already claimed', async () => {
+    mockClaim.mockResolvedValueOnce({ data: false }).mockResolvedValueOnce({ data: true });
+    await renderWithProviders(<RefreshTour userId="returning" pendingLink={false} />);
+    await fireEvent.press(await screen.findByText('Try Quick Add'));
+    expect(mockNavigate).toHaveBeenCalledWith('/settings/import');
+    expect(mockClaim).toHaveBeenLastCalledWith('claim_quick_add', {
+      p_viewer: 'returning',
+      p_dismiss: false,
+    });
+  });
+  it('keeps a late Quick Add claim for the next Home visit', async () => {
+    let finish!: (v: { data: boolean }) => void;
+    mockClaim.mockResolvedValueOnce({ data: false }).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const home = () => renderWithProviders(<RefreshTour userId="late" pendingLink={false} />);
+    const first = await home();
+    await waitFor(() => expect(mockClaim).toHaveBeenCalledTimes(2));
+    await first.unmount();
+    finish({ data: true });
+    const next = await home();
+    await next.findByText('Try Quick Add');
+    expect(mockClaim).toHaveBeenCalledTimes(2);
+  });
   it('keeps all four screenshots inside the tour until Done', async () => {
     mockClaim.mockResolvedValue({ data: true });
     await open();
