@@ -134,6 +134,8 @@ export type LoggedEntry = {
   language: string | null;
   bucket: 'loved' | 'fine' | 'not_for_me' | null;
   watchedOn: string | null;
+  /** File imports may have an original watch date, unlike Quick Add. */
+  imported?: boolean;
   /**
    * `user_media.created_at` / `watchlist.created_at` — when the title joined this list.
    *
@@ -366,7 +368,7 @@ export function useLoggedCollection(userId: string, { enabled = true }: { enable
                   // not the id that says which series it belongs to. Search needs the id
                   // to answer "has this reader touched any season of this series", which
                   // it cannot do by matching titles.
-                  'media_item_id, bucket, watched_on, created_at, media_items(title, season_number, release_date, poster_path, genres, runtime_minutes, kind, original_language, parent_id, parent:parent_id(title, genres, original_language))',
+                  'media_item_id, bucket, watched_on, source, created_at, media_items(title, season_number, release_date, poster_path, genres, runtime_minutes, kind, original_language, parent_id, parent:parent_id(title, genres, original_language))',
                 )
                 .eq('user_id', userId),
               'media_item_id',
@@ -423,6 +425,7 @@ export function useLoggedCollection(userId: string, { enabled = true }: { enable
               language: meta.language,
               bucket: row.bucket,
               watchedOn: row.watched_on,
+              imported: row.source === 'imported',
               addedAt: row.created_at ?? null,
             } satisfies LoggedEntry,
             ranked: hasPosition.has(row.media_item_id),

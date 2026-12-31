@@ -3,11 +3,15 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import type { Edge } from 'react-native-safe-area-context';
 
-import type { ImportSurface } from '@/lib/analytics';
+import { track, type ImportSurface } from '@/lib/analytics';
+import { supabase } from '@/lib/supabase';
 import { unrankedMovies } from '@/lib/routes';
 import { Button, Screen, Text } from '@/ui/components';
 import { theme, useTheme } from '@/ui/tokens';
 
+import { QuickAdd } from './QuickAdd';
+import { QuickChoices } from './QuickChoices';
+import type { Kind } from './quick-add';
 import { CompletionSummary } from './CompletionSummary';
 import { ExportHelp } from './ExportHelp';
 import { ImportIntro, INTRO_COPY } from './ImportIntro';
@@ -140,6 +144,7 @@ export function ImportScreen({
   surface,
   jobId,
   onboarding,
+  quickUser,
   provider: fixedProvider,
   chooser = false,
 }: {
@@ -160,8 +165,13 @@ export function ImportScreen({
    * already running is shown as running rather than behind a question.
    */
   chooser?: boolean;
+  quickUser?: string;
 }) {
   const router = useRouter();
+  const [started, setStarted] = useState(0);
+  const [picker, setPicker] = useState<Kind | null>(null);
+  const [counts, setCounts] = useState({ movie: 0, series: 0, skipped: 0 });
+  const added = counts.movie + counts.series > 0;
   const [chosen, setChosen] = useState<ImportProvider | null>(null);
   /**
    * Whether this screen opens on the choice of service. Its open is counted on the choice
@@ -247,6 +257,32 @@ export function ImportScreen({
    * padding under it (design-system.md, "The bottom edge belongs to whatever is at the
    * bottom").
    */
+  const dismissCard = Boolean(picker || (onboarding && choosing));
+  useEffect(() => {
+    if (quickUser && dismissCard) {
+      void Promise.resolve(
+        supabase.rpc('claim_quick_add', { p_viewer: quickUser, p_dismiss: true }),
+      ).catch(() => {});
+    }
+  }, [quickUser, dismissCard]);
+  const quick = quickUser ? (
+    <QuickChoices
+      user={quickUser}
+      counts={counts}
+      onPick={(kind) => {
+        setStarted(Date.now());
+        track({
+          name: 'quick_add_opened',
+          props: {
+            surface,
+            media_kind: kind === 'movie' ? 'movie' : 'tv_series',
+            list_version: 1,
+          },
+        });
+        setPicker(kind);
+      }}
+    />
+  ) : null;
   const asking = step !== undefined && state.phase === 'idle' && !chooser;
 
   return (
@@ -260,14 +296,42 @@ export function ImportScreen({
      */
     <Screen includeBottomInset edges={onboarding ? ONBOARDING_EDGES : HEADER_EDGES}>
       {onboarding?.header}
+      {picker && quickUser ? (
+        <QuickAdd
+          key={quickUser + picker}
+          user={quickUser}
+          kind={picker}
+          onClose={(n, skipped) => {
+            track({
+              name: 'quick_add_closed',
+              props: {
+                surface,
+                media_kind: picker === 'movie' ? 'movie' : 'tv_series',
+                list_version: 1,
+                elapsed_seconds: Math.max(0, Math.round((Date.now() - started) / 1000)),
+                applied: n,
+              },
+            });
+            setCounts((old) => ({
+              ...old,
+              [picker]: old[picker] + n,
+              skipped: old.skipped + skipped,
+            }));
+            setPicker(null);
+          }}
+        />
+      ) : null}
       {choosing ? (
         <ChooseProvider
+          quick={quick}
+          added={added}
+          onDone={leave}
           onboarding={step !== undefined}
           onChoose={(next) => {
             opened(next);
             setChosen(next);
           }}
-          onSkip={step ? () => step.onLeave('skipped') : undefined}
+          onSkip={step ? () => step.onLeave(added ? 'continued' : 'skipped') : undefined}
         />
       ) : asking ? (
         <OnboardingQuestion
@@ -521,7 +585,9 @@ function OnboardingQuestion({
   return (
     <ScrollView contentContainerStyle={onboardingStyles.body}>
       <View style={onboardingStyles.intro}>
-        <Text variant="title1" heading="page" accessibilityRole="header">Already use Letterboxd?</Text>
+        <Text variant="title1" heading="page" accessibilityRole="header">
+          Already use Letterboxd?
+        </Text>
         <Text variant="body" tone="secondary">
           Bring over what you’ve watched, your ratings, diary dates, and watchlist. Imported
           titles start unranked, so your bingd rankings stay yours.
@@ -813,33 +879,54 @@ const BALANCED_LINES = {
  * service's own page, with its instructions, its picker, and *Not now* still on it.
  */
 function ChooseProvider({
+  quick,
+  added,
+  onDone,
   onboarding,
   onChoose,
   onSkip,
 }: {
+  quick: React.ReactNode;
+  added: boolean;
+  onDone: () => void;
   onboarding: boolean;
   onChoose: (provider: ImportProvider) => void;
   onSkip?: () => void;
 }) {
   if (onboarding) {
     return (
-      <ScrollView contentContainerStyle={onboardingStyles.body}>
-        <View style={onboardingStyles.intro}>
-          <Text variant="title1" heading="page" accessibilityRole="header">Already tracking movies somewhere else?</Text>
-          <Text variant="body" tone="secondary">
-            Bring your history over from Letterboxd or IMDb. Imported titles start unranked, so
-            your bingd rankings stay yours.
-          </Text>
-        </View>
+      <>
+        <ScrollView contentContainerStyle={onboardingStyles.body}>
+          <View style={onboardingStyles.intro}>
+            <Text variant="title1" heading="page" accessibilityRole="header">
+              Add more to your collection
+            </Text>
+            <Text variant="body" tone="secondary">
+              Add as many as you like. Rank them later from Watched in Collection.
+            </Text>
+          </View>
+          <View style={onboardingStyles.actions}>
+            {quick}
+            <ProviderChoice onChoose={onChoose} />
+            <Text variant="footnote" tone="secondary" style={styles.centred}>
+              Available anytime in Settings → Manage Collection.
+            </Text>
+            <Text variant="footnote" tone="tertiary" style={styles.centred}>
+              Your file stays on your phone. bingd only reads the information needed for your
+              import.
+            </Text>
+          </View>
+        </ScrollView>
         <View style={onboardingStyles.actions}>
-          <ProviderChoice onChoose={onChoose} />
-          {onSkip ? <Button label="Not now" kind="secondary" onPress={onSkip} /> : null}
-          <Text variant="footnote" tone="tertiary" style={styles.centred}>
-            Your file stays on your phone. bingd only reads the information needed for your
-            import.
-          </Text>
+          {onSkip ? (
+            <Button
+              label={added ? 'Continue' : 'Maybe later'}
+              kind={added ? 'primary' : 'secondary'}
+              onPress={onSkip}
+            />
+          ) : null}
         </View>
-      </ScrollView>
+      </>
     );
   }
 
@@ -848,14 +935,20 @@ function ChooseProvider({
       <View style={styles.block}>
         {/* `title1`, the page title the onboarding sibling and each service's page use
             (QA 11-14, §7); `display` stays with the summaries. */}
-        <Text variant="title1" heading="page" accessibilityRole="header">Bring your watch history</Text>
-        <Text variant="body" tone="secondary">
-          Already track movies somewhere else? Bring your history into bingd.
+        <Text variant="title1" heading="page" accessibilityRole="header">
+          Add more to your collection
         </Text>
+        <Text variant="body" tone="secondary">
+          Tap titles you’ve seen or import your watch history.
+        </Text>
+        {quick}
         <ProviderChoice onChoose={onChoose} />
         <Text variant="footnote" tone="tertiary">
-          Imported titles start unranked, so your bingd rankings stay yours.
+          {added
+            ? 'Rank your saved titles anytime from Watched in Collection.'
+            : 'Imported titles start unranked, so your bingd rankings stay yours.'}
         </Text>
+        <Button label="Done" onPress={onDone} />
       </View>
     </ScrollView>
   );

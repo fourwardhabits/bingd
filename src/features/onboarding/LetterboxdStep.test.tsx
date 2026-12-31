@@ -20,7 +20,7 @@ import LetterboxdStepScreen from '../../../app/onboarding/letterboxd';
 
 /**
  * The optional import step (founder, preview QA Round 3, 2026-09-13), which since the
- * founder spec of 2026-11-10 (§9) asks *Already tracking movies somewhere else?* and offers
+ * founder spec of 2026-11-10 (§9) asks *Add more to your collection* and offers
  * Letterboxd, IMDb or Not now. Every Letterboxd behaviour below is the same importer reached
  * one tap later: choose Letterboxd, then *Choose Letterboxd ZIP*.
  *
@@ -179,7 +179,8 @@ const exportZip = () =>
     ),
   });
 
-const called = () => mockRpc.mock.calls.map(([name]) => name as string);
+const called = () =>
+  mockRpc.mock.calls.map(([name]) => name as string).filter((n) => n !== 'claim_quick_add');
 
 const stepEvents = () =>
   mockTrack.mock.calls
@@ -207,9 +208,7 @@ beforeEach(() => {
 /** The question, drawn and settled (the open-job lookup has answered with nothing). */
 const open = async () => {
   const view = await renderWithProviders(<LetterboxdStepScreen />);
-  await waitFor(() =>
-    expect(view.getByText('Already tracking movies somewhere else?')).toBeTruthy(),
-  );
+  await waitFor(() => expect(view.getByText('Add more to your collection')).toBeTruthy());
   if (!mockLiveJobHangs) {
     await waitFor(() => expect(mockLookupsAnswered).toBeGreaterThan(0));
     // The hook's own continuation after the answer.
@@ -234,7 +233,7 @@ const pickLetterboxd = async (view: View) => {
   await fireEvent.press(view.getByRole('button', { name: 'Upload Letterboxd file' }));
 };
 
-const Q = 'Already tracking movies somewhere else?';
+const Q = 'Add more to your collection';
 
 describe('the question', () => {
   it('asks, says what comes over, and offers both answers', async () => {
@@ -242,16 +241,15 @@ describe('the question', () => {
 
     // Founder spec 2026-11-10, §9: the question, then Letterboxd / IMDb / Not now.
     expect(
-      view.getByText(
-        'Bring your history over from Letterboxd or IMDb. Imported titles start unranked, so your bingd rankings stay yours.',
-      ),
+      view.getByText('Add as many as you like. Rank them later from Watched in Collection.'),
     ).toBeTruthy();
     expect(view.getByTestId('choose-letterboxd')).toBeTruthy();
     expect(view.getByTestId('choose-imdb')).toBeTruthy();
     expect(view.getByTestId('logo-letterboxd', { includeHiddenElements: true })).toBeTruthy();
     expect(view.getByTestId('logo-imdb', { includeHiddenElements: true })).toBeTruthy();
-    expect(view.getByRole('button', { name: 'Not now' })).toBeTruthy();
-    // No Rotten Tomatoes, and nothing else.
+    expect(view.getByRole('button', { name: 'Maybe later' })).toBeTruthy();
+    expect(view.getByTestId('quick-movie')).toBeTruthy();
+    expect(view.getByTestId('quick-series')).toBeTruthy();
     expect(view.queryByText(/Rotten Tomatoes/)).toBeNull();
     // The privacy promise travels with the importer into onboarding.
     expect(
@@ -270,14 +268,7 @@ describe('the question', () => {
    * out: the headline and body sit in the scrolling intro, and the footer holds the three
    * actions in the founder's order with the privacy line last, outside what scrolls.
    */
-  /**
-   * **The flow's gutters and type, with the actions right after the words** (founder,
-   * physical preview QA, 2026-09-14, twice). The intro keeps People's values. The actions are
-   * **not** pinned in a footer: this question is two lines, and a pinned footer under two
-   * lines is the large blank band the founder met coming back from *Choose a different file*.
-   * So the actions and the privacy line share the intro's scroll body, in the founder's
-   * order, in the flow's gutter, and nothing between them stretches.
-   */
+  // All four choices scroll, with a separate exit for short screens.
   it('draws the flow’s page, with the actions following the words', async () => {
     const view = await open();
 
@@ -290,7 +281,12 @@ describe('the question', () => {
       gap: theme.space[2],
     });
 
-    const actions = view.getByRole('button', { name: 'Not now' }).parent!;
+    const footer = view.getByRole('button', { name: 'Maybe later' }).parent!;
+    const actions = view.getByTestId('choose-letterboxd').parent!.parent!;
+    expect(footer.parent).not.toBe(actions.parent);
+    expect(StyleSheet.flatten(footer.props.style).paddingHorizontal).toBe(theme.layout.gutter);
+    expect(view.getByTestId('quick-series').parent!.parent).toBe(actions);
+    expect(view.getByTestId('quick-movie').parent!.parent).toBe(actions);
     const actionStyle = StyleSheet.flatten(actions.props.style);
     expect(actionStyle).toMatchObject({
       paddingHorizontal: theme.layout.gutter,
@@ -301,7 +297,7 @@ describe('the question', () => {
     expect(actionStyle.flexGrow).toBeUndefined();
     expect(actionStyle.marginTop).toBeUndefined();
 
-    // The choice, then Not now, then the privacy line, all in the one actions block.
+    // File options and the privacy line share the same scrolling block.
     const choice = view.getByTestId('choose-letterboxd').parent!;
     expect(choice.parent).toBe(actions);
     expect(view.getByTestId('choose-imdb').parent).toBe(choice);
@@ -331,7 +327,7 @@ describe('the question', () => {
     const fresh = await open();
     const outline = (view: typeof fresh) => {
       const headline = view.getByText(Q);
-      const actions = view.getByRole('button', { name: 'Not now' }).parent!;
+      const actions = view.getByTestId('choose-letterboxd').parent!.parent!;
       return JSON.stringify({
         intro: StyleSheet.flatten(headline.parent!.props.style),
         actions: StyleSheet.flatten(actions.props.style),
@@ -391,7 +387,7 @@ describe('Not now', () => {
   it('carries on to People, touches nothing on the server, and says it was skipped', async () => {
     const view = await open();
 
-    await fireEvent.press(view.getByRole('button', { name: 'Not now' }));
+    await fireEvent.press(view.getByRole('button', { name: 'Maybe later' }));
 
     expect(mockReplace).toHaveBeenCalledWith('/onboarding/people');
     expect(stageInMemory('user-1')).toBe('people');
@@ -414,7 +410,7 @@ describe('Not now', () => {
     enqueueCelebrations([{ kind: 'award', awardKey: 'lol-mode', tierKey: 'giggle' }]);
     const view = await open();
 
-    await fireEvent.press(view.getByRole('button', { name: 'Not now' }));
+    await fireEvent.press(view.getByRole('button', { name: 'Maybe later' }));
 
     expect(mockReplace).toHaveBeenCalledWith('/onboarding/people');
     expect(hasCelebrations()).toBe(true);
@@ -502,9 +498,7 @@ describe('importing from the step', () => {
     await waitFor(() =>
       expect(view.getByText('Your Letterboxd import is on its way')).toBeTruthy(),
     );
-    expect(
-      view.getByText(/keeps going even if you close bingd\./),
-    ).toBeTruthy();
+    expect(view.getByText(/keeps going even if you close bingd\./)).toBeTruthy();
     expect(view.getByText(/let you know in bingd when it’s done/)).toBeTruthy();
     // Founder QA, 2026-11-16: one explanation under the heading.
     expect(view.queryByText(/anytime in Settings/)).toBeNull();
@@ -587,7 +581,7 @@ describe('importing from the step', () => {
     mockLiveJobHangs = true;
     const view = await open();
 
-    await fireEvent.press(view.getByRole('button', { name: 'Not now' }));
+    await fireEvent.press(view.getByRole('button', { name: 'Maybe later' }));
 
     expect(mockReplace).toHaveBeenCalledWith('/onboarding/people');
     expect(stepEvents()[0]?.props).toEqual({ step: 'letterboxd', outcome: 'continued' });

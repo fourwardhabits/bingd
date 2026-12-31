@@ -370,7 +370,7 @@ export function invalidateRankingsBesides(
  * folding those in would make every bookmark press refetch surfaces it cannot change.
  */
 /**
- * Everything a finished Letterboxd import can have changed, for whoever is signed in.
+ * Everything a finished Quick Add, Letterboxd or IMDb import can have changed, for whoever is signed in.
  *
  * An import writes a whole history at once on the server, with no client write for any of
  * it to hang an invalidation on, so the screen that sees the job end is what tells the
@@ -382,6 +382,7 @@ export function invalidateRankingsBesides(
 export function invalidateAfterImport(queryClient: QueryClient) {
   for (const prefix of [
     'collection',
+    'ranking-backlog',
     'profile-stats',
     'profile',
     'profile-watchlist',

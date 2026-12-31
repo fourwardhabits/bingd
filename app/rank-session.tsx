@@ -19,7 +19,9 @@ export default function RankSessionRoute() {
   const { medium, start } = useLocalSearchParams<{ medium?: string; start?: string }>();
   return (
     <RankSessionScreen
-      medium={medium === 'tv_seasons' ? 'tv_seasons' : 'movies'}
+      medium={medium === 'tv_shows'
+        ? start === 'refine' ? 'tv_seasons' : 'tv_shows'
+        : medium === 'tv_seasons' ? 'tv_seasons' : 'movies'}
       start={start === 'refine' ? 'refine' : 'backlog'}
       onExit={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/collection'))}
     />

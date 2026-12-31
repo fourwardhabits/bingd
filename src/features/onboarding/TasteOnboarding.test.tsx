@@ -1446,7 +1446,7 @@ describe('First Five guidance (OB-3)', () => {
     expect(view.getByText("Pick a movie you've seen")).toBeTruthy();
     expect(
       view.getByText(
-        'Say how it was, then pick which you liked more. Five picks and your list is started.',
+        'Rank five movies to start your list. After that, add as many movies and shows as you like and rank them later.',
       ),
     ).toBeTruthy();
     expect(view.getByText('0 of 5')).toBeTruthy();
