@@ -72,7 +72,7 @@ export const movieRuns: readonly (readonly number[])[] = [
   [1593, 18360, 181533], // Night at the Museum
   [425, 950, 8355, 57800, 278154], // Ice Age
   [269149, 1084242], // Zootopia
-  [1314481], // The Devil Wears Prada
+  [350, 1314481], // The Devil Wears Prada
 ];
 
 const byMovie = new Map<number, readonly number[]>();
