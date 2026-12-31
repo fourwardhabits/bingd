@@ -928,15 +928,27 @@ describe('the inbox’s two new behaviours', () => {
     series_title: null,
   };
 
-  it('offers Follow back when the reader does not already follow them', async () => {
+  /**
+   * **A "started following you" row shows where the reader stands toward them** (31 Dec 2026).
+   *
+   * It used to offer "Follow back" and drop the control once the reader followed, which read
+   * as the status vanishing after an approval. The row now keeps a status: Follow when there
+   * is no outgoing edge, Following or Requested when there is. `NotificationsInbox.test.tsx`
+   * covers the transitions; these three are the settled states from the same RPC.
+   *
+   * The control waits for `follow_state_with` rather than assuming "none", so there is no
+   * longer a frame of a control that should not be there (the flash recorded here before).
+   */
+  it('offers Follow when the reader does not already follow them', async () => {
     mockRpcResults.my_notifications = [followed];
     mockRpcResults.follow_state_with = [
       { user_id: 'user-2', following: null, followed_by: 'approved', blocked: false },
     ];
     const view = await renderWithProviders(<NotificationsScreen />);
 
-    await waitFor(() => expect(view.getByText('Follow back')).toBeTruthy());
-    await fireEvent.press(view.getByText('Follow back'));
+    await waitFor(() => expect(view.getByText('Follow')).toBeTruthy());
+    expect(view.queryByText('Follow back')).toBeNull();
+    await fireEvent.press(view.getByText('Follow'));
 
     await waitFor(() =>
       expect(mockRpc).toHaveBeenCalledWith(
@@ -946,46 +958,28 @@ describe('the inbox’s two new behaviours', () => {
     );
   });
 
-  /**
-   * **Both of these wait for the control to *go*, and the wait is the assertion.**
-   *
-   * `getByText('Ada')` is the wrong anchor on its own, and this suite failed on CI
-   * proving it (run 32739006812). The row and the relationship come from two different
-   * queries — `my_notifications` and `follow_state_with` — and only the first is settled
-   * when the name is on screen. `canFollowBack(row, outgoing)` returns true while
-   * `outgoing` is `undefined`, so between the two resolutions the row genuinely renders
-   * "Follow back" and then removes it. On a quiet machine both had landed; on a loaded
-   * runner the second had not, and the assertion read the intermediate frame.
-   *
-   * `waitFor` around the absence is not a weaker check — it is the same claim about the
-   * settled state, and it still fails if the control never goes. The `getByText` above
-   * stays, because it is what stops the whole thing passing on a row that never rendered.
-   *
-   * **The flash itself is real and is not a test artefact.** A reader whose follow is
-   * already mutual sees "Follow back" for as long as `follow_state_with` takes. It is a
-   * frame of a control that should not be there, and it is out of scope here — recorded
-   * rather than fixed in a moderation tranche.
-   */
-  it('does not offer it when the follow is already mutual', async () => {
+  it('shows Following when the follow is already mutual', async () => {
     mockRpcResults.my_notifications = [followed];
     mockRpcResults.follow_state_with = [
       { user_id: 'user-2', following: 'approved', followed_by: 'approved', blocked: false },
     ];
     const view = await renderWithProviders(<NotificationsScreen />);
 
-    await waitFor(() => expect(view.getByText('Ada')).toBeTruthy());
-    await waitFor(() => expect(view.queryByText('Follow back')).toBeNull());
+    await waitFor(() => expect(view.getByText('Following')).toBeTruthy());
+    expect(view.queryByText('Follow')).toBeNull();
+    expect(view.queryByText('Follow back')).toBeNull();
   });
 
-  it('does not offer it while the reader’s own request is still pending', async () => {
+  it('shows Requested while the reader’s own request is still pending', async () => {
     mockRpcResults.my_notifications = [followed];
     mockRpcResults.follow_state_with = [
       { user_id: 'user-2', following: 'pending', followed_by: 'approved', blocked: false },
     ];
     const view = await renderWithProviders(<NotificationsScreen />);
 
-    await waitFor(() => expect(view.getByText('Ada')).toBeTruthy());
-    await waitFor(() => expect(view.queryByText('Follow back')).toBeNull());
+    await waitFor(() => expect(view.getByText('Requested')).toBeTruthy());
+    expect(view.queryByText('Follow')).toBeNull();
+    expect(view.queryByText('Follow back')).toBeNull();
   });
 
   it('does not put Follow back beside Approve and Decline', async () => {
@@ -1000,6 +994,7 @@ describe('the inbox’s two new behaviours', () => {
 
     await waitFor(() => expect(view.getByText('Approve')).toBeTruthy());
     expect(view.queryByText('Follow back')).toBeNull();
+    expect(view.queryByText('Follow')).toBeNull();
   });
 
   it('says which kind of thing was recommended, and names it', async () => {

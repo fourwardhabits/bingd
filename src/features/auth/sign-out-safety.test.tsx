@@ -26,15 +26,25 @@
 import { act, render, screen, waitFor } from '@testing-library/react-native';
 import { Text as RNText, View } from 'react-native';
 
+import {
+  followerOverrideSession,
+  heldFollowerOverrides,
+  holdFollowerOverrides,
+} from '@/features/notifications/follower-override-session';
+
 const mockAuth: {
   listener: ((event: string, session: unknown) => void) | null;
+  localSignOut: (() => void) | null;
   session: unknown;
-} = { listener: null, session: { user: { id: 'user-1', email: 'a@b.c' } } };
+} = { listener: null, localSignOut: null, session: { user: { id: 'user-1', email: 'a@b.c' } } };
 
 jest.mock('@/lib/supabase', () => ({
   // `AuthProvider` also listens for the app's own sign-out signal, for the exit that
-  // cannot wait for Supabase's. Unused here; present so the provider can subscribe.
-  onLocalSignOut: () => () => {},
+  // cannot wait for Supabase's. Kept so a test can send it.
+  onLocalSignOut: (cb: () => void) => {
+    mockAuth.localSignOut = cb;
+    return () => {};
+  },
   supabase: {
     auth: {
       getSession: () => Promise.resolve({ data: { session: mockAuth.session } }),
@@ -147,6 +157,7 @@ const signOutHappens = async () => {
 beforeEach(() => {
   mockAuth.session = { user: { id: 'user-1', email: 'a@b.c' } };
   mockAuth.listener = null;
+  mockAuth.localSignOut = null;
   mockReport.mockClear();
 });
 
@@ -241,5 +252,46 @@ describe('the boundary recovering on its own', () => {
     });
 
     expect(view.getByText('recovered')).toBeTruthy();
+  });
+});
+
+/**
+ * **The inbox's unsettled follows end with the session** (2026-12-31 review, GPT §2). They
+ * are held past the inbox so that reopening it cannot offer Follow over a follow that may
+ * have landed, and they speak over a cache that sign-out empties — so sign-out, by either
+ * signal, forgets them, and a follow still being answered cannot write one into the next.
+ */
+describe('the follows the inbox could not confirm', () => {
+  const holdUnconfirmed = (startedIn = followerOverrideSession()) =>
+    holdFollowerOverrides(startedIn, () => ({
+      viewerId: 'user-1',
+      byActor: { them: { kind: 'unconfirmed', after: 1 } },
+    }));
+
+  it.each([
+    ['Supabase’s SIGNED_OUT', signOutHappens],
+    [
+      'the app’s own sign-out signal',
+      async () => {
+        await act(async () => mockAuth.localSignOut?.());
+      },
+    ],
+  ])('are forgotten on %s, and a write answered afterwards is dropped', async (_, signOut) => {
+    await mount(
+      <Gate>
+        <ProtectedScreen />
+      </Gate>,
+    );
+    const startedIn = followerOverrideSession();
+    holdUnconfirmed(startedIn);
+    expect(heldFollowerOverrides()?.byActor.them).toEqual({ kind: 'unconfirmed', after: 1 });
+
+    await signOut();
+
+    expect(screen.getByText('signed out')).toBeTruthy();
+    expect(heldFollowerOverrides()).toBeNull();
+    // A follow tapped before the sign-out and answered after it.
+    holdUnconfirmed(startedIn);
+    expect(heldFollowerOverrides()).toBeNull();
   });
 });

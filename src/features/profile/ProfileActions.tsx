@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Button } from '@/ui/components';
 import { theme } from '@/ui/tokens';
@@ -34,7 +34,43 @@ export type ProfileActionsProps = {
    * relationship (`FollowControl size="compact"`, the same 44pt target) on somebody else's.
    */
   compact?: boolean;
+  /**
+   * **Somebody else's profile, new layout** (founder, 2026-12-31): under the four stats,
+   * `[ Share profile ] [ Follow ]` — Share in the Maroon outline on the left, the
+   * relationship (`FollowControl size="pair"`) on the right, as two equal halves of one
+   * height. Following and Requested keep the same footprint in the outline. Where the
+   * labels would not fit their halves at this width and text size, the two stack at the
+   * full width, Share first, rather than shrinking either label. Takes precedence over
+   * `compact`; the owner's profile and the minimal layout never pass it.
+   */
+  visitor?: boolean;
 };
+
+/**
+ * The visitor pair's labels in em, measured from Inter SemiBold (`Button`'s `headline`),
+ * which is wider than the new layout's Figtree 700 for both — so the arithmetic below
+ * errs toward stacking in either face. `ProfileActions.test.tsx` re-measures them.
+ * `Requested` is the widest relationship label, so the row is sized for it whatever the
+ * state is now, and following somebody never changes the row's shape.
+ */
+export const VISITOR_PAIR_EM = { 'Share profile': 6.21, Requested: 5.189 } as const;
+/** 4% over the measured advance, for hinting and rounding (as `ActionPair`). */
+const ADVANCE_MARGIN = 1.04;
+/** `Button`'s `snug` sides, both of them, plus the 2pt outline border either side. */
+const SNUG_CHROME = theme.space[2] * 2 + 4;
+
+/** Whether Share profile and the relationship fit side by side at their natural size. */
+export function visitorPairFitsRow(
+  windowWidth: number,
+  fontScale: number,
+  horizontalInset: number = theme.layout.gutter * 2,
+) {
+  const half = (windowWidth - horizontalInset - theme.space[2]) / 2;
+  return Object.values(VISITOR_PAIR_EM).every(
+    (em) =>
+      em * theme.typography.headline.fontSize * fontScale * ADVANCE_MARGIN + SNUG_CHROME <= half,
+  );
+}
 
 /**
  * `[ Share Profile ] [ Invite friends ]` — the profile's header actions, one row.
@@ -91,7 +127,31 @@ export type ProfileActionsProps = {
  * wrapped and its button grew to two lines beside a one-line neighbour. `Button`'s own
  * note has the arithmetic.
  */
-export function ProfileActions({ onShare, trailing, compact = false }: ProfileActionsProps) {
+export function ProfileActions({
+  onShare,
+  trailing,
+  compact = false,
+  visitor = false,
+}: ProfileActionsProps) {
+  const { width, fontScale } = useWindowDimensions();
+  if (visitor) {
+    const row = visitorPairFitsRow(width, fontScale);
+    return (
+      <View style={row ? styles.row : styles.stack} testID="profile-actions-pair">
+        {/* Reading order is drawing order in both shapes: Share, then the relationship. */}
+        <View style={row ? styles.half : undefined}>
+          <Button
+            label="Share profile"
+            kind="outline"
+            inset="snug"
+            onPress={onShare}
+            testID="profile-share"
+          />
+        </View>
+        {trailing ? <View style={row ? styles.half : undefined}>{trailing}</View> : null}
+      </View>
+    );
+  }
   if (compact) {
     return (
       <View style={styles.compactRow} testID="profile-actions-compact">
@@ -123,6 +183,8 @@ const styles = StyleSheet.create({
   // thing, and equal weight is what stops the fill reading as the only real control.
   row: { flexDirection: 'row', gap: theme.space[2] },
   half: { flex: 1 },
+  // The visitor pair when it does not fit side by side: full width, Share first.
+  stack: { gap: theme.space[2] },
   // Centred under the stats, inside the profile card (founder Preview QA, 2026-11-07).
   compactRow: {
     flexDirection: 'row',

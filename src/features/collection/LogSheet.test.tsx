@@ -57,6 +57,22 @@ jest.mock('@/lib/supabase', () => ({
 
 jest.mock('@/features/auth', () => ({
   useCurrentProfile: () => ({ id: 'user-1', username: 'sai', display_name: 'Sai' }),
+  // The review editor's audience line reads the author's visibility through the session.
+  useAuth: () => ({ status: 'ready', profile: { id: 'user-1', username: 'sai', display_name: 'Sai' } }),
+}));
+
+/** The author's profile visibility as the review editor's audience line reads it. */
+let mockAuthorVisibility: 'public' | 'private' = 'public';
+jest.mock('@/features/profile/use-profile-visibility', () => ({
+  // The real rule for when an answer counts as established; only the read is stood in for.
+  ...jest.requireActual('@/features/profile/use-profile-visibility'),
+  useProfileVisibility: () => ({
+    isSuccess: true,
+    isFetching: false,
+    isStale: false,
+    fetchStatus: 'idle',
+    data: mockAuthorVisibility,
+  }),
 }));
 
 let issued = 0;
@@ -4653,4 +4669,60 @@ describe('the refresh after a first log', () => {
     expect(callsTo('save_note')).toHaveLength(2);
     expect(callsTo('log_title')).toHaveLength(0);
   } finally {release();prompt.mockRestore()}
+});
+
+/**
+ * **A first watch's review opens on its text** (31 Dec 2026). "First watch" stays with the
+ * private note; the review goes from its header to the input, with one line under it saying
+ * who can read it.
+ */
+(HONEY_LOG ? describe : describe.skip)('the first-watch review editor', () => {
+  type Node = NonNullable<Awaited<ReturnType<typeof renderWithProviders>>['root']>;
+  const flat = (root: Node) => {
+    const out: Node[] = [];
+    const walk = (node: Node) => {
+      out.push(node);
+      for (const child of node.children) if (typeof child !== 'string') walk(child);
+    };
+    walk(root);
+    return out;
+  };
+  const aboveInput = (view: Awaited<ReturnType<typeof open>>, header: string) => {
+    const all = flat(view.root!);
+    const head = view.getAllByRole('header').find((node) => node.props.children === header)!;
+    const input = view.getByPlaceholderText('What did you think?');
+    return all
+      .slice(all.indexOf(head) + 1, all.indexOf(input))
+      .filter((node) => String(node.type) === 'Text' && typeof node.children[0] === 'string')
+      .map((node) => node.children.join(''));
+  };
+  afterEach(() => {
+    mockAuthorVisibility = 'public';
+  });
+
+  it.each([
+    ['public', 'Anyone on bingd'],
+    ['private', 'Approved followers only'],
+  ] as const)('on a %s profile: straight to the text, then %s', async (visibility, line) => {
+    mockAuthorVisibility = visibility;
+    const sheet = await open(filmA);
+    const row = await sheet.findByRole('button', { name: 'bingd review' });
+    await waitFor(() => expect(row.props.accessibilityState?.disabled).not.toBe(true));
+    await fireEvent.press(sheet.getByRole('button', { name: 'bingd review' }));
+
+    expect(aboveInput(sheet, 'Write a review')).toEqual(['Close']);
+    expect(sheet.queryByText('First watch')).toBeNull();
+    const all = flat(sheet.root!);
+    const hint = sheet.getByTestId('review-audience');
+    expect(hint).toHaveTextContent(line);
+    expect(all.indexOf(sheet.note())).toBeLessThan(all.indexOf(hint));
+    expect(all.indexOf(hint)).toBeLessThan(all.indexOf(sheet.getByTestId('writing-actions')));
+  });
+
+  it('keeps First watch on the private note, with no audience line', async () => {
+    const sheet = await open(filmA);
+    await sheet.openNotes();
+    expect(aboveInput(sheet, 'Private note')).toEqual(['Close', 'First watch']);
+    expect(sheet.queryByTestId('review-audience')).toBeNull();
+  });
 });

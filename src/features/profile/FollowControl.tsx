@@ -37,8 +37,13 @@ export type FollowControlProps = {
    * which is the bug this pass is fixing elsewhere. Everything below the styling is
    * shared: the confirmation before unfollowing, the three-state label, `priorState`
    * and its `unknown` case, and `useSocialWrites`.
+   *
+   * `pair` is the trailing half of the visitor's action row in the new layout (founder,
+   * 2026-12-31): Share profile on the left, this on the right, one height and one width.
+   * The regular size with snug sides and **no shrink-to-fit** — `ProfileActions` stacks
+   * the pair instead when the labels would not fit, so the type is never made smaller.
    */
-  size?: 'full' | 'compact';
+  size?: 'full' | 'compact' | 'pair';
 };
 
 /**
@@ -91,6 +96,7 @@ export function FollowControl({
   const { follow, unfollow, unblock, busy } = useSocialWrites(viewerId, surface);
   const state = relationship ?? noRelationship();
   const compact = size === 'compact';
+  const pair = size === 'pair';
 
   if (isSelf) return null;
 
@@ -110,7 +116,8 @@ export function FollowControl({
           kind="secondary"
           size={compact ? 'sm' : 'md'}
           hitSlop={compact ? COMPACT_SLOP : undefined}
-          fit={!compact}
+          fit={!compact && !pair}
+          inset={pair ? 'snug' : 'standard'}
           disabled={busy}
           disabledReason="Saving your last change."
           onPress={() =>
@@ -179,7 +186,8 @@ export function FollowControl({
          *
          * Not in a list: `compact` hugs its own label, so there is nothing to fit it to.
          */
-        fit={!compact}
+        fit={!compact && !pair}
+        inset={pair ? 'snug' : 'standard'}
         accessibilityHint={
           following
             ? `Unfollow ${name}`
