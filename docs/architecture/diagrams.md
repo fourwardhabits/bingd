@@ -1,5 +1,25 @@
 # Architecture diagrams
 
+## A watchlist alert opens a conversation · 2026-12-30
+
+```mermaid
+flowchart TD
+  A["Friend ranks or logs"] --> B{"Interested and eligible?"}
+  B -->|No| C["Skip"]
+  B -->|Yes| D["Group eligible activity"]
+  D --> E{"Still deliverable?"}
+  E -->|No| C
+  E -->|Yes| F["Inbox or push"]
+  F --> G["Resolve as current recipient"]
+  G --> H{"Viewer or request changed?"}
+  H -->|Yes| I["Discard late reply"]
+  H -->|No| J{"Visible post found?"}
+  J -->|Yes| K["Open conversation"]
+  J -->|No| L["Try ordinary title route"]
+```
+
+See [eligibility](../product/proactive-notifications.md) and [resolution](push.md). The fallback requires a valid title target. Diagrams below retain their original design dates.
+
 **As of 2026-11-20.** Production client `1c24b5cd` (OTA), production database at 208
 migrations (head `20261130000300`), `main` `ecd03517`. Source-controlled Mermaid; GitHub
 renders each block.

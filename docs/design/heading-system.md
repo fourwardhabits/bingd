@@ -1,5 +1,9 @@
 # Bingd — Heading system
 
+## Current review checks
+
+Use the [refreshed screen guide](screens.md#current-route-map) for which title, sheet and navigation role appears at each entry. Check the first baseline of a notification against its image, multiline wrapping against the divider and display headings against poster edges. Check the keyboard-open review row at large text sizes. Preserve the action and single-line labels. The measurements below belong to the November refinement.
+
 **Date:** 2026-11-22 · **Brief:** founder, "App-Wide Typography, Section Hierarchy & Spacing Refinement" · **Tokens:** `src/ui/tokens/typography.ts`, `layout.section` in `src/ui/tokens/layout.ts` · **Component:** `SectionHeader`
 
 Two principles from the brief: **similar elements look like one system**, and **headings orient the reader without competing with posters, heroes, rankings and reviews**. The attention order the system is built to keep is artwork and hero first, then the activity or information about it, then navigation, headings, filters and labels.

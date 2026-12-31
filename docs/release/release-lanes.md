@@ -1,5 +1,9 @@
 # The four lanes
 
+## Lane selection · 2026-12-30
+
+Use [the current four-profile table](../README.md#environments-and-terms) and [runtime receipts](production-state.md). Preview and development use staging. Beta and production reach production. Check the EAS environment, backend, installed variant, platform runtime and channel together. An older preview binary may still receive a compatible client update. Never infer parity from matching app screens or labels. The historical lane examples below must be checked against that mapping.
+
 Which builds exist, who is allowed to install them, which backend they talk to, and what
 keeps one lane's work out of another lane's phone.
 

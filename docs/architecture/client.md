@@ -1,5 +1,11 @@
 # Bingd — Client Architecture
 
+## Client boundaries · 2026-12-30
+
+Start at the [current route table](../design/screens.md#current-route-map). Honey selects the refreshed surfaces. The [tab implementation](../../app/%28tabs%29/recommendations.tsx) separates the viewer’s featured choices by medium. [Notification navigation](../../src/features/notifications/use-watchlist-post.ts) abandons outstanding results when the account changes. For screens using a shared cache, test an account switch before treating an on-screen value as the current viewer’s. A failed online write must remain recoverable by the person who initiated it. See [offline scope](offline-sync.md).
+
+The earlier navigation and visual plans follow.
+
 **Version:** v1 design, reconciled with `main` on 2026-11-19
 **Specification:** [`../product/PRD.md`](../product/PRD.md) §5, §7, §16, §24 · [`api.md`](./api.md)
 

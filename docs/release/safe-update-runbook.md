@@ -1,5 +1,11 @@
 # Safe update runbook
 
+## Decision before running commands · 2026-12-30
+
+Resolve the actual [channel and backend](../README.md#environments-and-terms). For production and cloud preview use [cloud OTA](cloud-ota.md) and compare **each platform** with its runtime record. Do not treat a local command below as authority to publish. Native configuration, signing or runtime changes go to the [binary checklist](next-binary-checklist.md). Migrations, sender deployment and feature switches have their own approval and recovery plans.
+
+For rollback, preserve the affected channel, update group, runtime pair, last known good group, symptoms and previous receipt. Check compatibility with current data and APIs. Use §4 only after the owner approves the target. Record one recovery operation, confirm both manifest selections, then verify on a device. Check delivery before repeating a command that appeared to fail.
+
 **The one rule.** JavaScript and assets can be shipped over the air. Anything native needs
 a new build. Anything in the database is a separate, separately reviewed release.
 

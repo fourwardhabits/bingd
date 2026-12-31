@@ -1,4 +1,8 @@
-# Release records, 2026-11-15 to 2026-11-20
+# Release records
+
+## December 30 update
+
+See [current delivery](production-state.md), [database and watchlist upgrade](production-2026-12-30-preview-29.md) and [versioned award goals](production-2026-12-30-award-goals.md). The November index below is historical.
 
 **Imported 2026-11-20** from branch `ops/preview-1115-records` at `c4b966a2`. These are the
 manifests, execution records and handoffs written while releases 1115 through #331 shipped.

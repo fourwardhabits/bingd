@@ -1,5 +1,9 @@
 # Background jobs: what runs, how to tell it is healthy, how to stop it
 
+## Reading the November snapshot
+
+Use the [December schedule and switch table](maintenance.md#schedules-and-controls) and the [workflow, script and configuration inventory](../maintenance/inventory.md) before using the operational examples below. Earlier installed or disabled states describe the observation date only. Separate independent event triggers from timed jobs and verify both database and workflow dispatch for welcome mail. Recheck outstanding jobs and retained receipts before any authorized resume.
+
 **Written 2026-11-20, from read-only queries against production (`abheeqyjzekiowkztfxv`) and
 staging (`fjxhcbowoxuzulwirzyr`) and the migrations on `main` at `ecd03517`.** Measurements
 are aggregates and carry the date they were taken. The release-time detail for each system

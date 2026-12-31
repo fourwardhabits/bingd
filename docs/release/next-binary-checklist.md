@@ -1,5 +1,14 @@
 # Next store binary — checklist
 
+## Owner checkpoint · 2026-12-30
+
+1. Identify [the delivered release](production-state.md), target backend, exact source and both live runtimes. Confirm unused version numbers in both stores and working signing access before building. Check the [renewal register](../ops/maintenance.md#recovery-assumptions-and-renewals).
+2. Verify the upgrade preserves the session and collection on each affected platform. Record any unavailable device checks explicitly. Verify launcher and listing artwork separately. Confirm the production mark and the preview inverse.
+3. After separate upload authorization, prepare drafts only. Reconcile the selected binary, version, What’s New, localized copy, links, availability, [images](../maintenance/store-screenshots.md), [privacy](store-privacy-inventory.md), [review access](store-review-access.md) and account notices. Do not touch unrelated pending edits.
+4. **Stop before sending for review.** Let the owner inspect and submit. Keep manual release and managed publishing enabled unless explicitly changed. Review approval is a separate status from publication. Require specific approval for release scope, then verify availability before recording completion. Never replace or cancel a pending approved release without explicit permission.
+
+Earlier binary-specific requirements below remain a reference for the affected features.
+
 Things that must be true of the **next iOS and Android store binaries**, and that an OTA
 cannot deliver. Each item gets a result and a date when the binary is built. After that,
 this file starts again empty for the binary after.

@@ -1,7 +1,24 @@
 # Bingd — Decision Log
 
+## Current decisions · 2026-12-30
+
+Use the [authority rule](../README.md#authority). The historical decisions below retain their original dates. This entry reconciles the approved release and the subsequent owner feedback. The implementation references are in [current requirements](PRD.md#current-behavior).
+
+| Decision | Reason and boundary |
+| --- | --- |
+| One maroon and cream mobile look, different preview and production icons | Keep navigation predictable and make installed lanes recognizable. Retire the appearance picker while preserving old links. |
+| Preserve usable category results and rotate featured picks | Missing metadata must not hide all posters. Repeat control applies to the lead placement, not taste ranking. |
+| Show only the viewer's own score in Group Picks | Shared interest is not evidence the viewer watched a title. |
+| Open an eligible conversation from friend watch alerts | Recent saves and release windows both matter. Recheck visibility at open and fall back safely. |
+| Normalize comparable award families and protect existing wins | Genre popularity alone must not change a target. Long formats may justify lower thresholds. |
+| Compact review controls, align inbox images and protect streak art | Keep actions usable above the keyboard and preserve legibility. |
+| Hold predictive score UI and watch broadcasts | No implied release date. Keep production and staging behavior aligned while respecting safeguards. |
+| Future store release | Prepare binary and draft metadata. Stop before review for founder inspection. Retain manual release and Play managed publishing unless separately directed. An earlier one-off approval is not reusable. |
+
+## Historical register
+
 **Version:** v0.6
-**Last updated:** 2026-10-31 (§6, proactive notifications, second tranche); 2026-10-28 (§6, proactive notifications; §10, Trending Now shelf); 2026-09-26 (current-state amendments against `9d9683a`; §15, the stopping point, 2026-09-23)
+**Historical updates:** 2026-10-31 (§6, proactive notifications, second tranche); 2026-10-28 (§6, proactive notifications; §10, Trending Now shelf); 2026-09-26 (current-state amendments against `9d9683a`; §15, the stopping point, 2026-09-23)
 **Companion documents:** [`PRD.md`](./PRD.md) · [`open-questions.md`](./open-questions.md) · [`change-log-v0.6.md`](./change-log-v0.6.md)
 
 ---

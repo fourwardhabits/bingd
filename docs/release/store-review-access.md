@@ -1,5 +1,11 @@
 # Store review access — the demo account
 
+## Before the next submission
+
+Use the existing dedicated reviewer identity after the owner confirms it still works on the intended build. Keep a stable, nonpersonal sample collection. Check ordinary login, the reviewer path and reviewer notes without generating mail to invented addresses. Store credentials only in approved private systems and platform review fields. Never put them in screenshots, tickets or a release log. If access fails, pause submission and have the account custodian repair or rotate access. No new user, password reset or use of a personal profile is implied by this checklist.
+
+Record the date, platform, build and pass or failure privately. Stop at the draft for owner inspection as described in the [binary checklist](next-binary-checklist.md).
+
 **Owner:** founder / release shepherd. **Nothing in this document may ever hold a
 credential.**
 

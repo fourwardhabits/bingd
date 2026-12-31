@@ -1,5 +1,9 @@
 # Deferred roadmap — product capability that is specified, wanted, and not being built yet
 
+## Scope checkpoint · 2026-12-30
+
+Keep predicted-score display and broadcast watch plans deferred. Neither the personal score in Group Picks nor a comment arranging a movie night constitutes one of these features. The store screenshot refresh and any website showcase also need their own design and publication decisions. Reconcile earlier backlog entries against [the current PRD](PRD.md#current-behavior) before scheduling them.
+
 **Status:** current as of 2026-08-28, when §5's notifications half shipped. **Stopping-point
 update, 2026-09-23:** the entries below that have since shipped are marked where they stand.
 The summary is here.

@@ -1,5 +1,13 @@
 # Bingd — Data Model
 
+## Schema after the December release
+
+For applied versions use [the ledger and staging exception](../release/production-state.md#database-and-sender). The original tables below describe the starting model.
+
+- **Discovery.** Curated membership lives in compiled source. The catalogue supplies matching `media_items`. An unresolved reference can affect a single card while the rest of the shelf remains usable.
+- **Awards.** [Goal families](../../supabase/migrations/20261230164417_award_goal_families.sql) govern future qualification. Preserve earned history and pins. Cross-check the [version and artwork map](../maintenance/awards.md) before changing identifiers.
+- **Watchlist.** A notification identifies its recipient and subject. A candidate and its cluster actors link it to feed events. The [resolver](../../supabase/migrations/20261230023126_watchlist_conversations.sql) uses those links to enforce current visibility. Copy alone cannot recover a missing relationship.
+
 **Version:** v1 (public alpha)
 **Specification:** [`../product/PRD.md`](../product/PRD.md) v0.6 · [`README.md`](./README.md)
 

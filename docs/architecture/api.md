@@ -1,5 +1,14 @@
 # Bingd — API Surface
 
+## December additions and compatibility
+
+| Call | Caller and result | Failure contract |
+| --- | --- | --- |
+| `watchlist_social_post(p_notification_id uuid)` | Authenticated recipient only. Returns one visible feed-event UUID when a qualifying candidate survives. [SQL](../../supabase/migrations/20261230023126_watchlist_conversations.sql) | Null or an error permits the ordinary title fallback when available. A superseded client request must not navigate. |
+| `discovery_v2` | [Search reader](../../src/features/search/use-search-category.ts) consumes the activity shelves. Compiled lists look up catalogue rows separately. | Treat an ineligible activity set as absent, partial curated coverage as usable, and read errors as failures. |
+
+A migration with a later version can replace a function of the same name. Check its grants and tests before adopting an earlier signature. See [release receipts](../release/production-state.md). The original alpha contracts follow.
+
 **Version:** v1 (public alpha)
 **Specification:** [`../product/PRD.md`](../product/PRD.md) v0.6 · [`README.md`](./README.md)
 

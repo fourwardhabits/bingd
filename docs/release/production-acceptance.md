@@ -1,5 +1,9 @@
 # Production acceptance
 
+## Authorization and proof · 2026-12-30
+
+Use [staging checks](../qa/FOUNDER-QA-CHECKLIST-RC.md) first. The older production procedure below can create records and invoke services. Its presence grants no authorization. For a separately approved live check, bound account, writes, messages, cleanup and time in advance. Use a controlled deliverable inbox only. Preserve existing data and reviewer access. Stop on unexpected sends, privacy issues or inconsistent results. Record source, build, backend, observed outcome and skipped checks without personal identifiers. Store approval and a workflow receipt cannot substitute for device evidence.
+
 **Written 2026-08-26.** How Bingd is proved against the real production database before
 anybody who is not the founder can install it — with controlled accounts, and with cleanup
 that is itself part of the test.

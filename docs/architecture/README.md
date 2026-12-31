@@ -1,5 +1,22 @@
 # Bingd — Architecture Overview
 
+## Maintenance view · 2026-12-30
+
+Follow the [authority and environment map](../README.md#authority) and the [current behavior contract](../product/PRD.md#current-behavior). Trace a symptom from the [route](../design/screens.md#current-route-map) to its feature, then to the server boundary. The November decisions below remain valuable design history. A status beside a decision describes that checkpoint only.
+
+| Boundary | What crosses it | How to isolate a failure |
+| --- | --- | --- |
+| Expo Router → [features](../../src/features) | Session, viewer, route parameters, medium and feature flags | Confirm the installed variant and runtime first. Check loading, empty, access denied and stale data as separate cases. |
+| Search → catalogue | Curated references by kind and provider ID, activity via `discovery_v2` | [Compare coverage](../maintenance/categories.md) before editing the rules. Keep the local curated order separate from server activity and personalized picks. |
+| For You → ranker → display | Candidate order, explanation, first page and the viewer’s previous highlights | A hero change is presentation. Verify [the two histories](../product/recommendations.md) before changing the ranking algorithm. |
+| Authenticated app → Postgres | Caller-scoped reads, ranking operations, reviews, feed visibility, watchlist and award state | Read the [migration ledger](../../config/production-migrations.json) in order. Verify access under the viewer, including after a block. Never derive a personal score from a shared aggregate. |
+| Database → workers → device | Import chunks, enrichment, release events, notification candidates, dispatch and receipts | Distinguish queue health from sender health. Check [function responsibilities](../../supabase/functions/README.md), [scheduled work](../ops/maintenance.md) and [post resolution](push.md). |
+| App → providers | Session, permitted analytics and diagnostics | Review [disclosure changes](../release/store-privacy-inventory.md) at each new field or vendor. Keep private material out of traces. |
+
+For write behavior consult [ranking](ranking.md), [reranking](collection-rerank.md) and [sync status](offline-sync.md). Do not assume the proposed durable queue exists. For storage and side effects consult [data model](data-model.md), [API](api.md), [auth](auth.md) and [push](push.md). A web release has its [own deployment](web-deployment.md). A change to the app never authorizes it.
+
+## Prior architecture record
+
 **Version:** v1 design of 2026-08-12, with a current-state reconciliation of **2026-11-19**, updated **2026-11-20**
 **Status:** Living overview. The AD-n records below are the dated design decisions and are kept
 as written; where the built system has moved, a dated note under the decision says how, and

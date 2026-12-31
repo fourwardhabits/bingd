@@ -1,7 +1,47 @@
 # bingd — Product Requirements Document
 
+## Current behavior
+
+**Maintainer edition · 2026-12-30.** Use this section for the current product contract. The older v0.6 document retains detailed rationale and section numbers. Consult the [decision log](decision-log.md), [screen map](../design/screens.md#current-route-map), [architecture](../architecture/README.md) and [release evidence](../release/production-state.md). This describes intended behavior for the refreshed client. Operational switches and permissions still apply.
+
+### First use and access
+
+A signed-out user chooses an available identity provider, email verification or the existing password route. Resolve account state before fetching private data. Onboarding establishes a profile, taste through initial rankings, optional imports, people and notification choices. Declining a permission must preserve use of the rest of the app. The signed-in shell exposes Feed, Collection, Search, For You and Profile. The internal log route is Search. Settings offers replay of What’s New. An older appearance link returns safely to settings.
+
+### Library, ranking and history
+
+Movies and TV maintain separate browsing contexts. Keep series and seasons distinguishable. Watchlist is future intent, watched is history and unranked is a legitimate state. A title's presence in a watchlist, list, import or group does not create a personal score. Rank through a reaction band and pairwise choices. Display the derived 0–10 score to one decimal. Imported ratings cannot silently assign positions. Confirm ranking mutations online and reconcile failed or concurrent writes before retrying. Changing order does not create a new watch.
+
+A watch can carry its own date, companions, review with spoiler state or private note. A rewatch is another occurrence. Editing an earlier entry must preserve later edits and correctly reconcile associated activity. Only share a review with the audience allowed by the profile. A private note never becomes feed copy. Title detail distinguishes personal, community and following scores and supports relevant history, recommendations, credits, reviews, provider availability and episode or season navigation when available.
+
+Collection supports sorting, filters, grid or list, watched and saved states and user lists. Distinguish imported archive failures, unmatched records, duplicates and pending enrichment. Review a source import against [Letterboxd](letterboxd-import.md), [lists](letterboxd-lists-import.md) or [IMDb](imdb-import.md) before changing mappings. An invite or share link provides routing and attribution only.
+
+### Finding the next watch
+
+Search lets people find titles, people and accounts, revisit recent searches, browse genre choices and open rotating [categories](../maintenance/categories.md). Preserve a session's order. Show a partially available curated shelf. Do not reveal a thin activity shelf to fill space.
+
+For You supports personal suggestions, incoming recommendations and finding a title with friends. User-initiated refresh remembers the last eight **featured** IDs per viewer and medium. Choose the highest eligible fresh choice among the first 20. If all have appeared, use the least recent. Ordinary poster appearances do not consume a featured turn. This is a display rule, not a change to underlying affinity. Group matches and save counts can explain a shared pick. Show a score only from the current viewer’s own ranked record. Keep unseen picks free of an inherited number or score placeholder.
+
+### Community and notifications
+
+Feed activity can group related events for presentation. Preserve the individual event, access rules, reactions and discussion. Comments support replies, mentions and spoilers. Revalidate visibility on entry, including from pushes. Report and block are available where relevant. A private account restricts activity to allowed viewers.
+
+A friend's watch can prompt conversation if the recipient still has the title saved and qualifies through the recent-save or opening window. Respect preference, consent, deduplication, eligibility and caps. Use an accessible event for the conversation. If it is unavailable, use the title fallback. Don't promise immediate delivery or expose a hidden participant. See [notification rules](notifications.md).
+
+### Identity and progress
+
+Profiles show a cover, avatar, relevant counts, permitted activity, goals, streaks and awards. The award book distinguishes earned state from current progress. Up to five earned families can be pinned in the chosen order. Cancel leaves stored choices alone. Threshold changes preserve supported existing achievements. A subsequent removal uses the original unlock rules. [Award lifecycle](../maintenance/awards.md) describes server and display responsibilities.
+
+### Boundaries and acceptance
+
+Predicted-score display, broadcasting a future watch, new marketing imagery and a website refresh remain deferred. Old aspirational sections do not authorize these changes. Before accepting a change, check permissions, empty or unavailable data, retries, cross-account isolation, older clients, mobile layouts and the impacted tests in the screen map. Report what was actually tested separately from what shipped.
+
+## Historical requirements and dated amendments
+
+The original assumptions and dated snapshots below support existing cross-references. They do not supersede the current section.
+
 **Version:** v0.6 (public-alpha final), with **as-built corrections through 2026-08-19** and a **current-product block of 2026-11-20** (below)
-**Status:** Living requirements. The v0.6 specification below is kept as written; the [current-product block](#current-product--2026-11-20-production-client-1c24b5cd-database-208) and the As-built blocks say where the product has moved. *(Original status line: "Build-ready for public-alpha architecture. Product scope re-frozen 2026-08-19." The freeze is historical.)*
+**Status:** Historical requirements. The v0.6 specification below is kept as written; the [November product block](#current-product--2026-11-20-production-client-1c24b5cd-database-208) and the As-built blocks say where the product has moved. *(Original status line: "Build-ready for public-alpha architecture. Product scope re-frozen 2026-08-19." The freeze is historical.)*
 **Date:** 2026-08-12, corrected 2026-08-13 after independent review — see [`change-log-v0.6.md`](./change-log-v0.6.md) §7
 **Supersedes:** `Bingd_PRD_v0.5_Finalization_Draft_20260812.pdf`
 

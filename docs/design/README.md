@@ -1,5 +1,9 @@
 # Bingd — Design
 
+## Start with the shipping interface
+
+Use the [current visual baseline](bingd-ui-and-brand.md), [route and state guide](screens.md#current-route-map) and [theme tokens](../../src/ui/tokens/wine.ts) for mobile work. Treat earlier design-system and heading guidance as context wherever it differs. Store layouts have [their own source and approval history](../maintenance/store-screenshots.md). A mobile redesign does not automatically refresh public assets. Earlier references follow.
+
 **Version:** v1 (public alpha)
 **Specification:** [`../product/PRD.md`](../product/PRD.md) §5
 

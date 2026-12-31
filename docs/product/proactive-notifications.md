@@ -1,5 +1,15 @@
 # Proactive notifications v1
 
+## Saved-title conversations · 2026-12-30
+
+[The updated rule](../../supabase/migrations/20261230023126_watchlist_conversations.sql) admits a recent save **or** a newly opened title. The later cutoff wins.
+
+- A save starts a 336-hour window. A release can reopen interest even if the person saved the title months ago. From opening day, allow 14 calendar days in the reader’s time zone. An opening on the first expires at the start of the fifteenth.
+- Use a regional theatrical opening or season premiere when present. Respect postponement. A withdrawn event removes the release window. Use the catalogue date only when the event is absent. A future opening does not yet extend eligibility.
+- Only relevant rank and log events enter this path. Suppress imports, activity older than a day and subsequent qualifying events in the same transaction. Check both switches, pilot membership where applicable, active reader, mutual approved follows, visibility and unwatched status. Recheck eligibility before delivery. A new save or opening by itself sends nothing.
+
+Test an old save with a fresh opening, a withdrawn release with an expired save, a block before tap and a grouped rating plus log. See [tap behavior](notifications.md) and [job checks](../ops/maintenance.md). The pilot dates and disabled defaults below do not establish today’s switch values.
+
 > **2026-11-22: pilot-ready, still dark.** Migration `20261130001100` (staging only so far) makes a
 > friend count toward `watchlist_social` only above an affinity threshold
 > (`proactive.friend_min_affinity`, 1.5), gives social and theatrical their own switches
