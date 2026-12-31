@@ -15,6 +15,7 @@ import {
   parseTourRecord,
   resetTourStateForTests,
   setTourBackendForTests,
+  tourAutoEnabled,
   type TourBackend,
 } from './tour-state';
 import { TOUR_COPY } from './TourModal';
@@ -182,6 +183,16 @@ describe('who is shown it on their own: deferred until the server can say', () =
     expect(tourShown()).toBe(false);
     expect(backend.read).not.toHaveBeenCalled();
     expect(backend.write).not.toHaveBeenCalled();
+    expect(prefs.writePref).not.toHaveBeenCalled();
+  });
+
+  it('keeps the retired progress protocol off even if a build still sets the switch', async () => {
+    autoOn();
+    setTourBackendForTests(null);
+    expect(tourAutoEnabled()).toBe(false);
+    await render(feed());
+    await settle();
+    expect(tourShown()).toBe(false);
     expect(prefs.writePref).not.toHaveBeenCalled();
   });
 
