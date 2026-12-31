@@ -58,6 +58,15 @@ type RelationshipRow = {
  *
  * `keepPrevious` exists for the inbox, whose actor set grows whenever a new row lands:
  * without it every settled Following on the screen would blank while the new set is read.
+ * **It only ever keeps this viewer's answer** (2026-12-31 review): the key changes when the
+ * account does too, and handing one account's edges to the next as a placeholder would draw
+ * the first account's Following on the second account's rows for the same people.
+ *
+ * Every answer carries which viewer it was for and when, in read order, it was asked
+ * (`relationshipAnswerMeta`). A cached or placeholder answer looks exactly like a fresh one
+ * and its `dataUpdatedAt` is not a reliable clock across keys (zero for a placeholder), so a
+ * caller that must know whether a read *started after* some write compares read marks
+ * instead (`relationshipReadMark`).
  */
 export function useRelationships(
   userIds: string[],
@@ -69,12 +78,18 @@ export function useRelationships(
   return useQuery({
     queryKey: ['relationships', viewerId, key],
     enabled: userIds.length > 0,
-    placeholderData: options.keepPrevious ? keepPreviousData : undefined,
+    placeholderData: options.keepPrevious
+      ? (previous, previousQuery) =>
+          previousQuery?.queryKey[1] === viewerId ? keepPreviousData(previous) : undefined
+      : undefined,
     queryFn: async (): Promise<Map<string, Relationship>> => {
+      // Taken before the request leaves, so the mark says the read cannot predate it.
+      const mark = (lastRelationshipRead += 1);
       const { data, error } = await supabase.rpc('follow_state_with', { p_user_ids: userIds });
       if (error) throw error;
 
       const map = new Map<string, Relationship>();
+      answerMeta.set(map, { viewerId, mark });
       for (const row of (data ?? []) as RelationshipRow[]) {
         map.set(row.user_id, {
           following: row.following,
@@ -86,6 +101,27 @@ export function useRelationships(
     },
   });
 }
+
+/**
+ * Read order for `follow_state_with`, across every caller in this app instance.
+ *
+ * A counter rather than a clock: it only has to say which of two reads was sent first, and
+ * one that only goes up cannot be fooled by two events in one millisecond or a placeholder's
+ * zero timestamp.
+ */
+let lastRelationshipRead = 0;
+const answerMeta = new WeakMap<Map<string, Relationship>, { viewerId: string; mark: number }>();
+
+/** The mark of the latest relationship read sent so far. Any later read has a greater one. */
+export const relationshipReadMark = () => lastRelationshipRead;
+
+/**
+ * Which viewer a successful relationship answer was for, and its read mark. Undefined for a
+ * map this module did not produce (a test's hand-built one, say), which a caller must treat
+ * as proving nothing.
+ */
+export const relationshipAnswerMeta = (answer: ReadonlyMap<string, Relationship> | undefined) =>
+  answer ? answerMeta.get(answer as Map<string, Relationship>) : undefined;
 
 export type BlockedAccount = {
   id: string;
@@ -135,9 +171,16 @@ export function useMyBlocks(viewerId: string) {
  * `state` is only ever set by `follow`, and only from the server's own `{status: 'ok',
  * state}` body: whether the edge landed approved or pending. Absent on every other writer,
  * and on a replayed follow (`already_applied`), which carries no state.
+ *
+ * A failure says whether anything can have been written (`lib/write-outcome.ts`):
+ * `refused` is a refusal the server raised on purpose, or this hook declining to send at
+ * all, and proves nothing changed; `unknown` is a dropped connection, a timeout or anything
+ * else that can hide a commit. A caller that keeps drawing a relationship must not treat
+ * `unknown` as "it did not happen" (the inbox's follower row).
  */
 export type SocialWriteResult =
-  { ok: true; state?: 'approved' | 'pending' } | { ok: false; message: string };
+  | { ok: true; state?: 'approved' | 'pending' }
+  | { ok: false; message: string; outcome: 'refused' | 'unknown' };
 
 /**
  * Follow, unfollow, block, unblock, and answering a request.
@@ -303,13 +346,14 @@ export function useSocialWrites(viewerId: string, surface: Surface) {
      * helper used to return on any error and refresh only afterwards, which is the defect
      * independent review 21e found in four screens; it is the same defect here.
      */
-    if (mustReconcile(classifyWrite(error as { code?: string }))) await refresh();
+    const outcome = classifyWrite(error as { code?: string });
+    if (mustReconcile(outcome)) await refresh();
 
     if (error) {
       const message =
         diagnose(error) ??
         (error instanceof Error ? error.message : 'Something went wrong. Try again.');
-      return { ok: false, message };
+      return { ok: false, message, outcome: outcome === 'refused' ? 'refused' : 'unknown' };
     }
     observe?.(data);
     return { ok: true };
@@ -331,7 +375,8 @@ export function useSocialWrites(viewerId: string, surface: Surface) {
     args: Record<string, unknown>,
     observe?: (data: unknown) => void,
   ): Promise<SocialWriteResult> => {
-    if (busy) return { ok: false, message: 'One at a time.' };
+    // Nothing was sent, so nothing can have been written.
+    if (busy) return { ok: false, message: 'One at a time.', outcome: 'refused' };
     setBusy(true);
     try {
       /**

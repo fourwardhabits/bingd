@@ -2,7 +2,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 
-import { useRelationships, useSocialWrites } from './use-social';
+import {
+  relationshipAnswerMeta,
+  relationshipReadMark,
+  useRelationships,
+  useSocialWrites,
+} from './use-social';
 
 /**
  * What a follow makes stale, asserted as a set rather than one key at a time.
@@ -24,6 +29,11 @@ import { useRelationships, useSocialWrites } from './use-social';
 const mockRpcCalls: { name: string; args: Record<string, unknown> }[] = [];
 /** What the next `follow` reports the edge became. */
 let mockFollowState: 'approved' | 'pending' = 'approved';
+/** An error for the next `follow` instead, by SQLSTATE: `''` is a dropped connection. */
+let mockFollowError: string | null = null;
+/** When set, `follow_state_with` is held open until the test releases it. */
+let mockHoldReads = false;
+const mockHeldReads: (() => void)[] = [];
 
 jest.mock('@/lib/supabase', () => ({
   supabase: {
@@ -31,7 +41,7 @@ jest.mock('@/lib/supabase', () => ({
       mockRpcCalls.push({ name, args });
       if (name === 'follow_state_with') {
         // One row per id asked about, which is the function's own contract.
-        return Promise.resolve({
+        const answer = {
           data: (args.p_user_ids as string[]).map((id) => ({
             user_id: id,
             following: id === 'anna-id' ? 'approved' : null,
@@ -39,7 +49,12 @@ jest.mock('@/lib/supabase', () => ({
             blocked: false,
           })),
           error: null,
-        });
+        };
+        if (mockHoldReads) return new Promise((resolve) => mockHeldReads.push(() => resolve(answer)));
+        return Promise.resolve(answer);
+      }
+      if (name === 'follow' && mockFollowError !== null) {
+        return Promise.resolve({ data: null, error: { code: mockFollowError, message: 'No' } });
       }
       return Promise.resolve({ data: { status: 'ok', state: mockFollowState }, error: null });
     },
@@ -58,6 +73,9 @@ jest.mock('@/features/notifications/push-permission', () => ({
 beforeEach(() => {
   mockRpcCalls.length = 0;
   mockFollowState = 'approved';
+  mockFollowError = null;
+  mockHoldReads = false;
+  mockHeldReads.length = 0;
 });
 
 /**
@@ -240,6 +258,20 @@ describe('what a follow reports', () => {
     mockFollowState = 'pending';
     expect(await followOnce()).toEqual({ ok: true, state: 'pending' });
   });
+
+  /**
+   * **Whether anything can have been written** (2026-12-31 review). A refusal the server
+   * raised proves nothing changed; a dropped connection proves nothing either way, and the
+   * inbox must not read it as "did not follow".
+   */
+  it('calls a refusal refused, and a dropped connection unknown', async () => {
+    mockFollowError = '53400';
+    expect(await followOnce()).toMatchObject({ ok: false, outcome: 'refused' });
+    mockFollowError = '';
+    expect(await followOnce()).toMatchObject({ ok: false, outcome: 'unknown' });
+    mockFollowError = '08006';
+    expect(await followOnce()).toMatchObject({ ok: false, outcome: 'unknown' });
+  });
 });
 
 /**
@@ -276,21 +308,72 @@ describe('the relationship read', () => {
     const { result, rerender } = await read(true);
     await waitFor(() => expect(result.current.data?.has('anna-id')).toBe(true));
 
+    // The new set's read is held, so the window before it answers can be looked at.
+    mockHoldReads = true;
     await rerender({ ids: ['anna-id', 'ben-id', 'cara-id'] });
 
     // Straight after the key changes: the old map, still saying Anna is followed, and
     // saying nothing at all about Cara.
+    expect(mockHeldReads).toHaveLength(1);
     expect(result.current.data?.get('anna-id')?.following).toBe('approved');
     expect(result.current.data?.has('cara-id')).toBe(false);
+    await act(async () => mockHeldReads.shift()?.());
     await waitFor(() => expect(result.current.data?.has('cara-id')).toBe(true));
+  });
+
+  it('marks each answer with its viewer, in the order the reads were sent', async () => {
+    const before = relationshipReadMark();
+    const { result, rerender } = await read(true);
+    await waitFor(() => expect(result.current.data?.has('anna-id')).toBe(true));
+    const first = relationshipAnswerMeta(result.current.data);
+    expect(first).toEqual({ viewerId: 'viewer', mark: before + 1 });
+
+    await rerender({ ids: ['anna-id', 'cara-id'] });
+    await waitFor(() => expect(result.current.data?.has('cara-id')).toBe(true));
+    expect(relationshipAnswerMeta(result.current.data)?.mark).toBeGreaterThan(first!.mark);
+    expect(relationshipReadMark()).toBe(relationshipAnswerMeta(result.current.data)?.mark);
+    // A map this module did not produce carries nothing, and so proves nothing.
+    expect(relationshipAnswerMeta(new Map())).toBeUndefined();
+  });
+
+  /**
+   * **Never one account's answer for another** (2026-12-31 review). The key changes with
+   * the viewer, and `keepPrevious` would otherwise hand the first account's edges to the
+   * second as a placeholder — Following on the wrong account's rows for the same people.
+   */
+  it('keeps nothing across an account change, even when asked to keep the previous answer', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result, rerender } = await renderHook(
+      ({ viewer }: { viewer: string }) =>
+        useRelationships(['anna-id', 'ben-id'], viewer, { keepPrevious: true }),
+      { wrapper, initialProps: { viewer: 'viewer' } },
+    );
+    await waitFor(() => expect(result.current.data?.get('anna-id')?.following).toBe('approved'));
+
+    // The second account's read is held, so this is the window a placeholder would fill.
+    mockHoldReads = true;
+    await rerender({ viewer: 'someone-else' });
+
+    expect(mockHeldReads).toHaveLength(1);
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.isPlaceholderData).toBe(false);
+    await act(async () => mockHeldReads.shift()?.());
+    await waitFor(() =>
+      expect(relationshipAnswerMeta(result.current.data)?.viewerId).toBe('someone-else'),
+    );
   });
 
   it('keeps nothing across a key change unless asked to', async () => {
     const { result, rerender } = await read(false);
     await waitFor(() => expect(result.current.data?.has('anna-id')).toBe(true));
 
+    mockHoldReads = true;
     await rerender({ ids: ['anna-id', 'ben-id', 'cara-id'] });
 
+    expect(mockHeldReads).toHaveLength(1);
     expect(result.current.data).toBeUndefined();
   });
 });

@@ -1284,10 +1284,21 @@ export function relationshipActionFor(
  *   unfollowing and withdrawing live behind their confirmation.
  * - `checking` — nobody has looked yet. A reserved slot, never a `Follow` that might be
  *   wrong for a second.
- * - `retry` — the read failed and there is no answer for this actor to show. Retrying
- *   asks again; it never writes.
+ * - `unloaded` — the read failed and there is no answer for this actor to show. The row
+ *   draws no control of its own: one shared notice above the list says so and carries the
+ *   single Retry for the batch (2026-12-31 review — a Retry on every row was too much).
+ * - `unconfirmed` — the reader pressed Follow and the outcome is not known: the reply was
+ *   lost, or a replay did not say which state the edge is in, and no read since has
+ *   answered for this actor (`follower-overrides.ts`). Its own Retry reads and never writes,
+ *   and no follow can be sent until a read settles it.
  */
-export type FollowerAction = 'follow' | 'following' | 'requested' | 'checking' | 'retry';
+export type FollowerAction =
+  | 'follow'
+  | 'following'
+  | 'requested'
+  | 'checking'
+  | 'unloaded'
+  | 'unconfirmed';
 
 /**
  * The control on a `follow` row, or nothing (founder, 2026-12-31).
@@ -1303,7 +1314,10 @@ export type FollowerAction = 'follow' | 'following' | 'requested' | 'checking' |
  * always has an entry for them — with `following: null` when there is no edge. An absent
  * entry therefore means this actor was not part of any read that has answered (the first
  * load, or a newly arrived row while the previous answer is still on screen), and that is
- * `checking`, or `retry` once the read has failed.
+ * `checking`, or `unloaded` once the read has failed.
+ *
+ * `unconfirmed` comes before any edge: a follow whose outcome is unknown is not answered by
+ * an older read that happens to be on screen, whatever it says.
  *
  * Nothing for a row with no actor, no handle to open (the account is gone), the reader
  * themselves, or somebody the reader has blocked — the block removes the row server-side
@@ -1314,11 +1328,13 @@ export function followerActionFor(
   viewerId: string,
   edge: OutgoingEdge | undefined,
   readFailed: boolean,
+  unconfirmed = false,
 ): FollowerAction | null {
   if (row.kind !== 'follow') return null;
   if (!row.actorId || !row.actorUsername || row.actorId === viewerId) return null;
   if (edge?.blocked) return null;
-  if (!edge) return readFailed ? 'retry' : 'checking';
+  if (unconfirmed) return 'unconfirmed';
+  if (!edge) return readFailed ? 'unloaded' : 'checking';
   if (edge.following === 'approved') return 'following';
   if (edge.following === 'pending') return 'requested';
   return 'follow';

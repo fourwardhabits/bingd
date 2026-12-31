@@ -33,7 +33,22 @@ describe('followerActionFor', () => {
 
   it('reads an absent entry as not yet asked, never as no edge', () => {
     expect(followerActionFor(row(), 'me', undefined, false)).toBe('checking');
-    expect(followerActionFor(row(), 'me', undefined, true)).toBe('retry');
+    // No answer and a failed read: the row draws nothing; the inbox's one notice speaks.
+    expect(followerActionFor(row(), 'me', undefined, true)).toBe('unloaded');
+  });
+
+  it('says a follow with an unknown outcome is unconfirmed, whatever an older read says', () => {
+    for (const edge of [undefined, { following: null }, { following: 'approved' as const }]) {
+      for (const failed of [false, true]) {
+        expect(followerActionFor(row(), 'me', edge, failed, true)).toBe('unconfirmed');
+      }
+    }
+    // A block still draws nothing, and so does every row that never draws a control.
+    expect(followerActionFor(row(), 'me', { blocked: true }, false, true)).toBeNull();
+    expect(followerActionFor(row({ actorId: 'me' }), 'me', undefined, false, true)).toBeNull();
+    expect(
+      followerActionFor(row({ kind: 'friendship' } as Partial<Notification>), 'me', undefined, false, true),
+    ).toBeNull();
   });
 
   it('keeps a settled answer when a later read fails', () => {

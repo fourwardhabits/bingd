@@ -1,6 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
-import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -19,6 +27,16 @@ import {
   followerActionFitsInline,
   followerActionWidth,
 } from '@/features/notifications/follower-action-layout';
+import {
+  answerFor,
+  followerStanding,
+  noOverrides,
+  overridesFor,
+  retireSettled,
+  settles,
+  withOverride,
+  type FollowerOverrides,
+} from '@/features/notifications/follower-overrides';
 import { recordNotificationOpen } from '@/features/notifications/open-telemetry';
 import { useWatchlistPost } from '@/features/notifications/use-watchlist-post';
 import { hintFor, hrefFor, targetFor } from '@/features/notifications/routing';
@@ -42,7 +60,12 @@ import {
   type InboxSection,
   type Notification,
 } from '@/features/notifications/use-notifications';
-import { useRelationships, useSocialWrites } from '@/features/profile/use-social';
+import {
+  relationshipReadMark,
+  useRelationships,
+  useSocialWrites,
+  type SocialWriteResult,
+} from '@/features/profile/use-social';
 import { relativeTime } from '@/features/recommendations/use-sent-to-you';
 import { compactName } from '@/lib/titles';
 import {
@@ -193,6 +216,12 @@ const GEAR_OVERHANG = { x: 3, y: 2 };
  * past the glyph it hides behind.
  */
 const GEAR_PLUG_SIZE = GEAR_BADGE_SIZE * 0.4;
+
+/** Nothing the relationship read can return: the follower rows' first answer is always new. */
+const NOT_SEEN = Symbol('not seen');
+
+/** Under a follower sentence whose follow has an unknown outcome, and in its spoken label. */
+const UNCONFIRMED_FOLLOW = 'Couldn’t confirm your follow';
 
 /**
  * The three shelves, in the small-caps maroon voice every section on this surface
@@ -430,63 +459,143 @@ export default function NotificationsScreen() {
    * that might have committed before it returns, and a success refetches again here —
    * so there is never a moment where Follow can be pressed against a stale answer.
    *
-   * **What the server said the edge became is kept until a later read speaks.** A follow
-   * that commits and is followed by a failed refetch would otherwise leave the old answer
-   * — no edge — on screen, and the row would offer Follow for a follow that exists. The
-   * server's own `{status: 'ok', state}` is drawn instead, until any successful read
-   * completes after it: from then on that read is the truth, including an unfollow made
-   * on the profile afterwards.
+   * **Three outcomes, not two** (2026-12-31 review). A refusal proves nothing was written
+   * and says so. A confirmed `{status: 'ok', state}` is drawn as that state. Anything else
+   * — a reply lost after the request left, or a replay answered `already_applied` with no
+   * state — is *unknown*, and the row neither offers Follow again nor claims Following
+   * until a read sent after the write has answered for this actor. Cached or retained data
+   * cannot settle it: TanStack keeps the last good answer through a failed refetch, and
+   * that answer predates the write (`follower-overrides.ts`).
+   *
+   * What the server said, or did not say, is held as an override until such a read lands,
+   * and then retired for good — so an unfollow confirmed later on the profile is never
+   * overturned by an old override coming back with a placeholder batch.
    */
+  const viewerId = profile.id;
+  /**
+   * **The answer the follower rows draw from**: this viewer's current answer, or else the
+   * last one this viewer actually received. A placeholder is only kept while a new actor
+   * batch is pending; if that read *fails*, TanStack drops it, and every settled Following
+   * on the screen would blank because one new row could not be looked up. The kept answer
+   * is a real read for this account, so its states are safe to keep showing — and its read
+   * mark is old, so it can never settle a follow made after it (`follower-overrides.ts`).
+   */
+  const currentAnswer = answerFor(relationships.data, viewerId);
+  const [lastAnswer, setLastAnswer] = useState<{
+    viewerId: string;
+    answer: NonNullable<typeof currentAnswer>;
+  } | null>(null);
   const savingFollow = useRef(new Set<string>());
   const [savingActors, setSavingActors] = useState<ReadonlySet<string>>(() => new Set());
-  const [landed, setLanded] = useState<
-    Readonly<Record<string, { state: 'approved' | 'pending'; at: number }>>
-  >({});
+  const [overrideStore, setOverrideStore] = useState<FollowerOverrides>(() =>
+    noOverrides(viewerId),
+  );
+  /**
+   * On each new answer, or a new account: retire whatever the answer settles, drop another
+   * account's store outright, and keep the answer if it is this account's. Adjusted during
+   * render rather than in an effect, so no frame ever draws a retired override after the
+   * read that retired it (React's "storing information from previous renders").
+   */
+  const [seenAnswer, setSeenAnswer] = useState<{ data: unknown; viewerId: string }>(() => ({
+    data: NOT_SEEN,
+    viewerId,
+  }));
+  if (seenAnswer.data !== relationships.data || seenAnswer.viewerId !== viewerId) {
+    setSeenAnswer({ data: relationships.data, viewerId });
+    setOverrideStore((store) => retireSettled(store, viewerId, relationships.data));
+    if (currentAnswer) setLastAnswer({ viewerId, answer: currentAnswer });
+  }
+  const followerAnswer =
+    currentAnswer ?? (lastAnswer?.viewerId === viewerId ? lastAnswer.answer : undefined);
+  const overrides = overridesFor(overrideStore, viewerId);
 
   const followFromRow = async (row: Notification) => {
     const actorId = row.actorId;
-    if (!actorId || savingFollow.current.has(actorId)) return;
-    savingFollow.current.add(actorId);
+    // Saving is keyed by account as well, so a write still in flight for one account never
+    // holds the same person's row for the next.
+    const saveKey = `${viewerId}:${actorId}`;
+    if (!actorId || savingFollow.current.has(saveKey)) return;
+    // No second write while the first one's outcome is unknown: Retry reads, it never writes.
+    if (overrides.byActor[actorId]?.kind === 'unconfirmed') return;
+    savingFollow.current.add(saveKey);
     setSavingActors(new Set(savingFollow.current));
     try {
-      const known = relationships.data?.get(actorId);
-      const result = await follow({
-        userId: actorId,
-        // The control only offers Follow on an answered read with no edge, so this is
-        // 'none' in practice; spelled out so it can never claim more than was known.
-        priorState: known === undefined ? 'unknown' : known.following ? 'existing' : 'none',
-      });
-      if (!result.ok) {
-        /**
-         * Reconciled before the control comes back. A reply lost after the commit is
-         * reported as a failure, and `useSocialWrites` has already invalidated on it; this
-         * read is the one the row will draw from, and if it shows the edge the follow did
-         * land — saying "Could not follow" beside a Following would be the false message.
-         */
-        const fresh = await relationships.refetch();
-        if (!fresh.data?.get(actorId)?.following) Alert.alert('Could not follow', result.message);
+      const known = followerAnswer?.get(actorId);
+      let result: SocialWriteResult;
+      try {
+        result = await follow({
+          userId: actorId,
+          // The control only offers Follow on an answered read with no edge, so this is
+          // 'none' in practice; spelled out so it can never claim more than was known.
+          priorState: known === undefined ? 'unknown' : known.following ? 'existing' : 'none',
+        });
+      } catch (error) {
+        // A throw after the request left is as uncertain as a lost reply.
+        result = {
+          ok: false,
+          outcome: 'unknown',
+          message: error instanceof Error ? error.message : 'Something went wrong. Try again.',
+        };
+      }
+      if (!result.ok && result.outcome === 'refused') {
+        Alert.alert('Could not follow', result.message);
         return;
       }
-      const state = result.state;
-      if (state) setLanded((prev) => ({ ...prev, [actorId]: { state, at: Date.now() } }));
-      await Promise.all([notifications.refetch(), relationships.refetch()]);
+      // Every read sent from here on was sent after the server answered (or failed to).
+      const after = relationshipReadMark();
+      if (result.ok && result.state) {
+        const override = { kind: 'landed', state: result.state, after } as const;
+        setOverrideStore((store) => withOverride(store, viewerId, actorId, override));
+        await Promise.all([notifications.refetch(), relationships.refetch()]);
+        return;
+      }
+      const override = { kind: 'unconfirmed', after } as const;
+      setOverrideStore((store) => withOverride(store, viewerId, actorId, override));
+      const [fresh] = await Promise.all([
+        relationships.refetch(),
+        result.ok ? notifications.refetch() : null,
+      ]);
+      /**
+       * Said only once a fresh read proves it: the reply was lost and the read sent after it
+       * shows no edge. If that read failed too, the row stays unconfirmed with its Retry and
+       * nothing claims either outcome.
+       */
+      if (
+        !result.ok &&
+        settles(fresh.data, viewerId, actorId, override) &&
+        !fresh.data?.get(actorId)?.following
+      ) {
+        Alert.alert('Could not follow', result.message);
+      }
     } finally {
-      savingFollow.current.delete(actorId);
+      savingFollow.current.delete(saveKey);
       setSavingActors(new Set(savingFollow.current));
     }
   };
 
-  /** The reader's outgoing edge to a follower, with a just-landed follow kept visible. */
-  const followerEdge = (actorId: string | null) => {
-    if (!actorId) return undefined;
-    const edge = relationships.data?.get(actorId);
-    const mine = landed[actorId];
-    if (mine && relationships.dataUpdatedAt <= mine.at && !edge?.following && !edge?.blocked) {
-      return { ...edge, following: mine.state };
-    }
-    return edge;
-  };
+  /** Where the reader stands with a follower, with an unsettled write's override applied. */
+  const followerStandingFor = (actorId: string | null) =>
+    actorId
+      ? followerStanding(overrides, viewerId, actorId, followerAnswer)
+      : { edge: undefined, unconfirmed: false };
   const relationshipReadFailed = relationships.isError && !relationships.isFetching;
+  /**
+   * **One notice for a failed batch**, not a Retry on every row (2026-12-31 review). Shown
+   * while the read has failed and at least one actor has no answer to draw; rows that do
+   * have one — a settled state from an earlier read, or a confirmed write — keep it.
+   */
+  const [batchRetrying, setBatchRetrying] = useState(false);
+  const batchUnloaded =
+    followActors.some((actorId) => !followerAnswer?.has(actorId)) &&
+    // Held while its own Retry runs: a query with no data goes back to pending when it
+    // refetches, and the notice would vanish and the list jump for the length of the read.
+    (relationships.isError || batchRetrying);
+  const retryRelationships = () => {
+    // One read per press: ignored while one is already on its way.
+    if (relationships.isFetching) return;
+    setBatchRetrying(true);
+    void relationships.refetch().finally(() => setBatchRetrying(false));
+  };
 
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const followerInline = followerActionFitsInline(windowWidth, fontScale);
@@ -581,7 +690,12 @@ export default function NotificationsScreen() {
         </View>
       );
     }
-    if (action === 'retry') {
+    // The batch notice above the list speaks for a row with no answer, and carries its Retry.
+    if (action === 'unloaded') return null;
+    if (action === 'unconfirmed') {
+      // Under a failed batch the notice's one Retry is this row's too; the row keeps its
+      // caption, so it still says which follow is in doubt.
+      if (batchUnloaded) return null;
       return (
         <View style={[styles.followerSlotBox, { width: followerSlotWidth }]}>
           <Button
@@ -589,8 +703,8 @@ export default function NotificationsScreen() {
             kind="secondary"
             size="sm"
             stretch
-            accessibilityHint={`Checks again whether you follow ${name}`}
-            onPress={() => void relationships.refetch()}
+            accessibilityHint={`Checks whether your follow of ${name} went through`}
+            onPress={retryRelationships}
             disabled={relationships.isFetching}
             disabledReason="Checking again"
           />
@@ -598,7 +712,7 @@ export default function NotificationsScreen() {
       );
     }
     if (action === 'follow') {
-      const saving = savingActors.has(actorId);
+      const saving = savingActors.has(`${viewerId}:${actorId}`);
       return (
         <View style={[styles.followerSlotBox, { width: followerSlotWidth }]}>
           <Button
@@ -719,6 +833,31 @@ export default function NotificationsScreen() {
             </View>
           ) : null}
 
+          {/* One compact notice for a failed relationship batch, above the rows it is about
+              (2026-12-31 review). The whole line is the target, as `RankedSummary`'s. */}
+          {batchUnloaded ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Couldn’t load follow status. Retry"
+              accessibilityHint="Checks again whether you follow these people"
+              accessibilityState={{ disabled: relationships.isFetching, busy: relationships.isFetching }}
+              disabled={relationships.isFetching}
+              onPress={retryRelationships}
+              style={({ pressed }) => [
+                styles.batchNotice,
+                (pressed || relationships.isFetching) && styles.pressed,
+              ]}
+              testID="follow-status-notice"
+            >
+              <Text variant="footnote" tone="secondary">
+                Couldn’t load follow status.{' '}
+                <Text variant="footnote" tone="action" style={styles.batchRetry}>
+                  Retry
+                </Text>
+              </Text>
+            </Pressable>
+          ) : null}
+
           {groupedRest.map(([age, list]) => (
             <View key={age} style={styles.section}>
               {showHeadings ? <SectionHeader editorial={HONEY} title={SECTION_TITLES[age]} /> : null}
@@ -740,18 +879,28 @@ export default function NotificationsScreen() {
                   relationships.data?.get(row.actorId ?? ''),
                   answeredFor(row.actorId),
                 );
+                const standing = followerStandingFor(row.actorId);
                 const followerAction = followerActionFor(
                   row,
                   profile.id,
-                  followerEdge(row.actorId),
+                  standing.edge,
                   relationshipReadFailed,
+                  standing.unconfirmed,
                 );
+                const unconfirmed = followerAction === 'unconfirmed';
                 const followerControl = followerAction
                   ? renderFollowerControl(row, followerAction)
                   : null;
                 const crowdedKey = crowdKey(row.id);
                 const beside =
                   Boolean(followerControl) && followerInline && !crowdedRows.has(crowdedKey);
+                /**
+                 * A follower sentence with the full row to itself is never clamped: at large
+                 * text a long name can need a third line, and cutting "started following
+                 * you" is the defect the stacked layout exists to avoid (2026-12-31 review).
+                 * Beside the control it keeps its two lines, which `SentenceFit` measures.
+                 */
+                const sentenceLines = row.kind === 'follow' && !beside ? undefined : 2;
 
                 return (
                   <Fragment key={row.id}>
@@ -823,7 +972,7 @@ export default function NotificationsScreen() {
                               : row.previewHidden
                                 ? '. Contains spoilers'
                                 : ''
-                          }`}
+                          }${unconfirmed ? `. ${UNCONFIRMED_FOLLOW}` : ''}`}
                           // From the same chain the tap uses, so the hint cannot promise a
                           // title and then open a profile.
                           accessibilityHint={hintFor(row)}
@@ -1048,10 +1197,19 @@ export default function NotificationsScreen() {
                                * Two lines, so a long season name wraps rather than eating
                                * the tail of the sentence.
                                */
-                              <Text variant="callout" numberOfLines={2}>
+                              <Text variant="callout" numberOfLines={sentenceLines}>
                                 {ordinarySentence(row.actorName, sentence)}
                               </Text>
                             )}
+                            {unconfirmed ? (
+                              <Text
+                                variant="caption"
+                                tone="secondary"
+                                testID="follower-unconfirmed"
+                              >
+                                {UNCONFIRMED_FOLLOW}
+                              </Text>
+                            ) : null}
                             {beside ? (
                               <SentenceFit onCrowded={() => markCrowded(crowdedKey)}>
                                 {ordinarySentence(row.actorName, sentence)}
@@ -1355,6 +1513,14 @@ function UnreadDot({ show }: { show: boolean }) {
 const useStyles = createThemedStyles((theme) => ({
   sentenceMeasure: { position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 },
   page: { paddingBottom: theme.space[10] },
+  /** The failed-batch notice: one footnote line at the text gutter, a full 44pt target. */
+  batchNotice: {
+    minHeight: theme.layout.minTapTarget,
+    justifyContent: 'center',
+    paddingHorizontal: theme.layout.gutter,
+    paddingTop: theme.space[3],
+  },
+  batchRetry: { fontFamily: theme.typography.headline.fontFamily },
   /**
    * A square the size of the minimum target, with the glyph centred in it. The
    * negative right margin pulls the box back to the bar's own edge — by exactly the
