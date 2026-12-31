@@ -338,17 +338,13 @@ describe('diversity', () => {
     // Six entries of one series, all out-scoring everything else, and a wall with room
     // for all of them. `recommendations.md` §4 says at most two per twenty.
     const sequels = [
-      'Spider-Man',
-      'Spider-Man 2',
-      'Spider-Man: Homecoming',
-      'Spider-Man: Far From Home',
-      'Spider-Man: No Way Home',
-      'Spider-Man: Brand New Day',
+      'Philosopher’s Stone', 'Chamber of Secrets', 'Prisoner of Azkaban',
+      'Goblet of Fire', 'Order of the Phoenix', 'Half-Blood Prince',
     ];
     const scored = [
       ...sequels.map((title, index) =>
         scoreCandidate(
-          candidate({ mediaItemId: `s-${index}`, title, popularity: 500 - index, genres: [`Genre ${index}`] }),
+          candidate({ mediaItemId: `s-${index}`, tmdbId: [671, 672, 673, 674, 675, 767][index]!, title, popularity: 500 - index, genres: [`Genre ${index}`] }),
           [],
           emptyTaste,
         ),
@@ -363,7 +359,7 @@ describe('diversity', () => {
     ];
 
     const slate = diversify(scored, 20);
-    const franchise = slate.filter((item) => franchiseKey(item.title) === 'spider man');
+    const franchise = slate.filter((item) => franchiseKey(item) === 'movie:671');
 
     // Two, and exactly two: the cap holds, and it does not ban the sequel of a film
     // somebody loved. Banning them outright would be a different product decision and
@@ -392,93 +388,22 @@ describe('diversity', () => {
 });
 
 describe('what counts as one franchise', () => {
-  /**
-   * The key is a proxy for TMDB's `belongs_to_collection`, which V1 cannot have: it
-   * lives on a title's detail response, so keying on it would cost one provider
-   * request per candidate against an architecture that budgets six per slate.
-   *
-   * What matters about a proxy is **which way it is wrong**, and that is what most of
-   * these cases fix. It reads a *named* sequel marker, which means one thing wherever
-   * it appears, and it never reads a bare number, which does not — so numbered sequels
-   * are missed rather than unrelated films being dropped for a franchise the code
-   * invented. The subtitle split is the exception: it is not a marker, it can join two
-   * unrelated titles, and that case is stated and tested at the end rather than denied.
-   */
-  const same = (a: string, b: string) => franchiseKey(a) != null && franchiseKey(a) === franchiseKey(b);
-
-  it('groups an entry carrying a named sequel marker', () => {
-    expect(same('The Godfather', 'The Godfather Part II')).toBe(true);
-    expect(same('It', 'It Chapter Two')).toBe(true);
-    expect(same('Kill Bill: Vol. 1', 'Kill Bill: Vol. 2')).toBe(true);
-    expect(same('Back to the Future Part II', 'Back to the Future Part III')).toBe(true);
+  it('groups a continuous movie series even if names change', () => {
+    const key = (tmdbId: number) => franchiseKey({ kind: 'movie', tmdbId });
+    expect(key(272)).toBe('movie:272');
+    expect(key(155)).toBe(key(272));
+    expect(key(10138)).toBe(key(1726));
+    expect(key(557)).not.toBe(key(315635));
+    expect(key(496243)).toBeNull();
+    expect(franchiseKey({ kind: 'series', tmdbId: 155 })).toBeNull();
+    expect(franchiseKey({ kind: 'movie' })).toBeNull();
   });
 
-  it('groups entries that share a name and differ by subtitle', () => {
-    expect(same('Spider-Man: No Way Home', 'Spider-Man: Brand New Day')).toBe(true);
-    expect(same('Dune', 'Dune: Part Two')).toBe(true);
-    expect(same('Mission: Impossible', 'Mission: Impossible — Fallout')).toBe(true);
-    expect(same('Star Wars: Episode IV – A New Hope', 'Star Wars: Episode V – The Empire Strikes Back')).toBe(true);
-  });
-
-  it('reads through an article and an accent', () => {
-    expect(franchiseKey('The Matrix')).toBe('matrix');
-    expect(franchiseKey('Amélie')).toBe('amelie');
-    expect(same('The Matrix', 'Matrix Reloaded')).toBe(false);
-  });
-
-  it('never reads a bare number as a sequel marker', () => {
-    // Both counterexamples independent review produced, held as tests.
-    //
-    // 08g: stripping any trailing number made Apollo 11, 13 and 18 one franchise.
-    // 08h: stripping one only when the unnumbered original was present made Room,
-    // Room 237 and Room 203 one franchise — an unrelated 2015 drama supplying the
-    // stem for a documentary about The Shining. The second rule reduced the false
-    // positives without eliminating them, which is not the same thing.
-    //
-    // So a bare number is never a marker, and `Iron Man 2` is a documented miss. A
-    // ceiling that drops an unrelated film is worse than one that misses a franchise.
-    for (const numbered of ['Apollo 11', 'Apollo 13', 'Apollo 18', 'Room 237', 'Room 203']) {
-      expect(franchiseKey(numbered)).toBe(numbered.toLowerCase());
-    }
-    expect(same('Apollo 13', 'Apollo 11')).toBe(false);
-    expect(same('Room', 'Room 237')).toBe(false);
-    expect(same('Blade Runner', 'Blade Runner 2049')).toBe(false);
-    expect(same('Malcolm', 'Malcolm X')).toBe(false);
-  });
-
-  it('does not invent a franchise out of two unrelated films', () => {
-    expect(same('Heat', 'Inception')).toBe(false);
-    expect(same('The Magnificent Seven', 'The Magnificent Ambersons')).toBe(false);
-    expect(same('Rogue One', 'Rogue Nation')).toBe(false);
-  });
-
-  it('says so when there is nothing to group on', () => {
-    // One character left after the rules have run is a title they ate, not an identity.
-    expect(franchiseKey('M')).toBeNull();
-    expect(franchiseKey('9')).toBeNull();
-    expect(franchiseKey('   ')).toBeNull();
-  });
-
-  it('misses the franchises it is documented to miss', () => {
-    // Recorded as tests rather than as prose, so the limitation cannot quietly widen.
-    // Every one of these is under-grouping: a franchise slips past the ceiling, and
-    // nothing unrelated is dropped.
-    expect(same('Iron Man', 'Iron Man 2')).toBe(false); // numbered sequel
-    expect(same('Iron Man', 'Thor')).toBe(false); // shared universe
-    expect(same('Batman Begins', 'The Dark Knight')).toBe(false); // renamed entry
-    expect(same('The Fast and the Furious', 'Fast Five')).toBe(false); // retitled reboot
-  });
-
-  it('groups unrelated films that share a leading stem, and that is the known cost', () => {
-    // The one direction the proxy can be wrong, asserted rather than denied.
-    //
-    // Two films with the same title get one key, and so does a film whose *subtitled*
-    // title starts with somebody else's whole title — the second is the weaker case
-    // and the honest name for what is shared is the leading stem, not the name.
-    // Either way only the provider's collection id could separate them. The ceiling
-    // is two of twenty, so this costs a row only when three or more collide.
-    expect(same('Heat', 'Heat')).toBe(true);
-    expect(same('Crash', 'Crash: A Different Story')).toBe(true);
+  it('does not suppress unrelated namesakes or shared prefixes', () => {
+    const rows = ['Crash', 'Crash', 'Crash: A Different Story'].map((title, i) =>
+      scoreCandidate(candidate({ mediaItemId: String(i), title }), [], emptyTaste),
+    );
+    expect(diversify(rows, 20)).toHaveLength(3);
   });
 });
 
@@ -717,6 +642,7 @@ describe('what the exploration pool bounds', () => {
       scoreCandidate(
         candidate({
           mediaItemId: `x${index}`,
+          tmdbId: index < 60 ? 808 : undefined,
           title: index < 60 ? `Saga: Part ${index}` : `Standalone ${index}`,
           genres: index < 60 ? ['Drama'] : ['Comedy'],
           popularity: popularity(index),
@@ -825,6 +751,7 @@ describe('what the exploration pool bounds', () => {
         candidate({
           mediaItemId: id,
           title: `${franchise}: ${id}`,
+          tmdbId: franchise === 'Yankee' ? 808 : franchise === 'Xray' ? 155 : 862,
           genres: [genre],
           popularity: 400 - index * 20,
         }),
@@ -866,6 +793,7 @@ describe('what the exploration pool bounds', () => {
         candidate({
           mediaItemId: id,
           title: `${franchise}: ${id}`,
+          tmdbId: franchise === 'Yankee' ? 808 : franchise === 'Xray' ? 155 : 862,
           genres: [genre],
           popularity: 400 - index * 20,
         }),

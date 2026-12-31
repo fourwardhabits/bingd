@@ -132,9 +132,10 @@ export function QuickAdd(props: Props) {
               available.filter((x) => !seen.has(x.id)),
               history,
               history.length > 5,
+              { kind, catalog: available, seen, picks: [], drawn: [] },
             )
           : [],
-    [frozen, available, logged.data, draft, history, seen],
+    [frozen, available, logged.data, draft, history, seen, kind],
   );
   const pool = useMemo(() => {
     const drawn = new Set(pages.map((x) => x.id));
@@ -146,6 +147,7 @@ export function QuickAdd(props: Props) {
       pool,
       [...history, ...Array.from(picks.values(), signal)],
       pages.length > 0 || history.length > 5,
+      { kind, catalog: available ?? [], seen, picks: [...picks.values()], drawn: pages },
     );
     setPages((prev) =>
       prev.length === frozen.length && pages.length ? [...pages, ...batch] : prev,

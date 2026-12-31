@@ -170,7 +170,7 @@ describe('drawing the wall', () => {
   });
 
   it('keeps the hard ceilings on every page: four per anchor, two per franchise', () => {
-    const franchised = pool(160).map((item, index) => ({ ...item, title: index % 5 === 0 ? `Saga: Part ${index}` : item.title }));
+    const franchised = pool(160).map((item, index) => ({ ...item, tmdbId: index % 5 === 0 ? 808 : undefined }));
     const wall = draw(franchised, 11, { pages: 4 });
     for (let start = 0; start < wall.length; start += 20) {
       const page = wall.slice(start, start + 20);
@@ -178,7 +178,7 @@ describe('drawing the wall', () => {
       const perFranchise = new Map<string, number>();
       for (const item of page) {
         for (const hit of item.explanation.anchors) perAnchor.set(hit.mediaItemId, (perAnchor.get(hit.mediaItemId) ?? 0) + 1);
-        const key = franchiseKey(item.title);
+        const key = franchiseKey(item);
         if (key) perFranchise.set(key, (perFranchise.get(key) ?? 0) + 1);
       }
       expect(Math.max(0, ...perAnchor.values())).toBeLessThanOrEqual(maxPerAnchor());

@@ -45,6 +45,7 @@
  * ---------------------------------------------------------------------------
  */
 
+import { movieRun } from '../movie-runs';
 import {
   NEUTRAL,
   decadeOf,
@@ -55,7 +56,7 @@ import {
 } from './profile';
 
 /** Bumped when a weight or rule below changes, so a slate can be attributed. */
-export const CONFIG_VERSION = 'foryou-v1-2026-08-16';
+export const CONFIG_VERSION = 'foryou-v1-2026-12-31';
 
 /**
  * A title the viewer ranked highly enough to reason from.
@@ -75,6 +76,8 @@ export type Anchor = {
 };
 
 export type Candidate = {
+  /** Absent on old caches and catalogue RPC rows. */
+  tmdbId?: number | null;
   mediaItemId: string;
   title: string;
   year: number | null;
@@ -193,96 +196,13 @@ export const maxPerGenre = (limit: number = SLATE_SIZE) =>
 // Franchise identity
 // ---------------------------------------------------------------------------
 
-/**
- * A named sequel marker with its number: `Part 2`, `Chapter Two`, `Vol. III`.
- *
- * **Named, and that is the whole rule.** A *bare* trailing number is not here and
- * never will be. Two rounds of independent review established why, each with a
- * counterexample the previous rule could not survive:
- *
- *   - stripping any trailing number made `Apollo 11`, `Apollo 13` and `Apollo 18` one
- *     franchise;
- *   - stripping one only when the unnumbered original was also present made `Room`,
- *     `Room 237` and `Room 203` one franchise, because an unrelated film supplied the
- *     stem by coincidence.
- *
- * A bare number is a sequel index in `Iron Man 2` and part of the name in `Apollo 13`,
- * and no rule reading titles alone can tell them apart — the second attempt reduced
- * the false positives without eliminating them, and a franchise ceiling that drops an
- * unrelated film is worse than one that misses a franchise. So `Iron Man 2` is a
- * documented **miss**. A named marker is not infallible either — see the leading-stem
- * collision under `franchiseKey` — but it means one thing wherever it appears, which a
- * bare number does not.
- *
- * The number itself is permissive — digits, roman numerals or a word — because after
- * `Part` or `Chapter` there is nothing else it could be.
- */
-const NUMBERED_PART = /\s(?:part|chapter|volume|vol|episode)\s+(?:\d+|[ivx]+|one|two|three|four|five|six|seven|eight|nine|ten)$/;
-
-/**
- * A franchise key derived from one title, or `null` when there is nothing to group on.
- *
- * **This is a proxy, and naming what it is not matters more than what it is.** The
- * real franchise identity is TMDB's `belongs_to_collection`, and V1 cannot have it:
- * that field appears only on a title's *detail* response, so keying on it would mean
- * one provider request per candidate — several hundred per slate — against an
- * architecture that deliberately bounds provider requests to six anchors. Storing it
- * would mean a column that is null for every catalogue row until something re-enriches
- * it, which is a cap that does not fire dressed as a cap that does.
- *
- * The key is the leading stem: everything before a subtitle separator, minus a leading
- * article, minus a named sequel marker.
- *
- *   Spider-Man: No Way Home   →  spider man
- *   Spider-Man: Far From Home →  spider man
- *   The Godfather Part II     →  godfather
- *   It Chapter Two            →  it
- *   Apollo 13                 →  apollo 13   (a bare number is part of the name)
- *
- * ### What it misses
- *
- *   - a numbered sequel — `Iron Man 2`, `Terminator 2` — for the reason above;
- *   - a shared universe under different names (Iron Man / Thor / Black Panther);
- *   - a renamed entry (The Dark Knight, in TMDB's Batman collection);
- *   - a reboot with a distinct title (Fast Five, in the Fast & Furious collection).
- *
- * All four are **under**-grouping: a franchise slips past the ceiling. That is the
- * direction to fail in, because over-grouping drops a real recommendation to protect
- * against a franchise the code invented, and the person never learns why.
- *
- * ### The one way it can over-group, stated rather than denied
- *
- * Two unrelated films whose **leading stems** are identical get one key. That covers
- * two films with the same title — `Heat` (1995) and `Heat` (2022) — and the weaker
- * case where one film's whole title is the part of another's that precedes its
- * subtitle. "Leading stem" and not "same name", because the second case is not the
- * same name and the subtitle split is what makes it collide.
- *
- * Nothing short of the provider's collection id separates either. The ceiling is two
- * of twenty, so this costs a row only when three or more collide. It is held as a test
- * so that it stays a known cost rather than becoming a surprise.
- */
-export function franchiseKey(title: string): string | null {
-  // Everything before the first subtitle separator: a colon, a dash with spaces
-  // around it, or an em/en dash. `Spider-Man` keeps its hyphen because it has no
-  // spaces around it, which is what distinguishes a compound name from a subtitle.
-  const lead = title.split(/:|\s[-–—]\s|[–—]/)[0] ?? title;
-
-  const stem = lead
-    .normalize('NFKD')
-    // Combining marks, so `Amelie` spelled either way is one franchise, not two.
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-    .replace(/^(?:the|a|an)\s+/, '');
-
-  // `Part II` loses the whole marker. Losing only the `II` would leave `part` behind
-  // to group every numbered sequel in the catalogue under one franchise.
-  const key = stem.replace(NUMBERED_PART, '').trim();
-
-  // A one-character stem is not an identity — it is a title the rules ate.
-  return key.length >= 2 ? key : null;
+// Unknowns stay independent. The same number can identify an unrelated TV show.
+export function franchiseKey(item: {
+  kind: 'movie' | 'series' | 'season';
+  tmdbId?: number | null;
+}): string | null {
+  const first = item.kind === 'movie' ? movieRun(item.tmdbId)?.[0] : undefined;
+  return first == null ? null : `movie:${first}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -731,7 +651,7 @@ const EMPTY_TASTE: Taste = { genres: new Map(), languages: new Map(), sampleSize
  * cap is for, and a short honest wall beats twenty rows of one taste reflected back.
  *
  * The franchise ceiling is `recommendations.md` §4's "≤ 2 per 20", implemented against
- * the title-derived proxy `franchiseKey` documents. Two, not zero: the decision says
+ * curated groups of movie IDs. Two, not zero: the decision says
  * to avoid a wall of sequels, not to ban the sequel of a film somebody loved, and a
  * viewer who adored the first two Dune films should still be shown the third.
  *
@@ -783,7 +703,7 @@ export function diversify(
       // definitive. Counting every genre would make a three-genre film use up three
       // slots' worth of the ceiling and effectively ban broad titles.
       const primary = candidate.genres[0] ?? null;
-      const franchise = franchiseKey(candidate.title);
+      const franchise = franchiseKey(candidate);
       // Every anchor that points at this title, not merely the loudest one.
       const attributed = candidate.explanation.anchors.map((hit) => hit.mediaItemId);
 

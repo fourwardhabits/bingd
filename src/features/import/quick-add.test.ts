@@ -1,3 +1,4 @@
+import { movieRuns } from '../movie-runs';
 import { anchors, broad, nextBatch, signal } from './quick-add';
 import { parseBacklog } from '../ranking/backlog';
 const titles = Array.from({ length: 55 }, (_, i) => ({
@@ -43,4 +44,60 @@ test.each([
   ]);
   // A missing starter never promotes a namesake pulled from the popularity page.
   expect(broad(kind, [ordinary, namesake])).toEqual([ordinary, namesake]);
+});
+
+describe('Quick Add movie runs', () => {
+  const movie = (tmdb_id: number) => ({ ...titles[0]!, id: 'm' + tmdb_id, tmdb_id });
+  const shrek = movie(808);
+  const siblings = [movie(809), movie(810), movie(10192)];
+  const pool = [...titles, ...siblings.slice().reverse()];
+  const run = {
+    kind: 'movie' as const,
+    catalog: [shrek, ...pool],
+    seen: new Set<string>(),
+    picks: [shrek],
+    drawn: [shrek],
+  };
+  it('uses one tap, keeps the first row and groups two sequels in release order', () => {
+    const page = nextBatch(pool, [], true, run);
+    expect(page.slice(0, 3)).toEqual(titles.slice(0, 3));
+    expect(page.slice(3, 5)).toEqual(siblings.slice(0, 2));
+    expect(page).toHaveLength(24);
+    expect(new Set(page).size).toBe(24);
+    expect(nextBatch(pool, [], true, { ...run, picks: [] })).toEqual(titles.slice(0, 24));
+  });
+  it('supports history, search picks without TMDB IDs and previously offered sequels', () => {
+    const history = { ...run, seen: new Set([shrek.id]), picks: [], drawn: [] };
+    expect(nextBatch(pool, [], false, history).slice(3, 5)).toEqual(siblings.slice(0, 2));
+    const search = { ...titles[0]!, id: shrek.id };
+    expect(nextBatch(pool, [], true, { ...run, picks: [search] }).slice(3, 5)).toEqual(siblings.slice(0, 2));
+    const drawn = [shrek, siblings[0]!];
+    const remaining = pool.filter((x) => !drawn.some((item) => item.id === x.id));
+    expect(nextBatch(remaining, [], true, { ...run, drawn })).toEqual(titles.slice(0, 24));
+  });
+  it('never guesses from titles, series IDs, selected siblings or remakes', () => {
+    const base = titles.slice(0, 24);
+    expect(nextBatch(pool, [], true, { ...run, kind: 'series' })).toEqual(base);
+    expect(nextBatch(pool, [], true, { ...run, picks: [{ ...movie(99999), title: 'Shrek' }] })).toEqual(base);
+    const picks = [shrek, siblings[0]!];
+    expect(nextBatch(pool, [], true, { ...run, picks }).slice(3, 5)).toEqual(siblings.slice(1));
+    expect(nextBatch([...titles, movie(841)], [], true, { ...run, picks: [movie(438631)] })).toEqual(base);
+  });
+});
+
+test('movie groups are disjoint, positive and never exceed the six promotions budget', () => {
+  const ids = movieRuns.flat();
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const run of movieRuns) {
+    expect(run.length).toBeGreaterThan(1);
+    expect(run.every((id) => Number.isSafeInteger(id) && id > 0)).toBe(true);
+    const [first, ...others] = run.map((tmdb_id) => ({ ...titles[0]!, id: 'm' + tmdb_id, tmdb_id }));
+    const pool = [...titles, ...others.slice().reverse()];
+    const page = nextBatch(pool, titles.slice(-3).map(signal), true, {
+      kind: 'movie', catalog: pool, seen: new Set(), picks: [first!], drawn: [],
+    });
+    expect(page.slice(3, 3 + Math.min(others.length, 2))).toEqual(others.slice(0, 2));
+    expect(page.filter((t) => !titles.slice(0, 24).some((item) => item.id === t.id))).toHaveLength(6);
+    expect(new Set(page).size).toBe(24);
+  }
 });

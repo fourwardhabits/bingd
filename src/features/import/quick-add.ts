@@ -1,3 +1,5 @@
+import { movieRun } from '../movie-runs';
+
 export type Kind = 'movie' | 'series';
 export type Option = {
   id: string;
@@ -178,8 +180,56 @@ const tags = (s: Signal) => [
   ...s.genres.map((g) => g + '-' + Math.floor((s.year || 0) / 10)),
   ...(s.language ? ['lang:' + s.language] : []),
 ];
-export function nextBatch(pool: Option[], evidence: Signal[], adaptive = true) {
-  if (!adaptive || evidence.length < 3 || pool.length <= 24) return pool.slice(0, 24);
+type Context = {
+  kind: Kind;
+  catalog: readonly Option[];
+  seen: ReadonlySet<string>;
+  picks: readonly Option[];
+  drawn: readonly Option[];
+};
+
+// Work only with the eligible, undrawn pool. Resolve search picks and older
+// drafts by bingd ID. A previously offered, unpicked sibling ends this nudge.
+function companions(pool: Option[], context?: Context) {
+  if (!context || context.kind !== 'movie') return [];
+  const { catalog, seen, picks, drawn } = context;
+  if (!picks.length && !seen.size) return [];
+  const selected = new Set(picks.map((p) => p.id));
+  const known = new Map(catalog.map((t) => [t.id, t.tmdb_id]));
+  const available = new Map<number, Option>();
+  for (const t of pool) {
+    if (t.tmdb_id && !selected.has(t.id) && !seen.has(t.id)) available.set(t.tmdb_id, t);
+  }
+  const considered = new Set<readonly number[]>();
+  for (const item of drawn) {
+    const run = movieRun(item.tmdb_id);
+    if (run && !selected.has(item.id) && !seen.has(item.id)) considered.add(run);
+  }
+  const seeds = [
+    ...picks.slice().reverse().map((p) => p.tmdb_id ?? known.get(p.id)),
+    ...Array.from(seen, (id) => known.get(id)),
+  ];
+  for (const seed of seeds) {
+    const run = movieRun(seed);
+    if (!run || considered.has(run)) continue;
+    considered.add(run);
+    const matches = run.flatMap((id) => available.get(id) ?? []);
+    if (matches.length) return matches.slice(0, 2);
+  }
+  return [];
+}
+
+export function nextBatch(pool: Option[], evidence: Signal[], adaptive = true, context?: Context) {
+  const pair = companions(pool, context);
+  const rest = pair.length ? pool.filter((t) => !pair.includes(t)) : pool;
+  const page = mix(rest, evidence, adaptive, pair.length);
+  if (pair.length) page.splice(3, 0, ...pair);
+  return page;
+}
+
+function mix(pool: Option[], evidence: Signal[], adaptive: boolean, reserved: number) {
+  const size = 24 - reserved;
+  if (!adaptive || evidence.length < 3 || pool.length <= size) return pool.slice(0, size);
   const weight = new Map<string, number>();
   for (const s of evidence) for (const t of tags(s)) weight.set(t, (weight.get(t) ?? 0) + 1);
   const frequency = new Map<string, number>();
@@ -194,12 +244,12 @@ export function nextBatch(pool: Option[], evidence: Signal[], adaptive = true) {
       }),
     );
   const promoted = pool
-    .slice(24)
+    .slice(size)
     .map((item) => ({ item, score: score(item) }))
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, 6);
-  const result = pool.slice(0, 24 - promoted.length);
+    .slice(0, 6 - reserved);
+  const result = pool.slice(0, size - promoted.length);
   promoted.forEach(({ item }, i) => result.splice(i * 4 + 2, 0, item));
   return result;
 }
