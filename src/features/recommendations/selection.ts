@@ -225,8 +225,6 @@ export function drawSlate(scored: readonly Scored[], input: DrawInput): Scored[]
 
   /**
    * Everything the pick loop reads, computed once per title (independent review of V2, M2).
-   * `franchiseKey` normalises and runs regexes; recomputing it for every candidate on every
-   * pick made a five-page draw 3–8× the old engine's cost on the JS thread.
    */
   type Entry = {
     item: Scored;
@@ -239,7 +237,7 @@ export function drawSlate(scored: readonly Scored[], input: DrawInput): Scored[]
   const entryOf = (item: Scored, key: number): Entry => ({
     item,
     key,
-    franchise: franchiseKey(item.title),
+    franchise: franchiseKey(item),
     genre: item.genres[0] ?? null,
     lead: item.explanation.anchors[0]?.mediaItemId ?? null,
     anchors: item.explanation.anchors.map((hit) => hit.mediaItemId),

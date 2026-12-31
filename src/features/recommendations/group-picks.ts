@@ -16,6 +16,7 @@ import { franchiseKey, maxPerGenre } from './rank';
 export type GroupPickSource = 'saved' | 'group' | 'rewatch' | 'trending';
 
 export type GroupPick = {
+  tmdbId?: number | null;
   item: CollectionItem;
   savedCount: number;
   watchedCount: number;
@@ -79,7 +80,7 @@ export function selectGroupPicks(pool: readonly GroupPick[], limit = GROUP_PICKS
 
   const admit = (pick: GroupPick): boolean => {
     if (taken.has(pick.item.mediaItemId)) return false;
-    const franchise = franchiseKey(pick.item.title);
+    const franchise = franchiseKey({ kind: pick.item.kind, tmdbId: pick.tmdbId });
     if (franchise && (perFranchise.get(franchise) ?? 0) >= 2) return false;
     const genre = pick.item.genres[0];
     if (genre && (perGenre.get(genre) ?? 0) >= genreCeiling) return false;

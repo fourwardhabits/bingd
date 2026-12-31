@@ -99,13 +99,18 @@ describe('what makes the list', () => {
 
   it('holds the franchise ceiling at two, across every pass', () => {
     const franchise = [
-      pick('a', 0.9, { title: 'Saga: First' }),
-      pick('b', 0.89, { title: 'Saga: Second' }),
-      pick('c', 0.88, { title: 'Saga: Third' }),
+      { ...pick('a', 0.9), tmdbId: 808 },
+      { ...pick('b', 0.89), tmdbId: 809 },
+      { ...pick('c', 0.88), tmdbId: 810 },
       pick('d', 0.5, { title: 'Elsewhere' }),
     ];
     const chosen = selectGroupPicks(franchise);
     expect(chosen.map((p) => p.item.mediaItemId)).toEqual(['a', 'b', 'd']);
+  });
+
+  it('keeps unrelated titles with identical names', () => {
+    const pool = ['a', 'b', 'c'].map((id) => pick(id, 0.9, { title: 'Parasite' }));
+    expect(selectGroupPicks(pool)).toHaveLength(3);
   });
 
   it('holds the genre ceiling at forty percent of the wall', () => {

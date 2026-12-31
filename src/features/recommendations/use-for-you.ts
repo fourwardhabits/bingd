@@ -476,6 +476,7 @@ async function trendingFallback(listKey: string): Promise<string[]> {
 }
 
 type CandidateRow = {
+  tmdb_id?: number | null;
   id: string;
   title: string;
   release_date: string | null;
@@ -526,7 +527,7 @@ async function candidatesFor(ids: readonly string[], medium: Medium): Promise<Ca
   const { data, error } = await supabase
     .from('media_items')
     .select(
-      'id, title, release_date, poster_path, backdrop_path, kind, genres, original_language, popularity',
+      'id, tmdb_id, title, release_date, poster_path, backdrop_path, kind, genres, original_language, popularity',
     )
     .in('id', ids as string[])
     // The medium the viewer is looking at. A movie anchor's list is nearly all
@@ -642,6 +643,7 @@ export function profileEntriesFrom(
 function candidateFrom(row: CandidateRow): Candidate {
   return {
     mediaItemId: row.id,
+    tmdbId: row.kind === 'movie' ? row.tmdb_id : undefined,
     title: row.title,
     year: row.release_date ? Number(row.release_date.slice(0, 4)) : null,
     posterPath: row.poster_path,

@@ -38,6 +38,7 @@ type PickRow = {
 };
 
 type MediaRow = {
+  tmdb_id: number | null;
   id: string;
   title: string;
   release_date: string | null;
@@ -91,7 +92,7 @@ export function useGroupPicks(
       const { data: media, error: mediaError } = await supabase
         .from('media_items')
         .select(
-          'id, title, release_date, poster_path, kind, genres, original_language, popularity',
+          'id, tmdb_id, title, release_date, poster_path, kind, genres, original_language, popularity',
         )
         .in(
           'id',
@@ -108,6 +109,7 @@ export function useGroupPicks(
         const item = byId.get(row.media_item_id);
         if (!item) continue; // a catalogue row deleted mid-flight is a skipped pick, not a crash
         picks.push({
+          tmdbId: item.kind === 'movie' ? item.tmdb_id : undefined,
           item: asCollectionItem({
             mediaItemId: item.id,
             title: item.title,
