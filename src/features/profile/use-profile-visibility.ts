@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 
 import { supabase } from '@/lib/supabase';
 
@@ -33,4 +33,24 @@ export function useProfileVisibility(profileId: string | null | undefined) {
       return data.visibility as 'public' | 'private';
     },
   });
+}
+
+/**
+ * The visibility only when it can be relied on as the account's current setting, and `null`
+ * otherwise (2026-12-31 review).
+ *
+ * Unreliable means: not read yet, the last read failed, or the value on hand is stale and a
+ * refresh of it is waiting — **whether that refresh is running or paused**. A refresh is
+ * paused, not fetching, when the device is offline (`networkMode: 'online'`, the default), so
+ * `isFetching` alone missed exactly the case where a Settings change was invalidated and the
+ * new value cannot arrive: the old audience would have been shown as if it were current.
+ *
+ * A value inside its `staleTime` that nothing has invalidated is current, offline or not.
+ */
+export function establishedVisibility(
+  result: Pick<UseQueryResult<'public' | 'private'>, 'isSuccess' | 'isStale' | 'fetchStatus' | 'data'>,
+): 'public' | 'private' | null {
+  if (!result.isSuccess) return null;
+  if (result.isStale && result.fetchStatus !== 'idle') return null;
+  return result.data ?? null;
 }

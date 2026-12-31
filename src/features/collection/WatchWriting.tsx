@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { Alert, Pressable, ScrollView, View } from 'react-native';
 import { useAuth } from '@/features/auth';
-import { useProfileVisibility } from '@/features/profile/use-profile-visibility';
+import {
+  establishedVisibility,
+  useProfileVisibility,
+} from '@/features/profile/use-profile-visibility';
 import { Button, EDIT_ICON_NAME, Sheet, SheetRow, Text } from '@/ui/components';
 import { useTheme } from '@/ui/tokens';
 import { NoteInput } from './NoteComposer';
@@ -41,10 +44,8 @@ export const REVIEW_AUDIENCE = {
 function ReviewAudience() {
   const auth = useAuth();
   const visibility = useProfileVisibility(auth.status === 'ready' ? auth.profile.id : null);
-  const current =
-    visibility.isSuccess && !(visibility.isFetching && visibility.isStale)
-      ? visibility.data
-      : null;
+  // Running or paused (offline), a refresh of a stale value means it is not known yet.
+  const current = establishedVisibility(visibility);
   const label = current ? REVIEW_AUDIENCE[current] : REVIEW_AUDIENCE.unknown;
   return (
     <Text

@@ -1,5 +1,7 @@
-import { fireEvent, waitFor, within } from '@testing-library/react-native';
+import { onlineManager } from '@tanstack/react-query';
+import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
 import { Pressable, Text as RNText, View } from 'react-native';
+import { establishedVisibility } from '@/features/profile/use-profile-visibility';
 import { useAccountWrites } from '@/features/settings/use-account';
 import { renderWithProviders } from '@/test-utils/render';
 import { REVIEW_AUDIENCE, WatchWriting } from './WatchWriting';
@@ -177,6 +179,74 @@ describe('the review editor', () => {
     expect(view.getByText(REVIEW_AUDIENCE.unknown)).toBeTruthy();
     expect(view.queryByText(REVIEW_AUDIENCE.public)).toBeNull();
     expect(view.queryByText(REVIEW_AUDIENCE.private)).toBeNull();
+  });
+
+  /**
+   * **A refresh that cannot run is not an answer** (2026-12-31 review). Offline, a refresh
+   * is *paused* rather than fetching, so a check on `isFetching` alone let a value that had
+   * just been invalidated — a privacy change made in Settings — stand as the audience.
+   */
+  describe('offline', () => {
+    afterEach(async () => {
+      await act(async () => onlineManager.setOnline(true));
+    });
+
+    it('says it depends while the refresh after a change is paused, then says the new audience', async () => {
+      const view = await renderWithProviders(
+        <WatchWriting note="" visibility="public" spoilers={false} start onSave={jest.fn()} />,
+      );
+      await waitFor(() => expect(view.getByText(REVIEW_AUDIENCE.public)).toBeTruthy());
+
+      await act(async () => onlineManager.setOnline(false));
+      mockVisibility = 'private';
+      // What `setVisibility` does after its write; not awaited, since it cannot finish offline.
+      await act(async () => {
+        void view.client.invalidateQueries({ queryKey: ['profile'] });
+      });
+
+      expect(view.client.getQueryState(['profile', 'author-1', 'visibility'])?.fetchStatus).toBe(
+        'paused',
+      );
+      // TanStack batches its notifications onto the next tick.
+      await waitFor(() => expect(view.getByText(REVIEW_AUDIENCE.unknown)).toBeTruthy());
+      expect(view.queryByText(REVIEW_AUDIENCE.public)).toBeNull();
+
+      await act(async () => onlineManager.setOnline(true));
+      await waitFor(() => expect(view.getByText(REVIEW_AUDIENCE.private)).toBeTruthy());
+    });
+
+    it('says it depends when it opens offline over an old answer', async () => {
+      const view = await renderWithProviders(
+        <WatchWriting note="" visibility="public" spoilers={false} onSave={jest.fn()} />,
+      );
+      // An answer read earlier, by Settings say, and stale by the time the editor opens.
+      view.client.setQueryData(['profile', 'author-1', 'visibility'], 'public');
+      await act(async () => onlineManager.setOnline(false));
+
+      await fireEvent.press(view.getByLabelText('bingd review'));
+
+      expect(view.getByText(REVIEW_AUDIENCE.unknown)).toBeTruthy();
+      expect(view.queryByText(REVIEW_AUDIENCE.public)).toBeNull();
+      expect(mockVisibilityReads).toEqual([]);
+    });
+  });
+
+  it('only calls an audience established when nothing is waiting to replace it', () => {
+    const at = (over: Partial<Parameters<typeof establishedVisibility>[0]>) =>
+      establishedVisibility({
+        isSuccess: true,
+        isStale: false,
+        fetchStatus: 'idle',
+        data: 'public',
+        ...over,
+      });
+    expect(at({})).toBe('public');
+    // Fresh and unchallenged stays current even offline: nothing is waiting to replace it.
+    expect(at({ fetchStatus: 'paused' })).toBe('public');
+    expect(at({ isStale: true })).toBe('public');
+    expect(at({ isStale: true, fetchStatus: 'fetching' })).toBeNull();
+    expect(at({ isStale: true, fetchStatus: 'paused' })).toBeNull();
+    expect(at({ isSuccess: false, data: undefined })).toBeNull();
   });
 
   it('shows a privacy change made in Settings the next time it opens, without signing out', async () => {
