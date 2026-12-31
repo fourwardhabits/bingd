@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 
 import { Avatar, StatRow, Text } from '@/ui/components';
 import { createThemedStyles, useTheme } from '@/ui/tokens';
@@ -148,7 +148,64 @@ export type ProfileIdentityProps = {
   flat?: boolean;
   avatarMeet?: number;
   aside?: ReactNode;
+  /**
+   * **Somebody else's readable profile, in the new layout** (founder, 2026-12-31). With
+   * `flat` only. The name on its own line; under it the handle, with one or two link icons
+   * beside it only when the whole handle and the icons' full targets measurably fit the
+   * width the photo leaves; then Match on a line of its own — moved under the photo, at
+   * the full width, when it does not fit beside it. Otherwise every icon moves to one row
+   * of its own after Match and before the bio. Nothing is drawn under the bio, and `aside`
+   * is not drawn: the relationship is in `controls`, beside Share profile.
+   *
+   * The owner's profile, your own handle reached by URL, the locked shell and the minimal
+   * layout do not pass it and are unchanged.
+   */
+  visitor?: boolean;
 };
+
+/** An inline link cell (`SocialLinkRow`'s `inlineTargets`): the whole 48pt target. */
+export const INLINE_LINK_CELL = 48;
+/** Between two inline link cells (`SocialLinkRow`'s `inlineRow`). */
+const INLINE_LINK_GAP = 4;
+/** Between the end of the handle and the first inline icon cell. */
+export const HANDLE_TO_LINKS = 8;
+
+/**
+ * Where the visitor header puts its links and its Match line, from measured widths.
+ *
+ * Every input is measured from something the decision does not move — the column the photo
+ * leaves is `flex: 1` beside a fixed photo, and the handle and Match are measured at their
+ * natural width off-screen — so the answer cannot oscillate. Until all of them are known
+ * the links take their own row and Match stays in the column, which is never cramped.
+ *
+ * - Links beside the handle only for one or two of them, and only when the complete handle,
+ *   the gap and every full 48pt cell fit the column: no partial icon, no clipped handle.
+ * - Match under the photo only when its natural width is wider than the column.
+ */
+export function visitorIdentityLayout({
+  columnWidth,
+  handleWidth,
+  matchWidth,
+  linkCount,
+}: {
+  columnWidth: number | undefined;
+  handleWidth: number | undefined;
+  matchWidth: number | undefined;
+  linkCount: number;
+}) {
+  const icons = linkCount * INLINE_LINK_CELL + Math.max(0, linkCount - 1) * INLINE_LINK_GAP;
+  const linksBeside =
+    columnWidth !== undefined &&
+    handleWidth !== undefined &&
+    linkCount >= 1 &&
+    linkCount <= 2 &&
+    Math.ceil(handleWidth) + HANDLE_TO_LINKS + icons <= Math.floor(columnWidth);
+  const matchBelow =
+    columnWidth !== undefined &&
+    matchWidth !== undefined &&
+    Math.ceil(matchWidth) > Math.floor(columnWidth);
+  return { linksBeside, matchBelow };
+}
 
 /**
  * One profile, wherever it is being looked at.
@@ -231,10 +288,154 @@ export function ProfileIdentity({
   flat = false,
   avatarMeet = 0,
   aside,
+  visitor = false,
 }: ProfileIdentityProps) {
   const styles = useStyles();
   const theme = useTheme();
   const { width: windowWidth, fontScale: windowScale } = useWindowDimensions();
+  /** The visitor header's measurements: the photo's column, and the handle and Match off-screen. */
+  const [measured, setMeasured] = useState<{ column?: number; handle?: number; match?: number }>(
+    {},
+  );
+  const measure = (key: 'column' | 'handle' | 'match') => (event: LayoutChangeEvent) => {
+    const width = event.nativeEvent.layout.width;
+    setMeasured((prev) => (prev[key] === width ? prev : { ...prev, [key]: width }));
+  };
+  if (flat && visitor) {
+    const portrait = profilePortrait(windowWidth, windowScale);
+    const { linksBeside, matchBelow } = visitorIdentityLayout({
+      columnWidth: measured.column,
+      handleWidth: measured.handle,
+      matchWidth: match ? measured.match : undefined,
+      linkCount: configuredSocialLinks(socialLinks).length,
+    });
+    return (
+      <View style={styles.flat} testID="profile-identity">
+        {/* The handle and Match at their natural widths, off-screen and silent, so the
+            decision above reads what is drawn — at this font scale, in this face — rather
+            than a guess from character counts. */}
+        <View
+          style={styles.measure}
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          testID="profile-identity-measure"
+        >
+          <View
+            style={styles.measureItem}
+            onLayout={measure('handle')}
+            testID="profile-measure-handle"
+          >
+            <Text variant="callout" tone="secondary">
+              @{username}
+            </Text>
+          </View>
+          {match ? (
+            <View
+              style={styles.measureItem}
+              onLayout={measure('match')}
+              testID="profile-measure-match"
+            >
+              {match}
+            </View>
+          ) : null}
+        </View>
+        <View
+          style={[styles.flatTop, { marginTop: -avatarMeet }]}
+          testID="profile-identity-row"
+        >
+          <View
+            style={[styles.copy, { paddingTop: avatarMeet + theme.space[3] }]}
+            onLayout={measure('column')}
+            testID="profile-identity-column"
+          >
+            {/* Wraps rather than shrinks: a long or enlarged name takes more lines. */}
+            <Text
+              variant="title1"
+              tone="action"
+              style={{ fontFamily: 'PlayfairDisplay_700Bold', lineHeight: 38 }}
+              testID="profile-name"
+            >
+              {name}
+            </Text>
+            <View style={styles.handleRow} testID="profile-handle-row">
+              {/* Wraps when it has to, rather than being cut: a handle is how somebody is
+                  found, and an ellipsis in the middle of one names nobody. */}
+              <Text variant="callout" tone="secondary" style={styles.handle}>
+                @{username}
+              </Text>
+              {linksBeside ? (
+                <SocialLinkRow links={socialLinks} style={styles.socialBeside} inlineTargets />
+              ) : null}
+            </View>
+            {matchBelow ? null : match}
+          </View>
+          <View style={[styles.avatar, { marginTop: portrait.marginTop }]}>
+            <View style={styles.avatarRing} testID="profile-avatar-ring">
+              <Avatar size={portrait.size} uri={avatarUri} name={name} />
+            </View>
+            {badge}
+          </View>
+        </View>
+        {matchBelow ? (
+          <View style={styles.matchBelow} testID="profile-match-below">
+            {match}
+          </View>
+        ) : null}
+        {/* Every link, once, in canonical order, on a row of its own after Match and before
+            the bio — and no row at all when there are none (`SocialLinkRow` returns null). */}
+        {linksBeside ? null : (
+          <SocialLinkRow links={socialLinks} style={styles.visitorSocial} />
+        )}
+        {bio ? (
+          <Text variant="body" style={styles.flatBio} testID="profile-bio">
+            {bio}
+          </Text>
+        ) : null}
+        {statsFallback || stats ? <View style={styles.rule} testID="profile-rule" /> : null}
+        {statsFallback ? (
+          statsFallback
+        ) : stats ? (
+          <StatRow
+            bare
+            centered
+            stats={[
+              {
+                label: 'Movies',
+                value: stats.movies,
+                onPress: onPressMovies,
+                hint: 'Opens the list',
+              },
+              {
+                label: 'TV Shows',
+                value: stats.seasons,
+                onPress: onPressSeasons,
+                hint: 'Opens the list',
+              },
+              {
+                label: 'Following',
+                value: stats.following,
+                onPress: onPressFollowing,
+                hint: 'Opens the list',
+              },
+              {
+                label: 'Followers',
+                value: stats.followers,
+                onPress: onPressFollowers,
+                hint: 'Opens the list',
+              },
+            ]}
+          />
+        ) : null}
+        {controls ? (
+          <>
+            {statsFallback || stats ? <View style={styles.rule} testID="profile-rule" /> : null}
+            <View style={styles.flatControls}>{controls}</View>
+          </>
+        ) : null}
+      </View>
+    );
+  }
   if (flat) {
     const portrait = profilePortrait(windowWidth, windowScale);
     return (
@@ -487,6 +688,23 @@ const useStyles = createThemedStyles((theme) => ({
     marginBottom: theme.space[1],
   },
   flatControls: { paddingTop: theme.space[1] },
+  /**
+   * The visitor header's measuring copies: out of the flow, invisible and untouchable.
+   * Each item hugs its content, so its width is the natural width, bounded by the page.
+   */
+  measure: { position: 'absolute', left: 0, top: 0, opacity: 0, alignItems: 'flex-start' },
+  measureItem: { alignSelf: 'flex-start' },
+  // The handle and, when they fit, its icons: one line, the icons centred on the handle.
+  handleRow: { flexDirection: 'row', alignItems: 'center', gap: HANDLE_TO_LINKS },
+  handle: { flexShrink: 1 },
+  // Match under the photo, at the page's full width, when the column was too narrow.
+  matchBelow: { paddingTop: theme.space[1] },
+  // The links' own row: the first glyph's drawn edge on the text edge, wrapping if it must.
+  visitorSocial: {
+    flexWrap: 'wrap',
+    marginLeft: -(theme.layout.control.chipHeight - theme.layout.icon.sm) / 2,
+    paddingTop: theme.space[1],
+  },
   block: { gap: theme.space[1] },
   // The card's own inset is the gutter its rows already carry, so text sits 16pt inside
   // its edge; 16pt below the actions closes it.

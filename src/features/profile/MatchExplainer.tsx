@@ -92,7 +92,21 @@ function Section({ title, body }: { title: string; body: string }) {
  * an underline would say "tappable" to everyone, permanently, in exchange for nothing a
  * reader who does not care needs to know.
  */
-export function MatchLine({ line, onPress }: { line: TasteMatchLine; onPress: () => void }) {
+/**
+ * `wrap` lets the line take a second line instead of being cut to one (visitor profile,
+ * 2026-12-31). The visitor header gives it its own line, and moves it to the full width
+ * under the photo when it does not fit beside it; at large text even that can be too
+ * narrow, and a clipped `· 18 shared` would drop the evidence the line exists to show.
+ */
+export function MatchLine({
+  line,
+  onPress,
+  wrap = false,
+}: {
+  line: TasteMatchLine;
+  onPress: () => void;
+  wrap?: boolean;
+}) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -108,7 +122,7 @@ export function MatchLine({ line, onPress }: { line: TasteMatchLine; onPress: ()
       <Text
         variant="footnote"
         tone={line.kind === 'match' ? 'action' : 'tertiary'}
-        numberOfLines={1}
+        numberOfLines={wrap ? undefined : 1}
       >
         {line.label}
       </Text>
