@@ -66,8 +66,7 @@
       "autoIncrement": true,
       "env": {
         "APP_VARIANT": "production",
-        "BINGD_LANE": "production",
-        "EXPO_PUBLIC_BINGD_HONEY": "1"
+        "BINGD_LANE": "production"
       },
       "android": { "buildType": "app-bundle" }
     }
