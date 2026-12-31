@@ -33,10 +33,13 @@ jest.mock('@/lib/analytics', () => ({ track: jest.fn() }));
  */
 let mockAuthorVisibility: 'public' | 'private' = 'public';
 jest.mock('@/features/profile/use-profile-visibility', () => ({
+  // The real rule for when an answer counts as established; only the read is stood in for.
+  ...jest.requireActual('@/features/profile/use-profile-visibility'),
   useProfileVisibility: () => ({
     isSuccess: true,
     isFetching: false,
     isStale: false,
+    fetchStatus: 'idle',
     data: mockAuthorVisibility,
   }),
 }));
