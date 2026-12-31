@@ -902,7 +902,7 @@ function ChooseProvider({
               Add more to your collection
             </Text>
             <Text variant="body" tone="secondary">
-              Add as many as you like. You can rank them later in Unranked.
+              Add as many as you like. Rank them later from Watched in Collection.
             </Text>
           </View>
           <View style={onboardingStyles.actions}>
@@ -944,7 +944,9 @@ function ChooseProvider({
         {quick}
         <ProviderChoice onChoose={onChoose} />
         <Text variant="footnote" tone="tertiary">
-          Imported titles start unranked, so your bingd rankings stay yours.
+          {added
+            ? 'Rank your saved titles anytime from Watched in Collection.'
+            : 'Imported titles start unranked, so your bingd rankings stay yours.'}
         </Text>
         <Button label="Done" onPress={onDone} />
       </View>

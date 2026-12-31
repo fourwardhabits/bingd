@@ -241,7 +241,7 @@ describe('the question', () => {
 
     // Founder spec 2026-11-10, §9: the question, then Letterboxd / IMDb / Not now.
     expect(
-      view.getByText('Add as many as you like. You can rank them later in Unranked.'),
+      view.getByText('Add as many as you like. Rank them later from Watched in Collection.'),
     ).toBeTruthy();
     expect(view.getByTestId('choose-letterboxd')).toBeTruthy();
     expect(view.getByTestId('choose-imdb')).toBeTruthy();

@@ -285,7 +285,6 @@ export function QuickAdd(props: Props) {
     } finally {
       invalidateAfterImport(client);
       for (const key of [
-        'ranking-backlog',
         'recommendations',
         'onboarding-starter-movies',
         'my-scores',
