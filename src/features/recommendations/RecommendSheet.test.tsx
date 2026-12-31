@@ -674,26 +674,23 @@ describe('the footer at different widths', () => {
     expect(layout(view).flexDirection).toBe('row');
   });
 
-  /**
-   * **Each action carries its glyph since 2026-11-21**, and a glyph does not shrink, so
-   * the pair needs about 400pt to sit side by side. 360 and 390 stack: two full-width
-   * buttons, each word at its own size, rather than `Share off bingd` squeezed under
-   * `fit`'s 85% floor beside its icon, which is where it would clip.
-   */
-  it.each([360, 375, 390, 393])('stacks the pair, icons and all, at %ipt', async (width) => {
+  it.each([320, 360, 375, 390, 393])('fits the complete labels in one row at %ipt', async (width) => {
     setViewport(width);
     const view = await renderWithProviders(<RecommendSheet {...props} />);
     await waitFor(() => expect(view.getByText('Ada')).toBeTruthy());
 
-    expect(layout(view).flexDirection).toBe('column');
-  });
-
-  it('stacks them on a 320-class screen rather than crushing either', async () => {
-    setViewport(320);
-    const view = await renderWithProviders(<RecommendSheet {...props} />);
-    await waitFor(() => expect(view.getByText('Ada')).toBeTruthy());
-
-    expect(layout(view).flexDirection).toBe('column');
+    expect(layout(view).flexDirection).toBe('row');
+    const send = view.getByTestId('recommend-send');
+    const share = view.getByTestId('recommend-share');
+    const basis = (button: typeof send) => StyleSheet.flatten(button.parent!.props.style).flexBasis;
+    expect(basis(share)).toBeGreaterThan(basis(send));
+    expect(basis(send) + basis(share) + 2 * theme.layout.gutter + theme.space[2]).toBeLessThanOrEqual(width);
+    const plane = String.fromCodePoint(Ionicons.glyphMap['paper-plane-outline'] as number);
+    const symbol = String.fromCodePoint(Ionicons.glyphMap[SHARE_ICON] as number);
+    expect(!!within(send).queryByText(plane, { includeHiddenElements: true })).toBe(width >= 360);
+    expect(!!within(share).queryByText(symbol, { includeHiddenElements: true })).toBe(width >= 360);
+    expect(within(send).getByText('Recommend').props.numberOfLines).toBe(1);
+    expect(within(share).getByText('Share off bingd').props.numberOfLines).toBe(1);
   });
 
   it('stacks them when type is scaled past what two columns can hold', async () => {
@@ -736,7 +733,7 @@ describe('the footer at different widths', () => {
    * act must not end up underneath the way out of the sheet.
    */
   it('keeps Recommend above Share off bingd when stacked', async () => {
-    setViewport(320);
+    setViewport(320, 1.3);
     const view = await renderWithProviders(<RecommendSheet {...props} />);
     await waitFor(() => expect(view.getByText('Ada')).toBeTruthy());
 
@@ -911,6 +908,20 @@ describe('the note', () => {
     await waitFor(() => expect(mockRpc).toHaveBeenCalled());
     const [, args] = mockRpc.mock.calls.find(([name]) => name === 'recommend_title')!;
     expect(args).toMatchObject({ p_message: 'one two' });
+  });
+
+  it('centers a short note vertically while leaving room for wrapped text', async () => {
+    const view = await renderWithProviders(<RecommendSheet {...props} />);
+    await waitFor(() => expect(view.getByTestId('recommend-note')).toBeTruthy());
+    expect(view.getByTestId('recommend-note-box')).toHaveStyle({
+      justifyContent: 'center',
+      minHeight: theme.layout.buttonMinHeight,
+    });
+    const input = view.getByTestId('recommend-note');
+    expect(input).toHaveStyle({ textAlignVertical: 'center' });
+    expect(input.props.multiline).toBe(true);
+    await fireEvent.changeText(input, 'A longer note '.repeat(6));
+    expect(input.props.value).toBe('A longer note '.repeat(6));
   });
 
   it('says who the note is going to when more than one person is chosen', async () => {

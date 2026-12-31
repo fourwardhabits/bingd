@@ -6,7 +6,7 @@ import { PeoplePicker } from '@/features/people/PeoplePicker';
 import { mediaKindFor, track, type Surface } from '@/lib/analytics';
 import { compactName, type MediaKind } from '@/lib/titles';
 import { Button, EmptyState, Sheet, Text } from '@/ui/components';
-import { inputText, theme, createThemedStyles, useTheme } from '@/ui/tokens';
+import { inputText, createThemedStyles, useTheme } from '@/ui/tokens';
 import { HONEY } from '@/ui/tokens/wine';
 
 import {
@@ -35,29 +35,10 @@ export type RecommendSheetProps = {
   surface: Surface;
 };
 
-/**
- * The width one of the two footer actions needs before the pair may sit side by side.
- *
- * Set by the longer label. "Share off bingd." set to about 132pt at `headline` when this
- * was measured; the label lost its period on 2026-09-13 and is a character shorter, so
- * the figure is now slightly conservative rather than wrong. `fit` adds 24 of side
- * padding, so 156 is where it stops fitting at full size — 150
- * is that figure with the rounding taken off it rather than a number chosen to make a
- * particular phone pass. Below the pair's worth of it the buttons stack, because a
- * label shrunk toward `fit`'s 85% floor beside a short one is the imbalance this
- * constant exists to prevent, not a smaller version of a working layout.
- */
-const ACTION_LABEL_MIN_WIDTH = 150;
-/**
- * **The glyph each action carries before its word** (title actions polish, 2026-11-21): the
- * paper plane on Recommend, the platform's share symbol on Share off bingd. `Button`
- * draws it at the small icon size, `space[2]` before the label, and it never shrinks, so
- * it is added to the floor at full size rather than scaled with the type. The pair now
- * sits side by side from about 400pt (a 412pt Android, a Plus or Max iPhone) and stacks
- * below that: two full-width rows rather than labels pushed under `fit`'s 85% floor,
- * which is where `Share off bingd` would clip.
- */
-const ACTION_ICON_WIDTH = theme.layout.icon.sm + theme.space[2];
+// Rounded up from the 17pt headline advances in both app fonts. The loading
+// labels are shorter, so selecting people or sending never moves the buttons.
+const RECOMMEND_WIDTH = 104;
+const SHARE_WIDTH = 128;
 
 /** "Ada", "Ada and Bo", "Ada, Bo and Cy" — names the way a sentence holds them. */
 const listNames = (names: string[]): string =>
@@ -111,32 +92,8 @@ export function RecommendSheet({
   const recipients = useRecommendRecipients(viewerId);
   const send = useRecommendTitle(viewerId);
 
-  /**
-   * Whether the two footer actions fit beside each other, decided from the viewport
-   * rather than left to flexbox.
-   *
-   * The founder's Android screenshot is what this replaces: the row was
-   * `flexWrap: 'wrap'` over two children with hand-picked `flexBasis` values and
-   * `flexShrink: 1` on both. Yoga does not give a flex item CSS's automatic minimum
-   * size, so "shrink" has no floor at the content's own width — the children were
-   * squeezed below their labels instead of the row ever wrapping, and `Share off bingd.`
-   * (as it was labelled then) broke mid-word into `bi / ngd.`. Wrapping could not save it
-   * because shrinking always succeeded first.
-   *
-   * So the decision is made here, from a width, and it is one boolean a test can pin.
-   *
-   * **The requirement scales with the type, rather than being gated by a second rule.**
-   * A label at a 1.3 font scale needs about a third more room than the same label at 1,
-   * so a fixed floor plus a "stack above 1.3" ceiling leaves exactly one bad case in the
-   * middle: a 360pt phone at 1.3, where each half is still nominally wide enough and the
-   * label no longer is. `fit` stops shrinking at 85%, so what it does past that is clip —
-   * the crushed CTA again, arrived at from the other direction. Multiplying the floor by
-   * `fontScale` covers the whole range with one rule, and the ceiling is then implied.
-   */
   const { width, fontScale } = useWindowDimensions();
-  const sideBySide =
-    width - theme.layout.gutter * 2 >=
-    (ACTION_LABEL_MIN_WIDTH * fontScale + ACTION_ICON_WIDTH) * 2 + theme.space[3];
+  const noteInput = useRef<TextInput>(null);
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   /**
@@ -164,6 +121,19 @@ export function RecommendSheet({
   const sendIntents = useRef(new Map<string, string>());
 
   const people = recipients.data ?? [];
+  // Budget the two labels separately, with the button's snug insets. Leave
+  // fit up to 4% for rounding and font differences. Keep both words intact
+  // by dropping decorative icons together before resorting to two rows.
+  const available = width - 2 * theme.layout.gutter - theme.space[2];
+  const padding = 2 * theme.space[2];
+  const sendWidth = Math.ceil(RECOMMEND_WIDTH * fontScale * 0.96) + padding;
+  const shareWidth = Math.ceil(SHARE_WIDTH * fontScale * 0.96) + padding + 4 * StyleSheet.hairlineWidth;
+  const iconWidth = theme.layout.icon.sm + theme.space[2];
+  const sideBySide = people.length > 0 && available >= sendWidth + shareWidth;
+  const showIcons = !sideBySide || available >= sendWidth + shareWidth + 2 * iconWidth;
+  const actionStyle = (basis: number) =>
+    sideBySide ? { flexBasis: basis + (showIcons ? iconWidth : 0), flexGrow: 1 } : undefined;
+
   // Honey: the chosen names, in the order chosen, so a search that hides them hides no choice.
   const chosenNames = HONEY
     ? [...selected].flatMap((id) => people.find((person) => person.id === id)?.name ?? [])
@@ -415,24 +385,32 @@ export function RecommendSheet({
           keyboard (`Sheet`), which is what keeps this and the buttons in view. */}
       {people.length > 0 ? (
         <View style={styles.note}>
-          <TextInput
-            testID="recommend-note"
-            value={note}
-            onChangeText={(text) => setNote(text.replace(/\n/g, ' '))}
-            placeholder={
-              selected.size > 1
-                ? 'Add a note · everyone you picked sees it'
-                : 'Add a note (optional)'
-            }
-            placeholderTextColor={theme.text.tertiary}
-            accessibilityLabel="Add a note, optional"
-            maxLength={NOTE_MAX}
-            multiline
-            blurOnSubmit
-            returnKeyType="done"
-            editable={!sending}
-            style={styles.noteInput}
-          />
+          <Pressable
+            accessible={false}
+            testID="recommend-note-box"
+            style={styles.noteBox}
+            onPress={() => noteInput.current?.focus()}
+          >
+            <TextInput
+              ref={noteInput}
+              testID="recommend-note"
+              value={note}
+              onChangeText={(text) => setNote(text.replace(/\n/g, ' '))}
+              placeholder={
+                selected.size > 1
+                  ? 'Add a note · everyone you picked sees it'
+                  : 'Add a note (optional)'
+              }
+              placeholderTextColor={theme.text.tertiary}
+              accessibilityLabel="Add a note, optional"
+              maxLength={NOTE_MAX}
+              multiline
+              blurOnSubmit
+              returnKeyType="done"
+              editable={!sending}
+              style={styles.noteInput}
+            />
+          </Pressable>
           {NOTE_MAX - note.length <= NOTE_COUNTER_FROM ? (
             <Text
               testID="recommend-note-counter"
@@ -447,40 +425,17 @@ export function RecommendSheet({
       ) : null}
 
       </ScrollView>
-      {/* The sheet's two acts, pinned under the list — the list scrolls, these do not.
-
-          **Two equal halves, or two full-width rows.** Never one button with the row's
-          spare width and the other with what is left: that is what produced the founder's
-          `Share off bi / ngd.`, and equal weight is also what `ProfileActions` settled on
-          for the same shape and the same reason — a fill beside a starved outline reads
-          as the only real control on the surface.
-
-          `fit` on both is load-bearing rather than defensive, exactly as it is there: it
-          caps each label at one line and shrinks it a little instead of wrapping it, so
-          no width can break a word.
-
-          Recommend is the primary act and wears the fill (the button-hierarchy rule:
-          filled maroon is for the social CTAs). Its label is **static** — the count moved
-          out of it on the founder's instruction, because a CTA that renames itself on
-          every tap is a moving target, and how many people are chosen is already said by
-          the checkboxes above.
-
-          Share off bingd is the same off-platform share as ever — the native sheet
-          carrying the reader's invite link — and it needs no selection: whether the
-          somebody has the app is a detail of the address, not a different act. It is
-          also still where the title page's Share button went. Outlined, because next to
-          a filled Recommend it is the secondary way out.
-
-          Recommend comes first in both layouts, so stacking reorders nothing. */}
+      {/* Pinned under the picker, with the primary action first in either layout. */}
       <View
         testID="recommend-actions"
         style={[styles.actions, sideBySide ? styles.sideBySide : styles.stacked]}
       >
         {people.length > 0 ? (
-          <View style={sideBySide ? styles.half : undefined}>
+          <View style={actionStyle(sendWidth)}>
             <Button
               label={sending ? 'Sending…' : 'Recommend'}
-              icon="paper-plane-outline"
+              icon={showIcons ? 'paper-plane-outline' : undefined}
+              inset={sideBySide ? 'snug' : 'standard'}
               testID="recommend-send"
               fit
               onPress={() => void recommendSelected()}
@@ -491,11 +446,12 @@ export function RecommendSheet({
             />
           </View>
         ) : null}
-        <View style={sideBySide ? styles.half : undefined}>
+        <View style={actionStyle(shareWidth)}>
           <Button
             label={sharing ? 'Opening…' : 'Share off bingd'}
             kind="secondary"
-            icon={SHARE_ICON}
+            icon={showIcons ? SHARE_ICON : undefined}
+            inset={sideBySide ? 'snug' : 'standard'}
             testID="recommend-share"
             fit
             onPress={() => void shareOffPlatform()}
@@ -512,39 +468,30 @@ const useStyles = createThemedStyles((theme) => ({
   header: { paddingHorizontal: theme.layout.gutter, paddingBottom: theme.space[3] },
   status: { paddingHorizontal: theme.layout.gutter, paddingVertical: theme.space[2] },
   note: { paddingHorizontal: theme.layout.gutter, paddingTop: theme.space[3], gap: theme.space[1] },
-  // The Field component's box, without its label: the placeholder names the field.
-  // Three lines at most, then it scrolls inside itself.
-  noteInput: {
-    // First, so the padding below wins over the single-line field's `paddingVertical: 0`.
-    ...inputText,
+  // Center the native multiline input at its intrinsic height on both platforms.
+  // Pressing the spare space around a short note still focuses the field.
+  noteBox: {
+    justifyContent: 'center',
     minHeight: theme.layout.buttonMinHeight,
-    maxHeight: theme.layout.buttonMinHeight * 2,
     borderRadius: theme.radius.control,
     borderWidth: StyleSheet.hairlineWidth * 2,
     borderColor: theme.border.strong,
     backgroundColor: theme.surface.raised,
+  },
+  noteInput: {
+    ...inputText,
+    textAlignVertical: 'center',
+    maxHeight: theme.layout.buttonMinHeight * 2,
     paddingHorizontal: theme.space[3],
     paddingVertical: theme.space[2],
     color: theme.text.primary,
-    textAlignVertical: 'top',
   },
   counter: { alignSelf: 'flex-end' },
   actions: {
-    gap: theme.space[3],
+    gap: theme.space[2],
     paddingHorizontal: theme.layout.gutter,
     paddingTop: theme.space[3],
   },
-  /**
-   * The two layouts, and deliberately no `flexWrap` in either.
-   *
-   * Wrapping was what the row used to rely on to protect a narrow screen, and it never
-   * fired: `flexShrink` has no floor at the content width in Yoga, so the children were
-   * always squeezed rather than ever pushed onto a second line. The choice is made from
-   * the viewport now, so these two only have to state the result.
-   */
   sideBySide: { flexDirection: 'row' },
   stacked: { flexDirection: 'column' },
-  // Equal halves, which is `ProfileActions`' rule for the same pair of shapes: two
-  // different kinds of thing at equal weight, so the fill is not also the wide one.
-  half: { flex: 1 },
 }));
