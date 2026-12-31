@@ -2,7 +2,6 @@ import { useEffect, useSyncExternalStore } from 'react';
 
 import { withGrace } from '@/lib/grace';
 import { readPref, writePref } from '@/lib/prefs';
-import { supabase } from '@/lib/supabase';
 
 import { WHATS_NEW_RELEASE } from './release';
 
@@ -22,12 +21,9 @@ import { WHATS_NEW_RELEASE } from './release';
  *    The answer has to come from the server, from account history at a fixed rollout
  *    boundary, with completion recorded there once for both devices.
  *
- * Staging has no such record today (no tour column, no routine; the app does not read
- * `profiles.created_at`), so the automatic tour is **deferred**: it opens only when
- * `EXPO_PUBLIC_BINGD_TOUR_AUTO=1` *and* the server answers "eligible, not done". With the
- * switch off (the default) nothing is read or written remotely and the tour never opens on
- * its own. Manual replay from Settings → What's new works either way. The backend
- * requirement is written up, with its tests, in `docs/proposals/s68-tour-state/`.
+ * This progress protocol was never deployed. Only tests supply a backend for it.
+ * The Feed uses RefreshTour's separate one-time claim. Settings can replay TourModal
+ * without any server record.
  */
 export type TourStep = 1 | 2;
 // Keep release 65's persisted ordinals stable. The retired first step resumes at Search.
@@ -43,9 +39,6 @@ const STEP_KEY = 'whatsNew.tourStep';
 const READ_GRACE_MS = 1500;
 const UNKNOWN: TourRecord = { eligibility: 'unknown', step: null, done: false };
 
-/** Read at call time, so a test (or a private build) can turn it on. Off by default. */
-export const tourAutoEnabled = () => process.env.EXPO_PUBLIC_BINGD_TOUR_AUTO === '1';
-
 // ---------------------------------------------------------------------------------------
 // The server's answer (proposal). Read and written only with the switch on; any failure —
 // the routine missing, offline, a late or malformed answer — is `unknown`, which defers.
@@ -55,34 +48,18 @@ export type TourBackend = {
   write: (step: StoredStep | null, outcome: TourOutcome | null) => Promise<unknown>;
 };
 
-/** The proposed routines (`docs/proposals/s68-tour-state/`). Not on any backend today. */
-const rpcBackend: TourBackend = {
-  read: async () => {
-    const { data, error } = await supabase.rpc('refresh_tour_state', {
-      for_release: WHATS_NEW_RELEASE,
-    });
-    if (error) throw error;
-    return data;
-  },
-  write: async (step, outcome) => {
-    const { error } = await supabase.rpc('record_tour_progress', {
-      for_release: WHATS_NEW_RELEASE,
-      at_step: step,
-      with_outcome: outcome,
-    });
-    if (error) throw error;
-  },
-};
-let backend: TourBackend = rpcBackend;
+let backend: TourBackend | null = null;
 
-/** Tests stand in for the proposed routines; `null` restores them. */
+export const tourAutoEnabled = () =>
+  backend !== null && process.env.EXPO_PUBLIC_BINGD_TOUR_AUTO === '1';
+
 export function setTourBackendForTests(next: TourBackend | null) {
-  backend = next ?? rpcBackend;
+  backend = next;
 }
 
 /** Never throws, synchronously or not: a missing routine is the same as no answer. */
 const send = (step: StoredStep | null, outcome: TourOutcome | null) =>
-  new Promise<unknown>((resolve) => resolve(backend.write(step, outcome))).catch(() => {});
+  new Promise<unknown>((resolve) => resolve(backend?.write(step, outcome))).catch(() => {});
 
 export function parseTourRecord(raw: unknown): TourRecord {
   const row = Array.isArray(raw) ? raw[0] : raw;
@@ -118,7 +95,7 @@ function readRecord(userId: string): Promise<void> {
   const existing = recordReads.get(userId);
   if (existing) return existing;
   const read = withGrace(
-    new Promise<unknown>((resolve) => resolve(backend.read())),
+    new Promise<unknown>((resolve) => resolve(backend?.read())),
     READ_GRACE_MS,
     null,
   )
@@ -212,6 +189,6 @@ export function resetTourStateForTests() {
   recordReads.clear();
   steps.clear();
   stepReads.clear();
-  backend = rpcBackend;
+  backend = null;
   publish();
 }
