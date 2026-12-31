@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { warmTitle } from '@/features/title/warm-title';
 import { useCurrentProfile } from '@/features/auth';
@@ -161,6 +161,7 @@ const isSegment = (value: unknown): value is Segment =>
  */
 export default function CollectionScreen() {
   const theme = useTheme();
+  const { fontScale } = useWindowDimensions();
   const styles = useStyles();
   const profile = useCurrentProfile();
   /** The side a navigation asked for, if any. See the effect that applies it. */
@@ -661,7 +662,13 @@ export default function CollectionScreen() {
                 onPress={reminderOptions}
                 style={styles.nudgeClose}
               >
-                <Ionicons name="close" size={20} color={theme.text.secondary} />
+                {/* Align to the first line even when the title wraps. The button stays 44pt. */}
+                <View
+                  testID="ranking-reminder-close-line"
+                  style={{ height: theme.typography.callout.lineHeight * fontScale, justifyContent: 'center' }}
+                >
+                  <Ionicons name="close" size={20} color={theme.text.secondary} />
+                </View>
               </Pressable>
             </View>
             <View style={styles.nudgeActions}>{rankActions}</View>
@@ -1061,7 +1068,7 @@ const useStyles = createThemedStyles((theme) => ({
     width: theme.layout.minTapTarget,
     height: theme.layout.minTapTarget,
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
   },
 
   // A column now. As a row it put the copy and the dismissal at opposite edges,

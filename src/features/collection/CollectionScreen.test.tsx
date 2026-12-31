@@ -1,6 +1,6 @@
 import { editorial } from '@/ui/tokens/color';
 import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
-import { Alert, StyleSheet } from 'react-native';
+import { Alert, Dimensions, StyleSheet } from 'react-native';
 
 import { hitRect, parentView, type Host } from '@/test-utils/hit-rect';
 import { renderWithProviders } from '@/test-utils/render';
@@ -1559,7 +1559,13 @@ describe('the backlog and Refine cards', () => {
       await waitFor(() => expect(view.getByTestId('collection-unranked-card')).toBeTruthy());
       check(view, ['Start ranking']);
       const hide = view.getByRole('button', { name: 'Hide ranking reminder' });
-      expect(hide).toHaveStyle({ width: TARGET, height: TARGET });
+      expect(hide).toHaveStyle({ width: TARGET, height: TARGET, justifyContent: 'flex-start' });
+      const title = view.getByText('You have titles left to rank');
+      const firstLine = StyleSheet.flatten(title.props.style).lineHeight * Dimensions.get('window').fontScale;
+      expect(within(hide).getByTestId('ranking-reminder-close-line')).toHaveStyle({
+        height: firstLine,
+        justifyContent: 'center',
+      });
     });
 
     it('the unranked card (backlog off): Rank and Dismiss', async () => {
