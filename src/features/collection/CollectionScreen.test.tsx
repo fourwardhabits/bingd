@@ -1,6 +1,6 @@
 import { editorial } from '@/ui/tokens/color';
 import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
-import { Alert, Dimensions, StyleSheet } from 'react-native';
+import { Dimensions, StyleSheet } from 'react-native';
 
 import { hitRect, parentView, type Host } from '@/test-utils/hit-rect';
 import { renderWithProviders } from '@/test-utils/render';
@@ -1268,17 +1268,10 @@ describe('the backlog and Refine cards', () => {
   });
 
   const hideReminder = async (v: View, choice: 'Not now' | 'Don’t show again' | 'Cancel') => {
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-    try {
-      await fireEvent.press(await v.findByRole('button', { name: 'Hide ranking reminder' }));
-      const [, message, buttons] = alert.mock.calls[0]!;
-      expect(message).toContain('Unranked');
-      const button = buttons?.find((b) => b.text === choice);
-      expect(button).toBeDefined();
-      await act(async () => { button?.onPress?.(); });
-    } finally {
-      alert.mockRestore();
-    }
+    await fireEvent.press(await v.findByRole('button', { name: 'Hide ranking reminder' }));
+    expect(await v.findByText(/You can always.*Unranked/)).toBeTruthy();
+    await fireEvent.press(v.getByRole('button', { name: choice }));
+    await waitFor(() => expect(v.queryByText(/You can always.*Unranked/)).toBeNull());
   };
 
   it('reopens the Watched prompt for Quick Add after a previous dismissal and starts the movie queue', async () => {

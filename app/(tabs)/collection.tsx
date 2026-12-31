@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { warmTitle } from '@/features/title/warm-title';
 import { useCurrentProfile } from '@/features/auth';
@@ -38,6 +38,7 @@ import {
   EmptyState,
   MediumSelector,
   Screen,
+  Sheet,
   SkeletonRow,
   Text,
 } from '@/ui/components';
@@ -207,6 +208,7 @@ export default function CollectionScreen() {
     medium: isMedium(mediumParam) ? mediumParam : 'movies',
   }));
   const medium: Medium = mediumPref.profileId === profile.id ? mediumPref.medium : 'movies';
+  const [showReminderOptions, setShowReminderOptions] = useState(false);
   const [nudgeState, setNudgeState] = useState<NudgeState | null>(null);
   const nudgePrefs = nudgeState?.profileId === profile.id ? nudgeState.prefs : null;
   const nudgePref = nudgePrefs?.[medium] ?? null;
@@ -574,17 +576,9 @@ export default function CollectionScreen() {
     void writePref(`${profile.id}.${NUDGE_PREF_KEY}`, prefs).catch(() => {});
   };
 
-  const reminderOptions = () => {
-    Alert.alert(
-      medium === 'movies' ? 'Hide the movie ranking reminder?' : 'Hide the TV ranking reminder?',
-      '“Not now” hides it until your next app launch or import, including Quick Add. You can always start ranking from Collection → Watched ▾ → Unranked.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Don’t show again', onPress: () => dismissNudge(true) },
-        { text: 'Not now', onPress: () => dismissNudge(false) },
-      ],
-      { cancelable: true },
-    );
+  const hideReminder = (forever: boolean) => {
+    setShowReminderOptions(false);
+    dismissNudge(forever);
   };
 
   /**
@@ -659,7 +653,7 @@ export default function CollectionScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Hide ranking reminder"
-                onPress={reminderOptions}
+                onPress={() => setShowReminderOptions(true)}
                 style={styles.nudgeClose}
               >
                 {/* Align to the first line even when the title wraps. The button stays 44pt. */}
@@ -731,6 +725,20 @@ export default function CollectionScreen() {
       {active === 'watched' ? <Watched {...section} /> : null}
       {active === 'watchlist' ? <Watchlist {...section} /> : null}
       {active === 'unranked' ? <Unranked {...section} /> : null}
+      {showReminderOptions ? (
+        <Sheet visible draggable label="Hide ranking reminder" onClose={() => setShowReminderOptions(false)}>
+          <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 12, padding: 20 }}>
+            <Text variant="title2" accessibilityRole="header">
+              {medium === 'movies' ? 'Hide the movie ranking reminder?' : 'Hide the TV ranking reminder?'}
+            </Text>
+            <Text tone="secondary">“Not now” hides it until your next app launch, import or Quick Add.</Text>
+            <Text tone="secondary">You can always rank from Collection → Watched → Unranked.</Text>
+            <Button label="Not now" onPress={() => hideReminder(false)} />
+            <Button kind="secondary" label="Don’t show again" onPress={() => hideReminder(true)} />
+            <Button kind="tertiary" label="Cancel" onPress={() => setShowReminderOptions(false)} />
+          </ScrollView>
+        </Sheet>
+      ) : null}
     </Screen>
   );
 }

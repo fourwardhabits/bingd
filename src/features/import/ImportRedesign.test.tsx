@@ -33,7 +33,7 @@ const mockRpcNames: string[] = [];
 let mockPicked: Uint8Array | null = null;
 let mockLiveJob: { data: unknown; error: unknown } = { data: null, error: null };
 let mockUnresolved: { data: unknown; error: unknown } = { data: [], error: null };
-const mockDismissTo = jest.fn();
+const mockReplace = jest.fn();
 
 jest.mock('expo-file-system', () => ({
   File: {
@@ -84,9 +84,9 @@ jest.mock('@/lib/supabase', () => ({
 jest.mock('expo-router', () => ({
   useRouter: () => ({
     push: () => {},
-    replace: () => {},
+    replace: mockReplace,
     back: () => {},
-    dismissTo: mockDismissTo,
+    dismissTo: () => {},
     canGoBack: () => true,
   }),
   Stack: { Screen: () => null },
@@ -100,7 +100,7 @@ beforeEach(() => {
   mockPicked = null;
   mockLiveJob = { data: null, error: null };
   mockUnresolved = { data: [], error: null };
-  mockDismissTo.mockClear();
+  mockReplace.mockClear();
   forgetSessionImport();
 });
 
@@ -272,7 +272,7 @@ describe('H1: the synthetic mirror of the founder’s QA file', () => {
     await fireEvent.press(view.getByRole('button', { name: 'Unmatched, 1 title' }));
     await waitFor(() => expect(view.getByText('A Small Hour (2020)')).toBeTruthy());
     expect(view.getByText('Short · tt9100007')).toBeTruthy();
-    expect(view.getByRole('button', { name: 'Rank titles' })).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Start ranking' })).toBeTruthy();
     expect(view.getByRole('button', { name: 'Done' })).toBeTruthy();
   });
 
@@ -288,18 +288,15 @@ describe('H1: the synthetic mirror of the founder’s QA file', () => {
     expect(n.present + n.imported + n.unmatched + n.notes).toBe(7);
   });
 
-  // H2 rows 15 and 16: the import UI writes no ranking, and Rank titles only navigates.
-  it('writes no ranking: only import calls, and Rank titles opens Unranked without the importer', async () => {
+  // H2 rows 15 and 16: the import UI writes no ranking, and Start ranking only navigates.
+  it('writes no ranking: only import calls, and Start ranking starts the backlog without the importer', async () => {
     unresolved(QA_MIRROR_UNRESOLVED);
     const view = await runImport(IMDB_QA_MIRROR_CSV, QA_MIRROR_FIRST);
     expect(mockRpcNames.length).toBeGreaterThan(0);
     for (const name of mockRpcNames) expect(name).toMatch(/^import_/);
     const before = mockRpcNames.length;
-    await fireEvent.press(view.getByRole('button', { name: 'Rank titles' }));
-    expect(mockDismissTo).toHaveBeenCalledWith({
-      pathname: '/(tabs)/collection',
-      params: { show: 'unranked' },
-    });
+    await fireEvent.press(view.getByRole('button', { name: 'Start ranking' }));
+    expect(mockReplace).toHaveBeenCalledWith('/rank-session?medium=movies&start=backlog');
     expect(mockRpcNames.length).toBe(before);
   });
 });
@@ -321,7 +318,7 @@ describe('H2: the intro', () => {
     // The intro's Export / Upload pair is an `ActionPair` since QA 11-14 §7, so its two
     // labels follow the pair's rule, as the results' pair below does: one line in a row,
     // uncapped when stacked (`ActionPair.test.tsx`).
-    const PAIR = new Set(['IMDb Export', 'Upload IMDb file', 'Done', 'Rank titles']);
+    const PAIR = new Set(['IMDb Export', 'Upload IMDb file', 'Done', 'Start ranking']);
     const uncapped = (view: View) => {
       const texts = view.queryAllByText(/./);
       expect(texts.length).toBeGreaterThan(0);
@@ -342,7 +339,7 @@ describe('H2: the intro', () => {
     unresolved(QA_MIRROR_UNRESOLVED);
     const results = await restored({ ...QA_MIRROR_FIRST });
     for (const text of results.queryAllByText(/./)) {
-      if (text.props.children === 'Done' || text.props.children === 'Rank titles') continue;
+      if (text.props.children === 'Done' || text.props.children === 'Start ranking') continue;
       expect(text.props.numberOfLines).toBeUndefined();
     }
   });
@@ -394,7 +391,7 @@ describe('H2: results', () => {
     const view = await restored({ watched: 0, already: 5 });
     expect(view.getByText('No new movies were added. Your existing titles are already in bingd.')).toBeTruthy();
     expect(view.getByLabelText('Newly imported, 0')).toBeTruthy();
-    expect(view.getByRole('button', { name: 'Rank titles' })).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Start ranking' })).toBeTruthy();
   });
 
   // Row 12.
@@ -406,7 +403,7 @@ describe('H2: results', () => {
     const view = await restored({ watched: 0, kept: 0, already: 0, unmatched: 2 });
     expect(view.getByText('No new movies were added.')).toBeTruthy();
     expect(view.getByRole('button', { name: 'Unmatched, 2 titles' })).toBeTruthy();
-    expect(view.queryByRole('button', { name: 'Rank titles' })).toBeNull();
+    expect(view.queryByRole('button', { name: 'Start ranking' })).toBeNull();
     expect(view.getAllByRole('button', { name: 'Done' })).toHaveLength(1);
   });
 
@@ -424,7 +421,7 @@ describe('H2: results', () => {
     expect(view.getByText(/1 title didn’t come in/)).toBeTruthy();
     expect(view.queryByTestId('result-imported')).toBeNull();
     expect(view.queryByText('Unmatched')).toBeNull();
-    expect(view.queryByRole('button', { name: 'Rank titles' })).toBeNull();
+    expect(view.queryByRole('button', { name: 'Start ranking' })).toBeNull();
   });
 
   it('a failed write is a warning of its own, never folded into a row', async () => {

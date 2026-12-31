@@ -5,7 +5,6 @@ import type { Edge } from 'react-native-safe-area-context';
 
 import { track, type ImportSurface } from '@/lib/analytics';
 import { supabase } from '@/lib/supabase';
-import { unrankedMovies } from '@/lib/routes';
 import { Button, Screen, Text } from '@/ui/components';
 import { theme, useTheme } from '@/ui/tokens';
 
@@ -369,7 +368,7 @@ export function ImportScreen({
             onRecheck={recheck}
             onSwitchProvider={switchProvider}
             onLeave={leave}
-            onRank={() => router.dismissTo(unrankedMovies())}
+            onRank={() => router.replace('/rank-session?medium=movies&start=backlog')}
             onboarding={step}
           />
         </ScrollView>
@@ -517,7 +516,6 @@ function Body({
           onRank={onRank}
           onDone={onLeave}
           onContinue={carryOn}
-          onReset={onReset}
         />
       );
 
@@ -936,17 +934,14 @@ function ChooseProvider({
         {/* `title1`, the page title the onboarding sibling and each service's page use
             (QA 11-14, §7); `display` stays with the summaries. */}
         <Text variant="title1" heading="page" accessibilityRole="header">
-          Add more to your collection
+          Import your watch history
         </Text>
         <Text variant="body" tone="secondary">
-          Tap titles you’ve seen or import your watch history.
+          Choose where to import from.
         </Text>
-        {quick}
         <ProviderChoice onChoose={onChoose} />
         <Text variant="footnote" tone="tertiary">
-          {added
-            ? 'Rank your saved titles anytime from Watched in Collection.'
-            : 'Imported titles start unranked, so your bingd rankings stay yours.'}
+          Imported titles start unranked, so your bingd rankings stay yours.
         </Text>
         <Button label="Done" onPress={onDone} />
       </View>

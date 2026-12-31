@@ -12,7 +12,8 @@ import { Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'reac
 import { useQueryClient } from '@tanstack/react-query';
 
 import { signOut, useCurrentProfile } from '@/features/auth';
-import { ProviderLogos } from '@/features/import/ProviderLogo';
+import { CollectionMenu } from '@/features/import/CollectionMenu';
+import { useQuickAddVisit } from '@/features/import/quick-visit';
 import { env, isRelease, lane } from '@/lib/env';
 import { openLegal } from '@/lib/legal';
 import { openSupportEmail } from '@/lib/support';
@@ -45,6 +46,7 @@ export default function SettingsScreen() {
   const styles = useStyles();
   const router = useRouter();
   const profile = useCurrentProfile();
+  useQuickAddVisit(profile.id);
 
   const leave = async () => {
     await signOut();
@@ -128,15 +130,14 @@ export default function SettingsScreen() {
           </View>
         </View>
         <View style={styles.section}>
+          <SectionHeader editorial title="Manage collection" size="large" />
+          <View style={{ marginHorizontal: theme.layout.gutter }}>
+            <CollectionMenu open={(href) => router.push(href)} />
+          </View>
+        </View>
+        <View style={styles.section}>
           <SectionHeader editorial title="Data & access" size="large" />
           <View style={[styles.group, styles.sectionGroup]}>
-            <Row
-              icon="download-outline"
-              label="Manage Collection"
-              accessibilityLabel="Manage Collection"
-              accessory={<ProviderLogos />}
-              onPress={() => router.push('/settings/import')}
-            />
             <Row
               icon="shield-outline"
               label="Account & Data"
@@ -266,7 +267,6 @@ function Row({
   last = false,
   external = false,
   hint,
-  accessory,
   accessibilityLabel: spoken,
   onPress,
 }: {
@@ -288,11 +288,6 @@ function Row({
    * destination is worse for a screen-reader user than no hint at all.
    */
   hint?: string;
-  /**
-   * Something drawn where `detail` would be, before the chevron: the import row's two
-   * provider marks. Decorative, so the row's own label must say what it shows.
-   */
-  accessory?: React.ReactNode;
   /** Overrides the spoken label, for a row whose accessory carries meaning. */
   accessibilityLabel?: string;
   onPress: () => void;
@@ -320,7 +315,6 @@ function Row({
           {detail}
         </Text>
       ) : null}
-      {accessory}
       <Ionicons
         name={external ? 'open-outline' : 'chevron-forward'}
         size={theme.layout.icon.sm}

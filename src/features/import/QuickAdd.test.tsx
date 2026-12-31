@@ -1,8 +1,24 @@
 import { act, fireEvent, waitFor } from '@testing-library/react-native';
 import { renderWithProviders } from '@/test-utils/render';
+import ImportRoute from '../../../app/settings/import';
+import { DirectQuickAdd } from './DirectQuickAdd';
+import { useQuickAddVisit } from './quick-visit';
 import { QuickAdd } from './QuickAdd';
 import { QuickChoices } from './QuickChoices';
-jest.mock('expo-router', () => ({ useIsFocused: () => true }));
+let mockParams: { quick?: string; job?: string } = {};
+jest.mock('@/features/auth', () => ({ useCurrentProfile: () => ({ id: 'viewer' }) }));
+jest.mock('./ImportScreen', () => ({
+  ImportScreen: ({jobId}: {jobId?: string}) => 'Files ' + (jobId ?? 'chooser'),
+}));
+const mockBack = jest.fn();
+const mockReplace = jest.fn();
+jest.mock('@/lib/analytics', () => ({ track: jest.fn() }));
+jest.mock('expo-router', () => ({
+  useIsFocused: () => true,
+  Stack: { Screen: () => null },
+  useLocalSearchParams: () => mockParams,
+  useRouter: () => ({ back: mockBack, replace: mockReplace, canGoBack: () => true }),
+}));
 const mockRpc = jest.fn();
 const mockStore = new Map();
 let mockDiskFull = false;
@@ -47,6 +63,8 @@ beforeEach(() => {
   mockDiskFull = false;
   mockEntries = [];
   mockRpc.mockReset();
+  mockBack.mockReset();
+  mockReplace.mockReset();
   mockStore.clear();
 });
 it('selects and deselects, preserves the operation on timeout and closes once with actual totals', async () => {
@@ -218,4 +236,84 @@ it('distinguishes saved counts this visit from unsaved selections', async () => 
   await v.findByText('Resume · 2 selected');
   expect(v.getByText('13 movies saved · Add more')).toBeTruthy();
   expect(v.getByText('9 TV shows saved · Add more')).toBeTruthy();
+});
+
+function Visit({ kind }: { kind: 'movie' | 'series' }) {
+  useQuickAddVisit('viewer');
+  return <DirectQuickAdd key={kind} user="viewer" kind={kind} />;
+}
+
+describe('direct Quick Add', () => {
+  beforeEach(() => {
+    mockRpc.mockImplementation(async (name) =>
+      name === 'quick_add' ? { data: { added: ['a'] } } : { data: false },
+    );
+  });
+  it('restores unfinished picks from a direct link without saving or ranking on Back', async () => {
+    mockParams = { quick: 'series' };
+    const v = await renderWithProviders(<ImportRoute />);
+    await fireEvent.press(await v.findByLabelText('Fargo (2014)'));
+    await fireEvent.press(v.getByLabelText('Back'));
+    expect(mockBack).toHaveBeenCalledTimes(1);
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(mockRpc.mock.calls.map(([rpc]) => rpc)).toEqual(['claim_quick_add']);
+    await v.unmount();
+    const reopened = await renderWithProviders(<ImportRoute />);
+    await reopened.findByText('Add 1 TV show');
+    expect(reopened.queryByText('Start ranking')).toBeNull();
+  });
+
+  it.each([
+    ['movie', 'movie', 'movies'],
+    ['series', 'TV show', 'tv_shows'],
+  ] as const)('ranks a saved %s without opening Collection', async (kind, unit, queue) => {
+    const v = await renderWithProviders(<Visit kind={kind} />);
+    await fireEvent.press(await v.findByLabelText('Fargo (2014)'));
+    expect(v.queryByText('Start ranking')).toBeNull();
+    await fireEvent.press(v.getByText('Add 1 ' + unit));
+    await v.findByText('1 ' + unit + ' added');
+    expect(v.getByText('Done')).toBeTruthy();
+    expect(mockBack).not.toHaveBeenCalled();
+    await fireEvent.press(v.getByText('Start ranking'));
+    await waitFor(() =>
+      expect(mockReplace).toHaveBeenCalledWith(
+        '/rank-session?medium=' + queue + '&start=backlog',
+      ),
+    );
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+  });
+
+  it('Done returns to Settings, then a second medium in this visit starts with movies', async () => {
+    const v = await renderWithProviders(<Visit kind="movie" />);
+    await fireEvent.press(await v.findByLabelText('Fargo (2014)'));
+    await fireEvent.press(v.getByText('Add 1 movie'));
+    await fireEvent.press(await v.findByText('Done'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(mockReplace).not.toHaveBeenCalled();
+    await v.rerender(<Visit kind="series" />);
+    await fireEvent.press(await v.findByLabelText('Fargo (2014)'));
+    await fireEvent.press(v.getByText('Add 1 TV show'));
+    await v.findByText('2 titles added');
+    await fireEvent.press(v.getByText('Start ranking'));
+    await waitFor(() =>
+      expect(mockReplace).toHaveBeenCalledWith('/rank-session?medium=movies&start=backlog'),
+    );
+  });
+
+  it('never offers ranking for duplicates and never claims a failed save', async () => {
+    mockRpc
+      .mockResolvedValueOnce({ data: false })
+      .mockRejectedValueOnce(Error('offline'))
+      .mockResolvedValueOnce({ data: { added: [] } });
+    const v = await renderWithProviders(<Visit kind="movie" />);
+    await fireEvent.press(await v.findByLabelText('Fargo (2014)'));
+    await fireEvent.press(v.getByText('Add 1 movie'));
+    await v.findByText('Retry save');
+    expect(v.queryByText('Done')).toBeNull();
+    await fireEvent.press(v.getByText('Retry save'));
+    await v.findByText('Already in your collection');
+    expect(v.queryByText('Start ranking')).toBeNull();
+    await fireEvent.press(v.getByText('Done'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+  });
 });
