@@ -31,6 +31,8 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ back: mockBack, replace: mockReplace, canGoBack: () => true }),
 }));
 const mockRpc = jest.fn();
+const mockSelect = jest.fn();
+const mockIn = jest.fn();
 const mockStore = new Map();
 let mockDiskFull = false;
 let mockEntries: unknown[] = [];
@@ -43,13 +45,19 @@ jest.mock('@/lib/supabase', () => ({
     rpc: (...a: unknown[]) => mockRpc(...a),
     from: () => {
       const q = {
-        select: () => q,
+        select: (fields: string) => {
+          mockSelect(fields);
+          return q;
+        },
         eq: () => q,
         gt: () => q,
         lte: () => q,
         not: () => q,
         order: () => q,
-        in: () => ({ data: mockItems }),
+        in: (column: string, values: unknown[]) => {
+          mockIn(column, values);
+          return { data: mockItems };
+        },
         limit: () => ({ data: mockItems }),
       };
       return q;
@@ -77,6 +85,8 @@ beforeEach(() => {
   mockDiskFull = false;
   mockEntries = [];
   mockRpc.mockReset();
+  mockSelect.mockClear();
+  mockIn.mockClear();
   mockBack.mockReset();
   mockReplace.mockReset();
   mockStore.clear();
@@ -385,4 +395,16 @@ describe('direct Quick Add', () => {
     await fireEvent.press(v.getByText('Done'));
     await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
   });
+});
+
+it.each([
+  ['movie', 496243, 48311],
+  ['series', 2316, 2996],
+] as const)('fetches only the intended %s starters by TMDB ID', async (kind, wanted, other) => {
+  const v = await renderWithProviders(<QuickAdd user="viewer" kind={kind} onClose={jest.fn()} />);
+  await v.findByLabelText('Fargo (2014)');
+  expect(mockIn).toHaveBeenCalledTimes(1);
+  expect(mockIn).toHaveBeenCalledWith('tmdb_id', expect.arrayContaining([wanted]));
+  expect(mockIn.mock.calls[0]![1]).not.toContain(other);
+  expect(mockSelect).toHaveBeenCalledWith(expect.stringContaining('tmdb_id'));
 });
