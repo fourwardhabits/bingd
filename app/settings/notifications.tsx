@@ -40,7 +40,11 @@ import {
   type FollowerOverride,
 } from '@/features/notifications/follower-overrides';
 import {
+  beginFollowerWrite,
+  endFollowerWrite,
   followerOverrideSession,
+  followerWriteKey,
+  followerWritesInFlight,
   heldFollowerOverrides,
   holdFollowerOverrides,
   subscribeFollowerOverrides,
@@ -460,10 +464,12 @@ export default function NotificationsScreen() {
   /**
    * **The follower row's Follow, which now stays on the row** (founder, 2026-12-31).
    *
-   * One write per actor at a time, held by a ref rather than by state: two taps inside
-   * one frame both see the same render, and `useSocialWrites`' own `busy` is state, so
-   * only a synchronous check can refuse the second. The control stays disabled until the
-   * write has been reconciled — `useSocialWrites` has already refetched on any outcome
+   * One write per actor at a time, held by a synchronous check rather than by state: two
+   * taps inside one frame both see the same render, and `useSocialWrites`' own `busy` is
+   * state, so only a synchronous check can refuse the second. The write is held in the
+   * session store, not by this screen, so closing and reopening the inbox while it is on
+   * its way does not offer Follow again (`beginFollowerWrite`). The control stays disabled
+   * until the write has been reconciled — `useSocialWrites` has already refetched on any outcome
    * that might have committed before it returns, and a success refetches again here —
    * so there is never a moment where Follow can be pressed against a stale answer.
    *
@@ -493,8 +499,12 @@ export default function NotificationsScreen() {
     viewerId: string;
     answer: NonNullable<typeof currentAnswer>;
   } | null>(null);
-  const savingFollow = useRef(new Set<string>());
-  const [savingActors, setSavingActors] = useState<ReadonlySet<string>>(() => new Set());
+  /** Follow writes on their way, held for the session past this screen (`beginFollowerWrite`). */
+  const writesInFlight = useSyncExternalStore(
+    subscribeFollowerOverrides,
+    followerWritesInFlight,
+    followerWritesInFlight,
+  );
   /**
    * **Held for the signed-in session, not by this screen** (2026-12-31 review, GPT §2): the
    * relationship cache outlives the inbox, so an override that lived here was gone on
@@ -541,24 +551,25 @@ export default function NotificationsScreen() {
   /**
    * Records a write's override, unless the session it was made in has ended since. A store
    * that already belongs to another account is left alone (`withOverride`): the write
-   * describes this account's edge, and the store is the next one's.
+   * describes this account's edge, and the store is the next one's. No store is created
+   * here: the write claimed one for this account when it started (`beginFollowerWrite`),
+   * so an empty store is never this write's to take.
    */
   const holdOverride = (startedIn: number, actorId: string, override: FollowerOverride) =>
     holdFollowerOverrides(startedIn, (store) =>
-      withOverride(store ?? noOverrides(viewerId), viewerId, actorId, override),
+      store ? withOverride(store, viewerId, actorId, override) : store,
     );
 
   const followFromRow = async (row: Notification) => {
     const actorId = row.actorId;
-    // Saving is keyed by account as well, so a write still in flight for one account never
-    // holds the same person's row for the next.
-    const saveKey = `${viewerId}:${actorId}`;
-    if (!actorId || savingFollow.current.has(saveKey)) return;
+    if (!actorId) return;
     // No second write while the first one's outcome is unknown: Retry reads, it never writes.
     if (overrides.byActor[actorId]?.kind === 'unconfirmed') return;
     const startedIn = followerOverrideSession();
-    savingFollow.current.add(saveKey);
-    setSavingActors(new Set(savingFollow.current));
+    // Nor while one is still on its way, from this mount or an earlier one. Keyed by account
+    // as well, so a write in flight for one account never holds the same row for the next.
+    const write = beginFollowerWrite(viewerId, actorId);
+    if (write === null) return;
     try {
       const known = followerAnswer?.get(actorId);
       let result: SocialWriteResult;
@@ -607,8 +618,7 @@ export default function NotificationsScreen() {
         Alert.alert('Could not follow', result.message);
       }
     } finally {
-      savingFollow.current.delete(saveKey);
-      setSavingActors(new Set(savingFollow.current));
+      endFollowerWrite(viewerId, actorId, write);
     }
   };
 
@@ -751,7 +761,7 @@ export default function NotificationsScreen() {
       );
     }
     if (action === 'follow') {
-      const saving = savingActors.has(`${viewerId}:${actorId}`);
+      const saving = writesInFlight.has(followerWriteKey(viewerId, actorId));
       return (
         <View style={[styles.followerSlotBox, { width: followerSlotWidth }]}>
           <Button

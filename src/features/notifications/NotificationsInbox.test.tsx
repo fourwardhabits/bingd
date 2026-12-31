@@ -711,6 +711,34 @@ describe('the follower row’s control', () => {
         alert.mockRestore();
         view.client.clear();
       });
+
+      /**
+       * GPT, follow-up review: the write was held only by the screen that sent it, and the
+       * override only exists once the write is answered — so in between, a reopened inbox
+       * drew the cached read from before the write and offered Follow, and a second write.
+       */
+      it('holds a follow still on its way after the inbox is reopened, with no second write', async () => {
+        mockFollowOutcomes.push({ kind: 'hang' });
+        const { view, close, reopen } = await openReopenable();
+        await act(async () => fireEvent.press(await followButton(view)));
+        expect(followWrites()).toHaveLength(1);
+        expect(mockHeldFollows).toHaveLength(1);
+
+        await close();
+        await reopen();
+
+        const saving = view.getByRole('button', { name: 'Follow' });
+        expect(saving.props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+        await act(async () => fireEvent.press(saving));
+        expect(followWrites()).toHaveLength(1);
+
+        // Answered after the screen that sent it has gone: the reopened one draws it.
+        await act(async () => mockHeldFollows.shift()?.());
+        expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+        expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+        expect(followWrites()).toHaveLength(1);
+        view.client.clear();
+      });
     });
   });
 
@@ -840,6 +868,44 @@ describe('the follower row’s control', () => {
     await act(async () => mockHeldReads.shift()?.());
     expect(await followButton(view)).toBeTruthy();
     expect(view.queryByRole('button', { name: 'Following' })).toBeNull();
+  });
+
+  /**
+   * GPT, follow-up review: a write answered after the account changed used to create the
+   * session store for its own, old account when none was held yet. The next account's
+   * overrides were then discarded as another viewer's, and its unconfirmed follow offered
+   * Follow again.
+   */
+  it('keeps a late answer for the previous account from taking the next account’s store', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockFollowOutcomes.push({ kind: 'hang' });
+    const view = await open();
+    await act(async () => fireEvent.press(await followButton(view)));
+    expect(mockHeldFollows).toHaveLength(1);
+
+    mockViewerId = 'other';
+    await view.rerender(<NotificationsScreen />);
+    await followButton(view);
+
+    // The first account's follow is answered now, and every read after it fails, so the
+    // next account's answer stays as it was.
+    mockReadOutcomes.push('fail', 'fail', 'fail', 'fail');
+    await act(async () => mockHeldFollows.shift()?.());
+    const offer = await followButton(view);
+    await waitFor(() => expect(offer.props.accessibilityState?.disabled).toBe(false));
+
+    // This account's own follow, whose reply is lost and whose reads fail.
+    mockFollowOutcomes.push({ kind: 'lost' });
+    mockReadOutcomes.length = 0;
+    mockReadOutcomes.push('fail', 'fail', 'fail', 'fail');
+    await act(async () => fireEvent.press(offer));
+    expect(followWrites()).toHaveLength(2);
+
+    expect(await view.findByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+    expect(followWrites()).toHaveLength(2);
+    expect(followWrites()[1]?.args).toMatchObject({ p_followee_id: 'them' });
+    alert.mockRestore();
   });
 
   it('opens the profile from Following and Requested, and writes nothing', async () => {
