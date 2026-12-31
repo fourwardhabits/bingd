@@ -1,6 +1,8 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams } from 'expo-router';
 
 import { useCurrentProfile } from '@/features/auth';
+import { clearVisit } from '@/features/import/quick-visit';
 import { DirectQuickAdd } from '@/features/import/DirectQuickAdd';
 import { ImportScreen } from '@/features/import/ImportScreen';
 
@@ -24,6 +26,7 @@ import { ImportScreen } from '@/features/import/ImportScreen';
  * a string, or names no job this account can read, opens the choice.
  */
 export default function ImportRoute() {
+  const client = useQueryClient();
   const profile = useCurrentProfile();
   const { job, quick } = useLocalSearchParams<{ job?: string; quick?: string }>();
   // A notification always wins. Quick Add has no reason to mount the file importer.
@@ -40,13 +43,14 @@ export default function ImportRoute() {
       <Stack.Screen
         options={{
           headerShown: true,
-          title: 'Import from',
+          title: 'Import history',
           headerBackTitle: 'Back',
         }}
       />
       <ImportScreen
         surface="settings"
         chooser
+        onBeforeRank={() => clearVisit(client, profile.id)}
         jobId={typeof job === 'string' && job ? job : null}
       />
     </>

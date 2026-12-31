@@ -426,6 +426,25 @@ describe('the IMDb summary', () => {
    * made the recognised kinds notes, *Couldn't match* the expandable *Unmatched*, and
    * `failed` a warning note that is never folded into a row.
    */
+  it('returns to both providers when reopened after Done and clears visit counts only on ranking', async () => {
+    finished({ watched: 5 });
+    const onBeforeRank = jest.fn();
+    const summary = () => renderWithProviders(
+      <ImportScreen surface="settings" chooser jobId={JOB} onBeforeRank={onBeforeRank} />,
+    );
+    const v = await summary();
+    await fireEvent.press(await v.findByRole('button', { name: 'Done' }));
+    expect(onBeforeRank).not.toHaveBeenCalled();
+    await v.unmount();
+    const chooser = await openChooser();
+    expect(chooser.getByTestId('choose-letterboxd')).toBeTruthy();
+    expect(chooser.getByTestId('choose-imdb')).toBeTruthy();
+    await chooser.unmount();
+    const again = await summary();
+    await fireEvent.press(await again.findByRole('button', { name: 'Start ranking' }));
+    expect(onBeforeRank).toHaveBeenCalledTimes(1);
+  });
+
   it('reports one card, with the recognised kinds and failures as notes', async () => {
     finished({
       watched: 640,

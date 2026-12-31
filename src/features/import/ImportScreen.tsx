@@ -144,6 +144,7 @@ export function ImportScreen({
   jobId,
   onboarding,
   quickUser,
+  onBeforeRank,
   provider: fixedProvider,
   chooser = false,
 }: {
@@ -165,6 +166,7 @@ export function ImportScreen({
    */
   chooser?: boolean;
   quickUser?: string;
+  onBeforeRank?: () => void;
 }) {
   const router = useRouter();
   const [started, setStarted] = useState(0);
@@ -368,7 +370,10 @@ export function ImportScreen({
             onRecheck={recheck}
             onSwitchProvider={switchProvider}
             onLeave={leave}
-            onRank={() => router.replace('/rank-session?medium=movies&start=backlog')}
+            onRank={() => {
+              onBeforeRank?.();
+              router.replace('/rank-session?medium=movies&start=backlog');
+            }}
             onboarding={step}
           />
         </ScrollView>

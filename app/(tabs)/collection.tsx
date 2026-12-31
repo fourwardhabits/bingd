@@ -725,20 +725,23 @@ export default function CollectionScreen() {
       {active === 'watched' ? <Watched {...section} /> : null}
       {active === 'watchlist' ? <Watchlist {...section} /> : null}
       {active === 'unranked' ? <Unranked {...section} /> : null}
-      {showReminderOptions ? (
-        <Sheet visible draggable label="Hide ranking reminder" onClose={() => setShowReminderOptions(false)}>
-          <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 12, padding: 20 }}>
-            <Text variant="title2" accessibilityRole="header">
-              {medium === 'movies' ? 'Hide the movie ranking reminder?' : 'Hide the TV ranking reminder?'}
-            </Text>
-            <Text tone="secondary">“Not now” hides it until your next app launch, import or Quick Add.</Text>
-            <Text tone="secondary">You can always rank from Collection → Watched → Unranked.</Text>
-            <Button label="Not now" onPress={() => hideReminder(false)} />
-            <Button kind="secondary" label="Don’t show again" onPress={() => hideReminder(true)} />
-            <Button kind="tertiary" label="Cancel" onPress={() => setShowReminderOptions(false)} />
-          </ScrollView>
-        </Sheet>
-      ) : null}
+      <Sheet
+        visible={showReminderOptions}
+        draggable
+        label="Hide ranking reminder"
+        onClose={() => setShowReminderOptions(false)}
+      >
+        <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 12, padding: 20 }}>
+          <Text variant="title2" accessibilityRole="header">
+            {medium === 'movies' ? 'Hide the movie ranking reminder?' : 'Hide the TV ranking reminder?'}
+          </Text>
+          <Text tone="secondary">“Not now” hides it until your next app launch, import or Quick Add.</Text>
+          <Text tone="secondary">You can always rank from Collection → Watched → Unranked.</Text>
+          <Button label="Not now" onPress={() => hideReminder(false)} />
+          <Button kind="secondary" label="Don’t show again" onPress={() => hideReminder(true)} />
+          <Button kind="tertiary" label="Cancel" onPress={() => setShowReminderOptions(false)} />
+        </ScrollView>
+      </Sheet>
     </Screen>
   );
 }

@@ -1295,6 +1295,23 @@ describe('the backlog and Refine cards', () => {
     expect(mockPush).toHaveBeenCalledWith('/rank-session?medium=movies&start=backlog');
   });
 
+  it('keeps the reminder sheet mounted through a fast Cancel during presentation', async () => {
+    mockTables.user_media = [watched('film', 'movie')];
+    mockRpcAnswers.ranking_backlog = backlog(1);
+    const v = await open();
+    const shows = (globalThis as unknown as {
+      __modalShows: { hold: boolean; pending: (() => void)[]; refused: number };
+    }).__modalShows;
+    shows.hold = true;
+    await fireEvent.press(await v.findByRole('button', { name: 'Hide ranking reminder' }));
+    await fireEvent.press(await v.findByText('Cancel'));
+    expect(v.getByText(/You can always.*Unranked/)).toBeTruthy();
+    await act(async () => { shows.pending.shift()!(); });
+    await waitFor(() => expect(v.queryByText(/You can always.*Unranked/)).toBeNull());
+    expect(shows.refused).toBe(0);
+    expect(v.getByText('Start ranking')).toBeTruthy();
+  });
+
   it('Not now hides the movie card across tab changes this launch and leaves TV available', async () => {
     const added = new Date(Date.now() - 30_000).toISOString();
     const series = watched('show', 'season');

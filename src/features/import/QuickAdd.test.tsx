@@ -1,4 +1,7 @@
 import { act, fireEvent, waitFor } from '@testing-library/react-native';
+import { Platform } from 'react-native';
+import { track } from '@/lib/analytics';
+import { ImportScreen } from './ImportScreen';
 import { renderWithProviders } from '@/test-utils/render';
 import ImportRoute from '../../../app/settings/import';
 import { DirectQuickAdd } from './DirectQuickAdd';
@@ -8,12 +11,20 @@ import { QuickChoices } from './QuickChoices';
 let mockParams: { quick?: string; job?: string } = {};
 jest.mock('@/features/auth', () => ({ useCurrentProfile: () => ({ id: 'viewer' }) }));
 jest.mock('./ImportScreen', () => ({
-  ImportScreen: ({jobId}: {jobId?: string}) => 'Files ' + (jobId ?? 'chooser'),
+  ImportScreen: jest.fn(() => null),
 }));
+let mockRemove: (() => void) | undefined;
+const mockNavigation = {
+  addListener: (_event: string, handler: () => void) => {
+    mockRemove = handler;
+    return () => { mockRemove = undefined; };
+  },
+};
 const mockBack = jest.fn();
 const mockReplace = jest.fn();
 jest.mock('@/lib/analytics', () => ({ track: jest.fn() }));
 jest.mock('expo-router', () => ({
+  useNavigation: () => mockNavigation,
   useIsFocused: () => true,
   Stack: { Screen: () => null },
   useLocalSearchParams: () => mockParams,
@@ -60,6 +71,9 @@ jest.mock('@/lib/prefs', () => ({
 }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'one-operation' }));
 beforeEach(() => {
+  mockParams = {};
+  jest.mocked(ImportScreen).mockClear();
+  jest.mocked(track).mockClear();
   mockDiskFull = false;
   mockEntries = [];
   mockRpc.mockReset();
@@ -249,6 +263,60 @@ describe('direct Quick Add', () => {
       name === 'quick_add' ? { data: { added: ['a'] } } : { data: false },
     );
   });
+  it('keeps the draft when system Back removes the route without the grid button', async () => {
+    mockParams = { quick: 'movie' };
+    const v = await renderWithProviders(<ImportRoute />);
+    await fireEvent.press(await v.findByLabelText('Fargo (2014)'));
+    mockRemove!();
+    await v.unmount();
+    expect(jest.mocked(track).mock.calls.filter(([e]) => e.name === 'quick_add_closed')).toHaveLength(1);
+    expect(mockBack).not.toHaveBeenCalled();
+    expect(mockRpc.mock.calls.map(([rpc]) => rpc)).toEqual(['claim_quick_add']);
+    const reopened = await renderWithProviders(<ImportRoute />);
+    await reopened.findByText('Add 1 movie');
+  });
+
+  it('prioritizes notification jobs and clears earlier movie saves on a file ranking handoff', async () => {
+    function RouteVisit() {
+      useQuickAddVisit('viewer');
+      return <ImportRoute />;
+    }
+    mockParams = { quick: 'movie' };
+    const v = await renderWithProviders(<RouteVisit />);
+    await fireEvent.press(await v.findByLabelText('Fargo (2014)'));
+    await fireEvent.press(v.getByText('Add 1 movie'));
+    await fireEvent.press(await v.findByText('Done'));
+    mockParams = { quick: 'series', job: 'file-job' };
+    await v.rerender(<RouteVisit />);
+    const job = jest.mocked(ImportScreen).mock.calls.at(-1)![0];
+    expect(job.jobId).toBe('file-job');
+    await act(async () => { job.onBeforeRank!(); });
+    mockParams = { quick: 'series' };
+    await v.rerender(<RouteVisit />);
+    await fireEvent.press(await v.findByLabelText('Fargo (2014)'));
+    await fireEvent.press(v.getByText('Add 1 TV show'));
+    await fireEvent.press(await v.findByText('Start ranking'));
+    await waitFor(() =>
+      expect(mockReplace).toHaveBeenCalledWith('/rank-session?medium=tv_shows&start=backlog'),
+    );
+  });
+
+  it('waits for iOS dismissal before entering ranking once', async () => {
+    if (Platform.OS !== 'ios') return;
+    const exits = (globalThis as unknown as {
+      __modalDismissals: { hold: boolean; pending: (() => void)[] };
+    }).__modalDismissals;
+    exits.hold = true;
+    const v = await renderWithProviders(<Visit kind="movie" />);
+    await fireEvent.press(await v.findByLabelText('Fargo (2014)'));
+    await fireEvent.press(v.getByText('Add 1 movie'));
+    await fireEvent.press(await v.findByText('Start ranking'));
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(exits.pending).toHaveLength(1);
+    await act(async () => { exits.pending.shift()!(); });
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+  });
+
   it('restores unfinished picks from a direct link without saving or ranking on Back', async () => {
     mockParams = { quick: 'series' };
     const v = await renderWithProviders(<ImportRoute />);
@@ -293,7 +361,8 @@ describe('direct Quick Add', () => {
     await v.rerender(<Visit kind="series" />);
     await fireEvent.press(await v.findByLabelText('Fargo (2014)'));
     await fireEvent.press(v.getByText('Add 1 TV show'));
-    await v.findByText('2 titles added');
+    await v.findByText('1 TV show added');
+    expect(v.getByText('This visit, you added 1 movie and 1 TV show. Movies come first.')).toBeTruthy();
     await fireEvent.press(v.getByText('Start ranking'));
     await waitFor(() =>
       expect(mockReplace).toHaveBeenCalledWith('/rank-session?medium=movies&start=backlog'),

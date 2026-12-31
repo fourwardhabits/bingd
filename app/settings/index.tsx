@@ -267,7 +267,6 @@ function Row({
   last = false,
   external = false,
   hint,
-  accessibilityLabel: spoken,
   onPress,
 }: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
@@ -288,8 +287,6 @@ function Row({
    * destination is worse for a screen-reader user than no hint at all.
    */
   hint?: string;
-  /** Overrides the spoken label, for a row whose accessory carries meaning. */
-  accessibilityLabel?: string;
   onPress: () => void;
 }) {
   const theme = useTheme();
@@ -297,7 +294,7 @@ function Row({
   return (
     <Pressable
       accessibilityRole={external ? 'link' : 'button'}
-      accessibilityLabel={spoken ?? (detail ? `${label}, ${detail}` : label)}
+      accessibilityLabel={detail ? `${label}, ${detail}` : label}
       accessibilityHint={hint ?? (external ? 'Opens in your browser' : undefined)}
       onPress={onPress}
       style={({ pressed }) => [
