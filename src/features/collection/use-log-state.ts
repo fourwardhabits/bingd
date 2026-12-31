@@ -25,6 +25,7 @@ export type LogState = {
   bucket: BucketId | null;
   watchedOn: string | null;
   note: string;
+  memory?: string;
   /**
    * Who may read the note, as stored.
    *
@@ -108,13 +109,15 @@ export function useLogState(userId: string, mediaItemId: string | null) {
     queryFn: async (): Promise<LogState> => {
       const id = mediaItemId as string;
 
-      const [logged, ranked] = await Promise.all([
-        supabase
-          .from('user_media')
-          .select('bucket, watched_on, note, note_updated_at, note_visibility, note_has_spoilers')
-          .eq('user_id', userId)
-          .eq('media_item_id', id)
-          .maybeSingle(),
+      const columns = 'bucket, watched_on, note, note_updated_at, note_visibility, note_has_spoilers';
+      const read = (select: string) => supabase
+        .from('user_media')
+        .select(select)
+        .eq('user_id', userId)
+        .eq('media_item_id', id)
+        .maybeSingle();
+      const [current, ranked] = await Promise.all([
+        read(`${columns}, private_memory`),
         supabase
           .from('rankings')
           .select('bucket')
@@ -123,6 +126,7 @@ export function useLogState(userId: string, mediaItemId: string | null) {
           .maybeSingle(),
       ]);
 
+      const logged = current.error?.code === '42703' ? await read(columns) : current;
       if (logged.error) throw logged.error;
       if (ranked.error) throw ranked.error;
 
@@ -131,6 +135,7 @@ export function useLogState(userId: string, mediaItemId: string | null) {
         watched_on: string | null;
         note: string | null;
         note_updated_at: string | null;
+        private_memory?: string | null;
         note_visibility: NoteVisibility | null;
         note_has_spoilers: boolean | null;
       } | null;
@@ -139,6 +144,7 @@ export function useLogState(userId: string, mediaItemId: string | null) {
         bucket: row?.bucket ? (BUCKET_IDS[row.bucket] ?? null) : null,
         watchedOn: row?.watched_on ?? null,
         note: row?.note ?? '',
+        ...(row?.private_memory ? { memory: row.private_memory } : {}),
         // The stored value only speaks for a note that exists. A row with no note
         // reports `private`, which is both the column default and the state a new
         // note now opens in; where the reader arrived meaning to write a *review*,

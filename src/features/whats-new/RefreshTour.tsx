@@ -20,7 +20,7 @@ const cards = [
     title: 'Keep a thought for yourself',
     image: require('./screens/notes.jpg'),
     alt: 'The bingd review and Private note options when logging a watch',
-    body: 'Choose Private note to write just for you, or bingd review to share your take. Each rewatch gets its own entry.',
+    body: 'Share a bingd review and keep a private note for yourself. Each rewatch gets its own entry.',
   },
   {
     title: 'Give your profile a cover',

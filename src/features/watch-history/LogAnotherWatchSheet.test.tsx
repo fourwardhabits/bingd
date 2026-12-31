@@ -1,6 +1,6 @@
 const newEditor = process.env.EXPO_PUBLIC_BINGD_HONEY === '1';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
-import { Alert,StyleSheet } from 'react-native';
+import { StyleSheet } from 'react-native';
 
 import { renderWithProviders } from '@/test-utils/render';
 
@@ -563,14 +563,7 @@ describe('a share whose answer is lost (B1225)', () => {
 
   async function makePrivate(view:Awaited<ReturnType<typeof sharing>>){
     if(!newEditor) return fireEvent.press(shareChip(view));
-    const prompt=jest.spyOn(Alert,'alert').mockImplementation(()=>{});
-    try{
-      await fireEvent.press(view.getByRole('button',{name:'Private note'}));
-      const confirm=prompt.mock.calls[0]?.[2]?.find(button=>button.text==='Continue');
-      expect(confirm).toBeDefined();
-      await act(async()=>{confirm!.onPress?.()});
-      await fireEvent.press(view.getByText('Save private note'));
-    } finally {prompt.mockRestore();}
+    await fireEvent.press(view.getByText('Keep as a private note'));
   }
   it('does not call the note unshared, and freezes the details it was saved with', async () => {
     mockShare.mockImplementationOnce(() => Promise.reject(new Error('connection dropped')) as never);
@@ -748,6 +741,20 @@ describe('a share whose answer is lost (B1225)', () => {
 );
 
 (newEditor?describe:describe.skip)('Preview 20 watch privacy',()=>{
+  it('logs both parts together on one rewatch without a second sharing call',async()=>{
+    const view=await draw();
+    await fireEvent.press(view.getByLabelText('Private note'));
+    await fireEvent.changeText(view.getByPlaceholderText('What did you think?'),'Movie night');
+    await fireEvent.press(view.getByText('Save private note'));
+    await fireEvent.press(view.getByLabelText('bingd review'));
+    expect(view.getByPlaceholderText('What did you think?').props.value).toBe('');
+    await fireEvent.changeText(view.getByPlaceholderText('What did you think?'),'A classic');
+    await fireEvent.press(view.getByText('Save review'));
+    await fireEvent.press(view.getByLabelText('I liked it'));
+    await waitFor(()=>expect(mockRewatch).toHaveBeenCalledTimes(1));
+    expect(mockRewatch.mock.calls[0]![0]).toMatchObject({note:'A classic',memory:'Movie night'});
+    expect(mockShare).not.toHaveBeenCalled();
+  });
   it('keeps a private sixth watch separate from a previous review on a double tap',async()=>{
     titleHasPublicReview();
     const onRank=jest.fn();

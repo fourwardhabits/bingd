@@ -95,6 +95,7 @@ export function LogAnotherWatchSheet({
   // The viewing owns this private note. Freeze the draft for retries since an uncertain
   // failure may have committed. The title-level review stays untouched.
   const [note, setNote] = useState('');
+  const [memory, setMemory] = useState('');
   /**
    * **Share this watch's note as its own review** (B403R). Off every time the sheet opens,
    * whatever the reader usually chooses: a watch is shared only by choosing it here or in
@@ -150,6 +151,10 @@ export function LogAnotherWatchSheet({
 
   const choose = async (bucket: BucketId) => {
     if (busy.current) return;
+    if (memory && !share) {
+      setError('Check your review and private note before saving.');
+      return;
+    }
     if (share && !normalWatchNote(note)) {
       setError('Write a note to share it as a review.');
       return;
@@ -166,6 +171,8 @@ export function LogAnotherWatchSheet({
         watchedOn: date,
         basis,
         note: normalWatchNote(note),
+        memory,
+        spoilers,
         companionIds: companions,
       }).catch(() => null);
 
@@ -197,7 +204,7 @@ export function LogAnotherWatchSheet({
      * that may have landed. Always on the saved id, against the saved note, so the server's
      * stale-text check still holds.
      */
-    if (share || shareUnknown.current) {
+    if (!memory && (share || shareUnknown.current)) {
       const shared = await setWatchSharing({
         operationId: newOperationId(),
         watchEventId: watch.id,
@@ -349,6 +356,8 @@ export function LogAnotherWatchSheet({
           note={{
             kind: 'watch',
             value: note,
+            memory,
+            onMemory: setMemory,
             onChangeText: setNote,
             maxLength: WATCH_NOTE_MAX_LENGTH,
             share: {
@@ -370,8 +379,17 @@ export function LogAnotherWatchSheet({
             },
           }}
           disabled={saving || uncertain || saved}
-          layout={HONEY ? 'log' : undefined}
+          layout={HONEY || memory ? 'log' : undefined}
         />
+        {HONEY && saved && !saving && share && !memory && error ? (
+          <Pressable accessibilityRole="button" onPress={() => {
+            setShare(false);
+            setSpoilers(false);
+            setError(null);
+          }} style={{ padding: theme.space[4] }}>
+            <Text tone="action">Keep as a private note</Text>
+          </Pressable>
+        ) : null}
         {HONEY ? status : null}
         {HONEY ? buckets : null}
       </ScrollView>

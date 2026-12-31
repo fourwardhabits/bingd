@@ -282,3 +282,38 @@ describe('Rerank’s question is answered with the editor as it is then', () => 
     expect(onEditRanking).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('an independent memory for this viewing', () => {
+  it('adds a private memory to a shared rewatch without changing either review claim', async () => {
+    const editor = await open({ shared: true, sharedSpoilers: true });
+    await fireEvent.press(editor.view.getByRole('button', { name: 'Private note' }));
+    const input = editor.view.getByPlaceholderText('What did you think?');
+    expect(input.props.value).toBe('');
+    await fireEvent.changeText(input, 'Birthday');
+    await fireEvent.press(editor.view.getByText('Save private note'));
+    await editor.save();
+    expect(lastEdit()).toEqual({
+      writing: {
+        before: { note: ORIGINAL, visibility: 'public', spoilers: true, memory: '' },
+        after: { note: ORIGINAL, visibility: 'public', spoilers: true, memory: 'Birthday' },
+      },
+    });
+    expect(alert).not.toHaveBeenCalled();
+  });
+  it('opens both saved texts separately and removes only the selected one', async () => {
+    const editor = await open({ shared: true, memory: 'Birthday' });
+    expect(editor.view.getByText('Birthday')).toBeTruthy();
+    await fireEvent.press(editor.view.getByRole('button', { name: 'Private note' }));
+    expect(editor.view.getByDisplayValue('Birthday')).toBeTruthy();
+    await fireEvent.press(editor.view.getByLabelText('Close editor'));
+    await fireEvent.press(editor.view.getByRole('button', { name: 'bingd review' }));
+    await editor.type(ORIGINAL, '');
+    await fireEvent.press(editor.view.getByText('Save review'));
+    await confirm().press('Remove');
+    await editor.save();
+    expect(lastEdit()?.writing?.after).toEqual({
+      note: 'Birthday', visibility: 'private', spoilers: false, memory: '',
+    });
+    expect(lastEdit()?.sharing).toBeUndefined();
+  });
+});

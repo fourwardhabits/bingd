@@ -3566,8 +3566,7 @@ export default function TitleScreen() {
         title={loggingTitle}
         surface="title"
         noteIntent={logIntent}
-        // "Write a review" lands in the composer, focused (`writeOnOpen`). A note that
-        // already exists still opens on its stored visibility: this decides only a new one.
+        // Open the public editor. A saved private note never seeds its text.
         openWriting={writeOnOpen ? 'public' : null}
         postRank={placement}
         /* Both exits end the post-ranking flow, so both drain the celebration queue.

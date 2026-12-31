@@ -6,22 +6,25 @@ import { NoteInput } from './NoteComposer';
 import { watchNoteLength } from '../watch-history/watch-history';
 import type { NoteVisibility } from './writes';
 
-type Writing = { note: string; visibility: NoteVisibility; spoilers: boolean };
+import { destination, withEdit, type Writing } from './watch-writing';
 type Props = Writing & {
   context?: string;
   disabledReason?: string;
   readOnly?: boolean;
   start?: boolean;
+  initialTarget?: NoteVisibility | null;
   maxLength?: number;
   allowReview?: boolean;
+  allowPrivate?: boolean;
   hint?: string;
   onSave: (draft: Writing) => void;
 };
 
-/** Edits stay local until Save. A visibility change is confirmed before showing
- * the draft, then again explicitly by saving in the selected destination. */
+/** Open only the selected text. The other one never seeds this editor. */
 export function WatchWriting({
   note,
+  memory,
+  initialTarget,
   visibility,
   spoilers,
   context,
@@ -30,36 +33,22 @@ export function WatchWriting({
   start,
   maxLength,
   allowReview = true,
+  allowPrivate = true,
   hint,
   onSave,
 }: Props) {
   const theme = useTheme();
+  // An older client can take the review private, leaving two private texts.
+  // Do not silently choose one or let a write erase the other.
+  const conflict = Boolean(memory && note && visibility === 'private');
+  const saved = { note, visibility, spoilers, memory };
   const [draft, setDraft] = useState<Writing | null>(
-    start ? { note, visibility, spoilers } : null,
+    start && !conflict ? destination(saved, initialTarget ?? visibility) : null,
   );
-  const written = !!note.trim();
-  function edit(target: NoteVisibility) {
-    const open = () =>
-      setDraft({ note, visibility: target, spoilers: target === 'public' && spoilers });
-    if (!written || visibility === target) return open();
-    Alert.alert(
-      target === 'public' ? 'Use this private note as a review?' : 'Make this review private?',
-      target === 'public'
-        ? 'This watch has one text field. Your note stays private unless you save the review.'
-        : 'Saving a private note removes this watch’s shared review. Other watches stay unchanged.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Continue', onPress: open },
-      ],
-    );
-  }
+  const original = destination(saved, draft?.visibility ?? visibility);
+  const written = !!original.note.trim();
   function close() {
-    if (
-      draft &&
-      (draft.note !== note ||
-        draft.spoilers !== spoilers ||
-        (written && draft.visibility !== visibility))
-    ) {
+    if (draft && (draft.note !== original.note || draft.spoilers !== original.spoilers)) {
       Alert.alert('Discard changes?', 'Your saved writing will stay as it was.', [
         { text: 'Keep editing', style: 'cancel' },
         { text: 'Discard', style: 'destructive', onPress: () => setDraft(null) },
@@ -69,16 +58,20 @@ export function WatchWriting({
   const count = watchNoteLength(draft?.note ?? '');
   const overflow = maxLength !== undefined && count > maxLength;
   const save = () => {
-    if (!draft || disabledReason || overflow) return;
+    if (!draft || readOnly || conflict || disabledReason || overflow) return;
     const commit = () => {
-      onSave(draft.note.trim() ? draft : { note: '', visibility: 'private', spoilers: false });
+      onSave(withEdit(saved, draft));
       setDraft(null);
     };
     if (written && !draft.note.trim())
-      Alert.alert('Remove this text?', 'This clears the writing for this watch.', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Remove', style: 'destructive', onPress: commit },
-      ]);
+      Alert.alert(
+        draft.visibility === 'public' ? 'Remove review?' : 'Remove private note?',
+        'Only this text will be removed.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Remove', style: 'destructive', onPress: commit },
+        ],
+      );
     else commit();
   };
   const review = draft?.visibility === 'public';
@@ -88,15 +81,20 @@ export function WatchWriting({
       icon={target === 'public' ? 'chatbubble-outline' : EDIT_ICON_NAME}
       accessibilityLabel={target === 'public' ? 'bingd review' : 'Private note'}
       label={target === 'public' ? 'bingd review' : 'Private note'}
-      value={written ? (visibility === target ? 'Edit' : 'Switch') : 'Add'}
-      disabledReason={disabledReason}
-      onPress={disabledReason ? undefined : () => edit(target)}
+      value={destination(saved, target).note.trim() ? 'Edit' : 'Add'}
+      disabledReason={conflict ? 'Two private entries' : disabledReason}
+      onPress={
+        disabledReason || conflict ? undefined : () => setDraft(destination(saved, target))
+      }
     />
   );
   return (
     <>
       {allowReview && row('public')}
-      {row('private')}
+      {allowPrivate && row('private')}
+      {conflict && (
+        <Text variant="footnote">Two private entries are saved. Neither has been changed.</Text>
+      )}
       {hint ? (
         <Text
           testID="note-claims-caption"
@@ -165,6 +163,7 @@ export function WatchWriting({
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: draft.spoilers }}
                   accessibilityLabel="Contains spoilers"
+                  disabled={readOnly}
                   onPress={() => setDraft({ ...draft, spoilers: !draft.spoilers })}
                   style={({ pressed }) => ({
                     maxWidth: '100%',
@@ -219,7 +218,9 @@ export function WatchWriting({
                 inset={review ? 'snug' : 'standard'}
                 label={review ? 'Save review' : 'Save private note'}
                 onPress={save}
-                disabled={overflow || !!disabledReason || (!written && !draft.note.trim())}
+                disabled={
+                  readOnly || overflow || !!disabledReason || (!written && !draft.note.trim())
+                }
               />
             </View>
           </ScrollView>
