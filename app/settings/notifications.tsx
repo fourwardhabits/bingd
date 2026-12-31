@@ -1289,12 +1289,21 @@ function ordinarySentence(
  * If the unclamped copy is taller, the visible sentence is being cut, and `onCrowded` moves
  * the control under it. Hidden from touch and from screen readers; it draws nothing.
  */
+type Size = { width: number; height: number };
+
 function SentenceFit({ children, onCrowded }: { children: ReactNode; onCrowded: () => void }) {
   const styles = useStyles();
-  const heights = useRef<{ clamped?: number; full?: number }>({});
+  const sizes = useRef<{ clamped?: Size; full?: Size }>({});
+  /**
+   * Judged only on a real layout: both copies at the same, non-zero width. A screen held
+   * under another in a stack can report a zero-width layout, where every sentence is taller
+   * than two lines, and a decision made there would stick.
+   */
   const check = () => {
-    const { clamped, full } = heights.current;
-    if (clamped !== undefined && full !== undefined && full > clamped + 1) onCrowded();
+    const { clamped, full } = sizes.current;
+    if (!clamped || !full || clamped.width <= 0 || Math.abs(clamped.width - full.width) > 0.5)
+      return;
+    if (full.height > clamped.height + 1) onCrowded();
   };
   return (
     <View
@@ -1309,7 +1318,7 @@ function SentenceFit({ children, onCrowded }: { children: ReactNode; onCrowded: 
         variant="callout"
         numberOfLines={2}
         onLayout={(event) => {
-          heights.current.clamped = event.nativeEvent.layout.height;
+          sizes.current.clamped = event.nativeEvent.layout;
           check();
         }}
       >
@@ -1319,7 +1328,7 @@ function SentenceFit({ children, onCrowded }: { children: ReactNode; onCrowded: 
         testID="follower-sentence-full"
         variant="callout"
         onLayout={(event) => {
-          heights.current.full = event.nativeEvent.layout.height;
+          sizes.current.full = event.nativeEvent.layout;
           check();
         }}
       >

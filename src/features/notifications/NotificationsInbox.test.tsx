@@ -710,6 +710,20 @@ describe('the follower row’s control', () => {
       expect(view.getByRole('button', { name: 'Follow' })).toBeTruthy();
     });
 
+    it('ignores a zero-width layout, as from a screen held under another', async () => {
+      mockWindow(390, 1);
+      const view = await open();
+      await followButton(view);
+      const zero = (height: number) => ({
+        nativeEvent: { layout: { x: 0, y: 0, width: 0, height } },
+      });
+      await fireEvent(view.getByTestId('follower-sentence-clamped', hidden), 'layout', zero(40));
+      await fireEvent(view.getByTestId('follower-sentence-full', hidden), 'layout', zero(400));
+
+      expect(view.getByTestId('follower-action-beside')).toBeTruthy();
+      expect(view.queryByTestId('follower-action-below')).toBeNull();
+    });
+
     it('stays beside the sentence when the sentence fits its two lines', async () => {
       mockWindow(390, 1);
       const view = await open();
