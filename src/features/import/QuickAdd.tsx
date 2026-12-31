@@ -8,7 +8,8 @@ import { useLoggedCollection } from '@/features/collection/use-collection';
 import { useTitleSearch } from '@/features/search/use-title-search';
 import { posterUri } from '@/lib/images';
 import { supabase } from '@/lib/supabase';
-import { Button, Screen, SearchField, Text } from '@/ui/components';
+import { brand } from '@/ui/tokens/color';
+import { AppHeader, Button, Screen, SearchField, Text } from '@/ui/components';
 import { useTheme } from '@/ui/tokens';
 import {
   anchors,
@@ -48,10 +49,14 @@ export function QuickAdd(props: Props) {
   const client = useQueryClient();
   const theme = useTheme();
   const [draft, setDraft] = useState<Draft | null>(null);
+  // Native press events can arrive in a single render. A tap and an immediate
+  // Save must both see the most recent selection, even before React commits.
+  const latest = useRef<Draft | null>(null);
   const [query, setQuery] = useState('');
   const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState('');
+  const [unavailable, setUnavailable] = useState<string[]>([]);
   const [frozen, setPages] = useState<Option[]>([]);
   const [missing, setMissing] = useState(new Set<string>());
   const working = useRef(false);
@@ -68,6 +73,7 @@ export function QuickAdd(props: Props) {
     alive.current = true;
     void restore(user, kind).then((d) => {
       if (alive.current) {
+        latest.current = d;
         setDraft(d);
         if (d.items.length) setReview(true);
       }
@@ -140,29 +146,82 @@ export function QuickAdd(props: Props) {
     );
   };
   const update = (d: Draft) => {
+    latest.current = d;
     setDraft(d);
     void persist(user, kind, d.items.length ? d : null);
   };
+  useEffect(() => {
+    if (
+      !draft ||
+      draft.operation ||
+      working.current ||
+      !logged.data ||
+      latest.current !== draft ||
+      picks.size === draft.items.length
+    )
+      return;
+    const reconciled = { ...draft, items: [...picks.values()] };
+    latest.current = reconciled;
+    void persist(user, kind, reconciled.items.length ? reconciled : null).then(() => {
+      if (!alive.current || latest.current !== reconciled) return;
+      setDraft(reconciled);
+      if (!reconciled.items.length) setReview(false);
+    });
+  }, [draft, logged.data, picks, user, kind]);
   const locked = busy || !logged.data || !draft || !!draft.operation;
   const toggle = (item: Option) => {
-    if (locked || working.current) return;
-    const map = new Map(picks);
+    const current = latest.current;
+    if (locked || working.current || !current || current.operation || seen.has(item.id)) return;
+    const map = new Map(current.items.filter((t) => !seen.has(t.id)).map((t) => [t.id, t]));
+    if (failure) {
+      setFailure('');
+      setUnavailable([]);
+    }
     if (!map.delete(item.id)) map.set(item.id, item);
-    update({ ...(draft ?? empty()), items: [...map.values()] });
-    if (!map.size) setReview(false);
+    update({ ...current, items: [...map.values()] });
+    if (!map.size || !picks.size) setReview(false);
+  };
+  const close = () => {
+    if (!alive.current) return;
+    alive.current = false;
+    const d = latest.current ?? empty();
+    // Counts belong to this visit. Keep unfinished picks and the exact
+    // request ID for any batch whose outcome we don't know yet.
+    if (d.added || d.skipped) {
+      void persist(user, kind, d.items.length ? { ...d, added: 0, skipped: 0 } : null);
+    }
+    onClose(d.added, d.skipped);
   };
   const save = async () => {
-    if (!draft || working.current || !picks.size) return;
+    const current = latest.current;
+    if (!current || working.current || !logged.data) return;
+    let d = {
+      ...current,
+      items: current.items.filter((t) => current.operation || !seen.has(t.id)),
+    };
+    if (!d.items.length) return;
     working.current = true;
     setBusy(true);
-    setFailed(false);
-    let d = { ...draft, items: [...picks.values()] };
+    setFailure('');
+    setUnavailable([]);
     try {
       while (d.items.length) {
         const batch = d.items.slice(0, 200);
+        const before = d;
         const op = d.operation ?? Crypto.randomUUID();
         d = { ...d, operation: op };
-        await persist(user, kind, d);
+        latest.current = d;
+        if (!(await persist(user, kind, d))) {
+          if (alive.current) {
+            // No request was sent. A new batch is still editable. A prior
+            // unconfirmed request keeps its original receipt for retry.
+            update(before);
+            setFailure(
+              'Couldn’t store your selections on this device. Free up space and retry.',
+            );
+          }
+          return;
+        }
         if (!alive.current) return;
         const { data, error } = await supabase.rpc('quick_add', {
           p_operation: op,
@@ -170,8 +229,41 @@ export function QuickAdd(props: Props) {
           p_ids: batch.map((t) => t.id),
           p_viewer: user,
         });
+        if (!alive.current) return;
         if (error || !Array.isArray(data?.added)) {
-          if (error?.code === '22023') d = { ...d, operation: null };
+          if (error?.code === '22023') {
+            // A rejected request wrote nothing. Keep all picks editable
+            // and offer to remove only titles the catalog can no longer accept.
+            d = { ...d, operation: null };
+            update(d);
+            const valid = await supabase
+              .from('media_items')
+              .select('id')
+              .eq('kind', kind)
+              .lte('release_date', today())
+              .in(
+                'id',
+                batch.map((t) => t.id),
+              );
+            if (!alive.current) return;
+            if (!valid.error && valid.data) {
+              const ids = new Set(valid.data.map((row) => row.id));
+              const invalid = batch.filter((t) => !ids.has(t.id));
+              if (invalid.length) {
+                setReview(true);
+                setUnavailable(invalid.map((t) => t.id));
+                setFailure(
+                  'Unavailable: ' +
+                    invalid
+                      .map((t) => t.title)
+                      .slice(0, 2)
+                      .join(', ') +
+                    (invalid.length > 2 ? ' and ' + (invalid.length - 2) + ' more.' : '.'),
+                );
+                return;
+              }
+            }
+          }
           throw Error('save');
         }
         d = {
@@ -180,18 +272,27 @@ export function QuickAdd(props: Props) {
           added: d.added + data.added.length,
           skipped: d.skipped + batch.length - data.added.length,
         };
-        if (!alive.current) return;
-        await persist(user, kind, d.items.length ? d : null);
+        latest.current = d;
       }
-      if (alive.current) onClose(d.added, d.skipped);
+      close();
     } catch {
       if (alive.current) {
         update(d);
-        setFailed(true);
+        setFailure(
+          d.operation ? '' : 'Couldn’t add these titles. Check your selections or retry.',
+        );
       }
     } finally {
       invalidateAfterImport(client);
-      for (const key of ['ranking-backlog', 'recommendations', 'onboarding-starter-movies'])
+      for (const key of [
+        'ranking-backlog',
+        'recommendations',
+        'onboarding-starter-movies',
+        'my-scores',
+        'log-state',
+        'watch-history',
+        'watch-count',
+      ])
         void client.invalidateQueries({ queryKey: [key, user] });
       working.current = false;
       if (alive.current) setBusy(false);
@@ -219,42 +320,29 @@ export function QuickAdd(props: Props) {
     deeper.isFetching ||
     (!reviewing && (searching ? search.isPending : list.isPending));
   return (
-    <Modal
-      visible
-      animationType="slide"
-      onRequestClose={() => {
-        if (!working.current) onClose(0, 0);
-      }}
-    >
-      <Screen includeBottomInset>
-        <View style={{ flex: 1, paddingHorizontal: 16, gap: 10 }}>
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}
-          >
-            <Button
-              label="Back"
-              kind="secondary"
-              size="sm"
-              disabled={busy}
-              onPress={() => onClose(0, 0)}
-            />
-            {picks.size > 0 ? (
-              <Button
-                size="sm"
-                kind="secondary"
+    <Modal visible animationType="slide" statusBarTranslucent onRequestClose={close}>
+      <Screen masthead includeBottomInset>
+        <AppHeader
+          back={{ onPress: close }}
+          right={
+            picks.size > 0 ? (
+              <Pressable
+                accessibilityRole="button"
                 disabled={busy}
-                label={reviewing ? 'Browse' : 'Selected (' + picks.size + ')'}
+                style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 }}
                 onPress={() => {
                   if (!searching && !review) setOffset(scrollY.current);
                   setReview(!reviewing);
                 }}
-              />
-            ) : null}
-          </View>
+              >
+                <Text variant="headline" style={{ color: brand.parchment }}>
+                  {reviewing ? 'Browse' : 'Selected (' + picks.size + ')'}
+                </Text>
+              </Pressable>
+            ) : undefined
+          }
+        />
+        <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: 12, gap: 10 }}>
           <Text variant="title1" heading="page" accessibilityRole="header">
             {movies ? 'Quick Add Movies' : 'Quick Add TV Shows'}
           </Text>
@@ -264,16 +352,22 @@ export function QuickAdd(props: Props) {
               : 'Tap shows you’ve watched, even if you haven’t finished them.'}
           </Text>
           {reviewing ? (
-            <Button
-              kind="secondary"
-              label="Discard selections"
-              disabled={busy}
-              onPress={() => {
-                update(empty());
-                setReview(false);
-                setFailed(false);
-              }}
-            />
+            draft?.operation || unavailable.length ? null : (
+              <Button
+                kind="secondary"
+                label="Discard selections"
+                disabled={busy}
+                onPress={() => {
+                  update({
+                    ...empty(),
+                    added: draft?.added ?? 0,
+                    skipped: draft?.skipped ?? 0,
+                  });
+                  setReview(false);
+                  setFailure('');
+                }}
+              />
+            )
           ) : (
             <SearchField
               value={query}
@@ -350,7 +444,7 @@ export function QuickAdd(props: Props) {
                     <Image
                       source={{ uri }}
                       onError={() => setMissing((x) => new Set(x).add(item.id))}
-                      style={{ flex: 1, opacity: checked ? 0.58 : 1 }}
+                      style={{ flex: 1 }}
                     />
                   ) : (
                     <Text variant="footnote">{name}</Text>
@@ -359,34 +453,44 @@ export function QuickAdd(props: Props) {
                     <View
                       style={{
                         position: 'absolute',
-                        inset: 0,
-                        borderWidth: 3,
-                        borderColor: theme.semantic.action,
-                        borderRadius: 9,
-                        alignItems: 'flex-end',
+                        top: 6,
+                        right: 6,
+                        width: 26,
+                        height: 26,
+                        borderRadius: 13,
+                        backgroundColor: theme.semantic.action,
+                        alignItems: 'center',
+                        justifyContent: 'center',
                       }}
+                      testID="quick-check"
                     >
-                      <View
-                        style={{
-                          backgroundColor: theme.semantic.action,
-                          borderBottomLeftRadius: 10,
-                        }}
-                      >
-                        <Ionicons name="checkmark" color={theme.surface.raised} size={24} />
-                      </View>
+                      <Ionicons name="checkmark" color={brand.parchment} size={19} />
                     </View>
                   ) : null}
                 </Pressable>
               );
             }}
           />
-          {failed || draft?.operation ? (
+          {!busy && (failure || draft?.operation) ? (
             <Text accessibilityRole="alert">
               {draft?.added ? draft.added + ' saved. ' : null}
-              {draft?.operation
-                ? 'Check the last save by retrying. Your selections are safe.'
-                : 'Couldn’t add these titles. Check your selections or retry.'}
+              {failure || 'Retry to confirm your last save. You can also come back later.'}
             </Text>
+          ) : null}
+          {unavailable.length ? (
+            <Button
+              label={'Remove unavailable (' + unavailable.length + ')'}
+              kind="secondary"
+              onPress={() => {
+                const d = latest.current;
+                if (!d || working.current) return;
+                const items = d.items.filter((t) => !unavailable.includes(t.id));
+                update({ ...d, items });
+                setUnavailable([]);
+                setFailure('');
+                if (!items.length) setReview(false);
+              }}
+            />
           ) : null}
           <Button
             label={
@@ -394,7 +498,11 @@ export function QuickAdd(props: Props) {
                 ? 'Saving…'
                 : draft?.operation
                   ? 'Retry save'
-                  : 'Add ' + picks.size + ' ' + label(kind, picks.size)
+                  : picks.size
+                    ? 'Add ' + picks.size + ' ' + label(kind, picks.size)
+                    : movies
+                      ? 'Select movies'
+                      : 'Select TV shows'
             }
             disabled={!picks.size || busy || !logged.data}
             onPress={() => void save()}

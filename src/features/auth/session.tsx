@@ -213,8 +213,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // A late answer from a slow store arrives here as `INITIAL_SESSION`, so a launch
       // that gave up above still recovers on its own rather than needing the retry.
       setUnreadable(false);
-      if(lastAccount.current && lastAccount.current!==next?.user?.id)clearPicks(lastAccount.current);
-      lastAccount.current=next?.user?.id??null;
+      // A lost refresh is recoverable. Only explicit local sign-out clears
+      // the owner's drafts, even when the auth callback arrives first.
+      if (next?.user?.id) lastAccount.current = next.user.id;
       setSession(next);
       setSessionLoaded(true);
       // Everything cached was read under the previous identity. Keeping any of it

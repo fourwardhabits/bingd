@@ -49,6 +49,22 @@ beforeEach(() => {
       p_dismiss: false,
     });
   });
+  it('keeps a late Quick Add claim for the next Home visit', async () => {
+    let finish!: (v: { data: boolean }) => void;
+    mockClaim.mockResolvedValueOnce({ data: false }).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const home = () => renderWithProviders(<RefreshTour userId="late" pendingLink={false} />);
+    const first = await home();
+    await waitFor(() => expect(mockClaim).toHaveBeenCalledTimes(2));
+    await first.unmount();
+    finish({ data: true });
+    const next = await home();
+    await next.findByText('Try Quick Add');
+    expect(mockClaim).toHaveBeenCalledTimes(2);
+  });
   it('keeps all four screenshots inside the tour until Done', async () => {
     mockClaim.mockResolvedValue({ data: true });
     await open();

@@ -38,6 +38,20 @@ const cards = [
 
 const introducedThisLaunch = new Set<string>();
 
+// A claim can finish while Home is covered. Keep that answer for the
+// next eligible focus instead of asking the server to claim it twice.
+type Intro = 'tour' | 'quick' | 'none';
+const outstanding = new Map<string, Promise<Intro>>();
+async function claimIntro(userId: string): Promise<Intro> {
+  const { data, error } = await supabase.rpc('claim_refresh21', { p_viewer: userId });
+  if (error) throw error;
+  if (data === true) return 'tour';
+  if (data !== false || introducedThisLaunch.has(userId)) return 'none';
+  const claim = await supabase.rpc('claim_quick_add', { p_viewer: userId, p_dismiss: false });
+  if (claim.error) throw claim.error;
+  return claim.data === true ? 'quick' : 'none';
+}
+
 export function RefreshTour({ userId, pendingLink }: { userId: string; pendingLink: boolean }) {
   return HONEY ? <Returning key={userId} userId={userId} pendingLink={pendingLink} /> : null;
 }
@@ -65,25 +79,18 @@ function Returning({ userId, pendingLink }: { userId: string; pendingLink: boole
     if (resolved.current) return;
     let active = true;
     const timer = setTimeout(async () => {
+      const pending = outstanding.get(userId) ?? claimIntro(userId);
+      outstanding.set(userId, pending);
       try {
-        const { data, error } = await supabase.rpc('claim_refresh21', { p_viewer: userId });
-        if (!active || error) return;
+        const intro = await pending;
+        if (!active || outstanding.get(userId) !== pending) return;
+        outstanding.delete(userId);
         resolved.current = true;
-        if (data === true) {
-          introducedThisLaunch.add(userId);
-          setShow(true);
-        } else if (data === false && !introducedThisLaunch.has(userId)) {
-          const claim = await supabase.rpc('claim_quick_add', {
-            p_viewer: userId,
-            p_dismiss: false,
-          });
-          if (active && claim.data === true && !claim.error) {
-            setQuick(true);
-            setShow(true);
-          }
-        }
+        if (intro === 'tour') introducedThisLaunch.add(userId);
+        setQuick(intro === 'quick');
+        setShow(intro !== 'none');
       } catch {
-        /* A later focused visit can retry. */
+        if (outstanding.get(userId) === pending) outstanding.delete(userId);
       }
     }, 350);
     return () => {
