@@ -16,11 +16,28 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import sharp from 'sharp';
 
 const require = createRequire(import.meta.url);
 const { PRODUCTION_REF, STAGING_REF } = require('./backends.cjs');
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+it('uses the filmstrip as the Android notification mask without the launcher tile', async () => {
+  const { data, info } = await sharp(join(root, 'assets/brand/e1/notification.png'))
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  assert.deepEqual([info.width, info.height, info.channels], [96, 96, 4]);
+  const alpha = (x, y) => data[(y * info.width + x) * 4 + 3];
+  assert.equal(alpha(16, 14), 0, 'above the symbol');
+  assert.equal(alpha(48, 30), 255, 'top strip');
+  assert.equal(alpha(48, 48), 0, 'central opening');
+  assert.equal(alpha(48, 66), 255, 'bottom strip');
+  assert.equal(alpha(80, 82), 0, 'below the symbol');
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3]) assert.equal(Math.min(data[i], data[i + 1], data[i + 2]), 255);
+  }
+});
+
 const RESOLVE = [
   "const { getConfig } = require('@expo/config');",
   "const { exp } = getConfig(process.argv[1], { skipSDKVersionRequirement: true, isPublicConfig: true });",
