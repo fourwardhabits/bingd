@@ -12,10 +12,11 @@
  *
  * Every route here opens with `useCurrentProfile()`; `signed-in-routes.test.ts` checks
  * that every route file which does is inside the guard, so the next one added is too.
- * Settings' other screens (Appearance, Import, What's new) read no profile.
+ * Settings' other screens (Appearance, What's new) read no profile.
  */
 export const SIGNED_IN_NESTED_ROUTES = [
   'settings/account',
+  'settings/import',
   'settings/profile',
   'settings/privacy',
   'settings/notifications',
