@@ -59,7 +59,7 @@ export function QuickChoices({
                 </Text>
                 {n > 0 ? (
                   <Text variant="footnote" tone="action">
-                    {n} {label(kind, n)} added · Add more
+                    {n} {label(kind, n)} saved · Add more
                   </Text>
                 ) : null}
                 {resume[kind] > 0 ? (

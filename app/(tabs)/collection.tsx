@@ -603,7 +603,7 @@ export default function CollectionScreen() {
                 task list. The count lives on Unranked. */}
             <Text variant="callout">You have titles left to rank</Text>
             <Text variant="footnote" tone="secondary">
-              Finish placing the {medium === 'movies' ? 'movies' : 'seasons'} you’ve
+              Finish placing the {medium === 'movies' ? 'movies' : seriesTotal ? (regularTotal ? 'shows and seasons' : 'shows') : 'seasons'} you’ve
               already seen.
             </Text>
             <View style={styles.nudgeActions}>

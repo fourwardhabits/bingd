@@ -36,10 +36,12 @@ const mockDelayMs: Record<string, number> = {};
 const mockRpcAnswers: Record<string, unknown> = {};
 /** Every RPC this screen made, by name, so an absence can be gated on the read happening. */
 const mockRpcCalls: string[] = [];
+const mockBacklogCategories: string[] = [];
 
 jest.mock('@/lib/supabase', () => ({
   supabase: {
-    rpc: (fn: string) => {
+    rpc: (fn: string, args?: { p_category?: string }) => {
+      if (fn === 'ranking_backlog' && args?.p_category) mockBacklogCategories.push(args.p_category);
       mockRpcCalls.push(fn);
       return Promise.resolve({ data: mockRpcAnswers[fn] ?? null, error: null });
     },
@@ -205,6 +207,7 @@ beforeEach(() => {
   delete mockParams.show;
   for (const key of Object.keys(mockRpcAnswers)) delete mockRpcAnswers[key];
   mockRpcCalls.length = 0;
+  mockBacklogCategories.length = 0;
   mockSetParams.mockClear();
   mockRouterSetParams.mockClear();
   mockPush.mockClear();
@@ -1303,6 +1306,7 @@ describe('the backlog and Refine cards', () => {
     await switchTo(view, 'TV');
     await choose(view, 'Unranked');
     await fireEvent.press(await view.findByText('Rank shows (1)'));
+    expect(mockBacklogCategories).toEqual(expect.arrayContaining(['tv_shows', 'tv_seasons']));
     expect(mockPush).toHaveBeenCalledWith('/rank-session?medium=tv_shows&start=backlog');
     await fireEvent.press(view.getByText('Rank seasons (1)'));
     expect(mockPush).toHaveBeenCalledWith('/rank-session?medium=tv_seasons&start=backlog');
