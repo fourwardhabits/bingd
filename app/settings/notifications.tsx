@@ -1311,6 +1311,7 @@ function SentenceFit({ children, onCrowded }: { children: ReactNode; onCrowded: 
       style={styles.sentenceMeasure}
       pointerEvents="none"
       accessibilityElementsHidden
+      aria-hidden
       importantForAccessibility="no-hide-descendants"
     >
       <Text

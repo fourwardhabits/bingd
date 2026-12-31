@@ -318,6 +318,7 @@ export function ProfileIdentity({
           style={styles.measure}
           pointerEvents="none"
           accessibilityElementsHidden
+          aria-hidden
           importantForAccessibility="no-hide-descendants"
           testID="profile-identity-measure"
         >
