@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Alert, Pressable, ScrollView, View } from 'react-native';
+import { useAuth } from '@/features/auth';
+import { useProfileVisibility } from '@/features/profile/use-profile-visibility';
 import { Button, EDIT_ICON_NAME, Sheet, SheetRow, Text } from '@/ui/components';
 import { useTheme } from '@/ui/tokens';
 import { NoteInput } from './NoteComposer';
@@ -19,6 +21,42 @@ type Props = Writing & {
   hint?: string;
   onSave: (draft: Writing) => void;
 };
+
+export const REVIEW_AUDIENCE = {
+  public: 'Anyone on bingd',
+  private: 'Approved followers only',
+  unknown: 'Audience depends on profile privacy',
+} as const;
+
+/**
+ * Who can read a review, from the author's profile visibility as it stands now.
+ *
+ * `draft.visibility === 'public'` only says this is the review rather than the private note.
+ * The readers are decided by the author's profile: everyone when it is public, approved
+ * followers when it is private. That comes from the same `['profile', id, 'visibility']`
+ * read the privacy settings use, so a change there is what this line shows the next time
+ * the editor opens. Until that read has a current answer — still loading, failed, or an
+ * old value being checked again — the line says it depends rather than guessing either way.
+ */
+function ReviewAudience() {
+  const auth = useAuth();
+  const visibility = useProfileVisibility(auth.status === 'ready' ? auth.profile.id : null);
+  const current =
+    visibility.isSuccess && !(visibility.isFetching && visibility.isStale)
+      ? visibility.data
+      : null;
+  const label = current ? REVIEW_AUDIENCE[current] : REVIEW_AUDIENCE.unknown;
+  return (
+    <Text
+      testID="review-audience"
+      variant="footnote"
+      tone="secondary"
+      accessibilityLabel={`Who can read this review: ${label}`}
+    >
+      {label}
+    </Text>
+  );
+}
 
 /** Open only the selected text. The other one never seeds this editor. */
 export function WatchWriting({
@@ -130,15 +168,10 @@ export function WatchWriting({
                 <Text tone="action">Close</Text>
               </Pressable>
             </View>
-            {context && (
+            {/* The review goes straight to its text: which watch it is belongs to the note. */}
+            {context && !review && (
               <Text variant="footnote" tone="secondary">
                 {context}
-              </Text>
-            )}
-            {review && (
-              <Text variant="footnote" tone="secondary">
-                Anyone on bingd can read reviews on public profiles. On private profiles, only
-                approved followers can read them.
               </Text>
             )}
             <NoteInput
@@ -154,6 +187,7 @@ export function WatchWriting({
                 {count}/{maxLength}
               </Text>
             )}
+            {review && <ReviewAudience />}
             <View
               testID="writing-actions"
               style={review ? { flexDirection: 'row', flexWrap: 'wrap', gap: 10 } : undefined}
