@@ -121,6 +121,8 @@ describe('the event vocabulary', () => {
         'import_completed',
         'import_instructions_opened',
         'import_opened',
+        'quick_add_opened',
+        'quick_add_closed',
         'import_started',
         'invite_activated',
         'invite_auto_follow_succeeded',

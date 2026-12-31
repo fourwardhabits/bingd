@@ -532,7 +532,7 @@ export default function TasteOnboardingScreen() {
                 the second title adds — that it meets the first. */}
             <Text variant="body" tone="secondary">
               {placed === 0
-                ? 'Say how it was, then pick which you liked more. Five picks and your list is started.'
+                ? 'Rank five movies to start your list. After that, add as many movies and shows as you like and rank them later.'
                 : 'Each one is compared with the ones before it.'}
             </Text>
             <Progress placed={placed} />

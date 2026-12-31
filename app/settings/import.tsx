@@ -1,5 +1,6 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
 
+import { useCurrentProfile } from '@/features/auth';
 import { ImportScreen } from '@/features/import/ImportScreen';
 
 /**
@@ -22,18 +23,20 @@ import { ImportScreen } from '@/features/import/ImportScreen';
  * a string, or names no job this account can read, opens the choice.
  */
 export default function ImportRoute() {
+  const profile = useCurrentProfile();
   const { job } = useLocalSearchParams<{ job?: string }>();
   return (
     <>
       <Stack.Screen
         options={{
           headerShown: true,
-          title: 'Import',
+          title: 'Manage Collection',
           headerBackTitle: 'Back',
         }}
       />
       <ImportScreen
         surface="settings"
+        quickUser={profile.id}
         chooser
         jobId={typeof job === 'string' && job ? job : null}
       />

@@ -1,3 +1,5 @@
+import {useRef} from 'react';
+import { clearPicks } from '@/features/import/quick-drafts';
 import {clearCelebrations} from '@/features/awards/celebration-queue';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Session } from '@supabase/supabase-js';
@@ -164,6 +166,7 @@ type Hydration = { ok: true; session: Session | null } | { ok: false };
 const UNREADABLE: Hydration = { ok: false };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const lastAccount = useRef<string|null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [sessionLoaded, setSessionLoaded] = useState(false);
   const [unreadable, setUnreadable] = useState(false);
@@ -198,6 +201,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUnreadable(true);
         return;
       }
+      lastAccount.current=result.session?.user?.id??null;
       setSession(result.session);
       setSessionLoaded(true);
     });
@@ -209,6 +213,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // A late answer from a slow store arrives here as `INITIAL_SESSION`, so a launch
       // that gave up above still recovers on its own rather than needing the retry.
       setUnreadable(false);
+      if(lastAccount.current && lastAccount.current!==next?.user?.id)clearPicks(lastAccount.current);
+      lastAccount.current=next?.user?.id??null;
       setSession(next);
       setSessionLoaded(true);
       // Everything cached was read under the previous identity. Keeping any of it
@@ -235,6 +241,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const stopListeningForLocalSignOut = onLocalSignOut(() => {
       if (!active) return;
       setUnreadable(false);
+      if(lastAccount.current)clearPicks(lastAccount.current);
+      lastAccount.current=null;
       setSession(null);
       setSessionLoaded(true);
       clearCelebrations();

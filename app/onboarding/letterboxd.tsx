@@ -118,6 +118,7 @@ export default function LetterboxdStepScreen() {
       <Stack.Screen options={{ headerShown: false }} />
       <ImportScreen
         surface="onboarding"
+        quickUser={profile.id}
         chooser
         onboarding={{ header: <OnboardingHeader step="letterboxd" />, onLeave: leave }}
       />
