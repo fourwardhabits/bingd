@@ -3,10 +3,12 @@ import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import {
   Fragment,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 import {
@@ -35,8 +37,14 @@ import {
   retireSettled,
   settles,
   withOverride,
-  type FollowerOverrides,
+  type FollowerOverride,
 } from '@/features/notifications/follower-overrides';
+import {
+  followerOverrideSession,
+  heldFollowerOverrides,
+  holdFollowerOverrides,
+  subscribeFollowerOverrides,
+} from '@/features/notifications/follower-override-session';
 import { recordNotificationOpen } from '@/features/notifications/open-telemetry';
 import { useWatchlistPost } from '@/features/notifications/use-watchlist-post';
 import { hintFor, hrefFor, targetFor } from '@/features/notifications/routing';
@@ -487,14 +495,21 @@ export default function NotificationsScreen() {
   } | null>(null);
   const savingFollow = useRef(new Set<string>());
   const [savingActors, setSavingActors] = useState<ReadonlySet<string>>(() => new Set());
-  const [overrideStore, setOverrideStore] = useState<FollowerOverrides>(() =>
-    noOverrides(viewerId),
+  /**
+   * **Held for the signed-in session, not by this screen** (2026-12-31 review, GPT §2): the
+   * relationship cache outlives the inbox, so an override that lived here was gone on
+   * reopening while the read from before the write was still cached, and Follow came back
+   * over a follow that may have landed. See `follower-override-session.ts` for what ends one.
+   */
+  const heldOverrides = useSyncExternalStore(
+    subscribeFollowerOverrides,
+    heldFollowerOverrides,
+    heldFollowerOverrides,
   );
   /**
-   * On each new answer, or a new account: retire whatever the answer settles, drop another
-   * account's store outright, and keep the answer if it is this account's. Adjusted during
-   * render rather than in an effect, so no frame ever draws a retired override after the
-   * read that retired it (React's "storing information from previous renders").
+   * On each new answer, or a new account, keep the answer if it is this account's. Adjusted
+   * during render rather than in an effect (React's "storing information from previous
+   * renders").
    */
   const [seenAnswer, setSeenAnswer] = useState<{ data: unknown; viewerId: string }>(() => ({
     data: NOT_SEEN,
@@ -502,12 +517,36 @@ export default function NotificationsScreen() {
   }));
   if (seenAnswer.data !== relationships.data || seenAnswer.viewerId !== viewerId) {
     setSeenAnswer({ data: relationships.data, viewerId });
-    setOverrideStore((store) => retireSettled(store, viewerId, relationships.data));
     if (currentAnswer) setLastAnswer({ viewerId, answer: currentAnswer });
   }
   const followerAnswer =
     currentAnswer ?? (lastAnswer?.viewerId === viewerId ? lastAnswer.answer : undefined);
-  const overrides = overridesFor(overrideStore, viewerId);
+  /**
+   * What this answer settles is ignored from this render on, so no frame draws a retired
+   * override after the read that retired it, and retired in the session store once the
+   * render is committed — for good, so no older batch can bring it back on this mount or the
+   * next. Another account's store is dropped the same way. The session store is not written
+   * during render: its other readers would be told of a change mid-render.
+   */
+  const overrides = retireSettled(
+    overridesFor(heldOverrides ?? noOverrides(viewerId), viewerId),
+    viewerId,
+    relationships.data,
+  );
+  useEffect(() => {
+    holdFollowerOverrides(followerOverrideSession(), (store) =>
+      store ? retireSettled(store, viewerId, relationships.data) : store,
+    );
+  }, [relationships.data, viewerId]);
+  /**
+   * Records a write's override, unless the session it was made in has ended since. A store
+   * that already belongs to another account is left alone (`withOverride`): the write
+   * describes this account's edge, and the store is the next one's.
+   */
+  const holdOverride = (startedIn: number, actorId: string, override: FollowerOverride) =>
+    holdFollowerOverrides(startedIn, (store) =>
+      withOverride(store ?? noOverrides(viewerId), viewerId, actorId, override),
+    );
 
   const followFromRow = async (row: Notification) => {
     const actorId = row.actorId;
@@ -517,6 +556,7 @@ export default function NotificationsScreen() {
     if (!actorId || savingFollow.current.has(saveKey)) return;
     // No second write while the first one's outcome is unknown: Retry reads, it never writes.
     if (overrides.byActor[actorId]?.kind === 'unconfirmed') return;
+    const startedIn = followerOverrideSession();
     savingFollow.current.add(saveKey);
     setSavingActors(new Set(savingFollow.current));
     try {
@@ -544,13 +584,12 @@ export default function NotificationsScreen() {
       // Every read sent from here on was sent after the server answered (or failed to).
       const after = relationshipReadMark();
       if (result.ok && result.state) {
-        const override = { kind: 'landed', state: result.state, after } as const;
-        setOverrideStore((store) => withOverride(store, viewerId, actorId, override));
+        holdOverride(startedIn, actorId, { kind: 'landed', state: result.state, after });
         await Promise.all([notifications.refetch(), relationships.refetch()]);
         return;
       }
       const override = { kind: 'unconfirmed', after } as const;
-      setOverrideStore((store) => withOverride(store, viewerId, actorId, override));
+      holdOverride(startedIn, actorId, override);
       const [fresh] = await Promise.all([
         relationships.refetch(),
         result.ok ? notifications.refetch() : null,

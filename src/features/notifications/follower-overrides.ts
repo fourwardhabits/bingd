@@ -24,6 +24,9 @@ import type { OutgoingEdge } from './use-notifications';
  *
  * **Scoped to one viewer.** Overrides and answers carry the account they belong to, and a
  * store that belongs to another account reads as empty and is replaced on the next write.
+ *
+ * **Held for the signed-in session**, not by the inbox, so closing and reopening it is not
+ * mistaken for an answer (`follower-override-session.ts`).
  */
 export type FollowerOverride =
   | { kind: 'landed'; state: 'approved' | 'pending'; after: number }

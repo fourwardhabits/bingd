@@ -1,6 +1,7 @@
 import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
 import { Alert, StyleSheet, useWindowDimensions, View, type ViewStyle } from 'react-native';
 
+import { clearFollowerOverrides } from '@/features/notifications/follower-override-session';
 import { FollowControl } from '@/features/profile/FollowControl';
 import { useRelationships } from '@/features/profile/use-social';
 
@@ -296,6 +297,8 @@ beforeEach(() => {
   mockRpcNames.length = 0;
   mockViewerId = 'me';
   mockWindow(390, 1);
+  // Held for the signed-in session, past any one screen: each test is a fresh session.
+  clearFollowerOverrides();
 });
 
 const open = async () => {
@@ -632,6 +635,82 @@ describe('the follower row’s control', () => {
 
       expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
       expect(view.queryByRole('button', { name: 'Retry' })).toBeNull();
+    });
+
+    /**
+     * **Closing the inbox is not an answer** (2026-12-31 review, GPT §2). The relationship
+     * cache outlives the screen, so a reopened inbox draws the read from before the write —
+     * no edge — and an override kept only by the screen would be gone with it, offering
+     * Follow again over a follow that may have landed.
+     *
+     * The client here keeps reads the way the app's does (`createQueryClient`: a minute
+     * fresh, five minutes kept), rather than the test default of dropping them on unmount,
+     * which would hide exactly this.
+     */
+    describe('across closing and reopening the inbox', () => {
+      const Inbox = ({ shown }: { shown: boolean }) => (shown ? <NotificationsScreen /> : null);
+      const openReopenable = async () => {
+        const view = await renderWithProviders(<Inbox shown={false} />);
+        view.client.setDefaultOptions({ queries: { retry: false, staleTime: 60_000 } });
+        await view.rerender(<Inbox shown />);
+        await waitFor(() => expect(view.getAllByText(/started following you/).length).toBeGreaterThan(0));
+        const close = () => view.rerender(<Inbox shown={false} />);
+        const reopen = async () => {
+          await view.rerender(<Inbox shown />);
+          await waitFor(() => expect(view.getAllByText(/started following you/).length).toBeGreaterThan(0));
+        };
+        return { view, close, reopen };
+      };
+
+      it('keeps an unconfirmed follow, and its read-only Retry, after the inbox is reopened', async () => {
+        const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+        mockFollowOutcomes.push({ kind: 'lost' });
+        const { view, close, reopen } = await openReopenable();
+        const button = await followButton(view);
+        mockReadOutcomes.push('fail', 'fail');
+        await act(async () => fireEvent.press(button));
+        await view.findByRole('button', { name: 'Retry' });
+
+        await close();
+        expect(view.queryByText(/started following you/)).toBeNull();
+        // Whatever the reopened screen reads first fails too, if it reads at all.
+        mockReadOutcomes.push('fail');
+        await reopen();
+
+        // The cached answer predates the write; it is not allowed to offer Follow again — not
+        // on the first frame, nor once the reopened screen's own read, if any, has failed.
+        expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+        await waitFor(() =>
+          expect(view.getByRole('button', { name: 'Retry' }).props.accessibilityHint).toBe(
+            'Checks whether your follow of Ada went through',
+          ),
+        );
+        const retry = view.getByRole('button', { name: 'Retry' });
+        expect(unconfirmedCaption(view)).toHaveTextContent('Couldn’t confirm your follow');
+        expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+        expect(view.queryByRole('button', { name: 'Following' })).toBeNull();
+        expect(followWrites()).toHaveLength(1);
+
+        mockReadOutcomes.length = 0;
+        const reads = mockAskedAbout.length;
+        await act(async () => fireEvent.press(retry));
+
+        // Still a read and never a write, and the read sent after the write settles it.
+        expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+        expect(mockAskedAbout.length).toBe(reads + 1);
+        expect(followWrites()).toHaveLength(1);
+        expect(unconfirmedCaption(view)).toBeNull();
+
+        // Settled for good: the next reopening draws the answer, with nothing held over.
+        await close();
+        await reopen();
+        expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+        expect(unconfirmedCaption(view)).toBeNull();
+        expect(followWrites()).toHaveLength(1);
+        expect(alert).not.toHaveBeenCalled();
+        alert.mockRestore();
+        view.client.clear();
+      });
     });
   });
 
