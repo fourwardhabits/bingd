@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
-import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -30,6 +30,7 @@ import {
   relationshipActionFor,
   sectionFor,
   sentenceFor,
+  type InboxSentence,
   spokenSentence,
   useCommentShapes,
   useMarkNotificationsRead,
@@ -490,6 +491,18 @@ export default function NotificationsScreen() {
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const followerInline = followerActionFitsInline(windowWidth, fontScale);
   const followerSlotWidth = followerActionWidth(fontScale);
+  /**
+   * Follower rows whose sentence would be cut short beside the control, at this width and
+   * text size. A long name beside the button loses "started following you" to the two-line
+   * clamp, so that row puts its control under the sentence instead, where the sentence has
+   * the full width it had before. Measured (`SentenceFit`), never guessed from a name's
+   * length, and keyed by width and scale so a decision is only ever made at the beside width
+   * it was measured at: a row that moved below is not re-measured there and cannot flip back.
+   */
+  const [crowdedRows, setCrowdedRows] = useState<ReadonlySet<string>>(() => new Set());
+  const crowdKey = (rowId: string) => `${rowId}@${windowWidth}x${fontScale}`;
+  const markCrowded = (key: string) =>
+    setCrowdedRows((current) => (current.has(key) ? current : new Set(current).add(key)));
 
   const answer = async (row: Notification, approve: boolean) => {
     if (!row.actorId) return;
@@ -736,7 +749,9 @@ export default function NotificationsScreen() {
                 const followerControl = followerAction
                   ? renderFollowerControl(row, followerAction)
                   : null;
-                const beside = Boolean(followerControl) && followerInline;
+                const crowdedKey = crowdKey(row.id);
+                const beside =
+                  Boolean(followerControl) && followerInline && !crowdedRows.has(crowdedKey);
 
                 return (
                   <Fragment key={row.id}>
@@ -1034,22 +1049,14 @@ export default function NotificationsScreen() {
                                * the tail of the sentence.
                                */
                               <Text variant="callout" numberOfLines={2}>
-                                <Text variant="callout">{row.actorName}</Text>
-                                <Text
-                                  variant="callout"
-                                  tone="secondary"
-                                >{` ${sentence.lead}`}</Text>
-                                {sentence.subject ? (
-                                  <Text variant="callout">{` ${sentence.subject}`}</Text>
-                                ) : null}
-                                {sentence.tail ? (
-                                  <Text
-                                    variant="callout"
-                                    tone="secondary"
-                                  >{` ${sentence.tail}`}</Text>
-                                ) : null}
+                                {ordinarySentence(row.actorName, sentence)}
                               </Text>
                             )}
+                            {beside ? (
+                              <SentenceFit onCrowded={() => markCrowded(crowdedKey)}>
+                                {ordinarySentence(row.actorName, sentence)}
+                              </SentenceFit>
+                            ) : null}
                             {/* The title on its own line rather than after a separator.
                               "Suraj recommended a movie" and then "Inception" is the
                               founder's shape, and it is also what stops a long name
@@ -1258,6 +1265,70 @@ export default function NotificationsScreen() {
  * for anyone who is listening rather than looking. Three signals for one bit of state,
  * which is the accessibility rule the score system already follows.
  */
+/** The ordinary sentence's spans: the actor, the verb, and the title or tail if there is one. */
+function ordinarySentence(
+  actorName: string | null,
+  sentence: InboxSentence,
+) {
+  return (
+    <>
+      <Text variant="callout">{actorName}</Text>
+      <Text variant="callout" tone="secondary">{` ${sentence.lead}`}</Text>
+      {sentence.subject ? <Text variant="callout">{` ${sentence.subject}`}</Text> : null}
+      {sentence.tail ? (
+        <Text variant="callout" tone="secondary">{` ${sentence.tail}`}</Text>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * Says whether a follower row's sentence fits its two lines beside the control.
+ *
+ * Two invisible copies at the sentence's own width, one clamped to two lines and one not.
+ * If the unclamped copy is taller, the visible sentence is being cut, and `onCrowded` moves
+ * the control under it. Hidden from touch and from screen readers; it draws nothing.
+ */
+function SentenceFit({ children, onCrowded }: { children: ReactNode; onCrowded: () => void }) {
+  const styles = useStyles();
+  const heights = useRef<{ clamped?: number; full?: number }>({});
+  const check = () => {
+    const { clamped, full } = heights.current;
+    if (clamped !== undefined && full !== undefined && full > clamped + 1) onCrowded();
+  };
+  return (
+    <View
+      testID="follower-sentence-measure"
+      style={styles.sentenceMeasure}
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    >
+      <Text
+        testID="follower-sentence-clamped"
+        variant="callout"
+        numberOfLines={2}
+        onLayout={(event) => {
+          heights.current.clamped = event.nativeEvent.layout.height;
+          check();
+        }}
+      >
+        {children}
+      </Text>
+      <Text
+        testID="follower-sentence-full"
+        variant="callout"
+        onLayout={(event) => {
+          heights.current.full = event.nativeEvent.layout.height;
+          check();
+        }}
+      >
+        {children}
+      </Text>
+    </View>
+  );
+}
+
 function UnreadDot({ show }: { show: boolean }) {
   const styles = useStyles();
   if (!show) return null;
@@ -1272,6 +1343,7 @@ function UnreadDot({ show }: { show: boolean }) {
 }
 
 const useStyles = createThemedStyles((theme) => ({
+  sentenceMeasure: { position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 },
   page: { paddingBottom: theme.space[10] },
   /**
    * A square the size of the minimum target, with the glyph centred in it. The

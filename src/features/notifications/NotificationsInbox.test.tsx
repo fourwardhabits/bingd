@@ -668,6 +668,59 @@ describe('the follower row’s control', () => {
       expect(view.getByTestId('follower-action-below')).toBeTruthy();
     });
 
+    /**
+     * A long name beside the button would lose "started following you" to the two-line
+     * clamp. The row measures its own sentence at the width it has beside the control and
+     * moves the control under it when the sentence would be cut. The layouts are fired by
+     * hand, as Jest has no layout engine: the heights are what a device would report.
+     */
+    /** The ruler is hidden from screen readers, which the default queries respect. */
+    const hidden = { includeHiddenElements: true } as const;
+    const measureSentence = async (
+      view: Awaited<ReturnType<typeof open>>,
+      clamped: number,
+      full: number,
+    ) => {
+      const layout = (height: number) => ({
+        nativeEvent: { layout: { x: 0, y: 0, width: 160, height } },
+      });
+      await fireEvent(view.getByTestId('follower-sentence-clamped', hidden), 'layout', layout(clamped));
+      await fireEvent(view.getByTestId('follower-sentence-full', hidden), 'layout', layout(full));
+    };
+
+    it('moves under the sentence when a long name would be cut short beside it', async () => {
+      mockWindow(390, 1);
+      const view = await open();
+      await followButton(view);
+      const measure = view.getByTestId('follower-sentence-measure', hidden);
+      // Invisible and silent: it is a ruler, not content.
+      expect(measure.props.pointerEvents).toBe('none');
+      expect(measure.props.importantForAccessibility).toBe('no-hide-descendants');
+      expect(StyleSheet.flatten(measure.props.style)).toMatchObject({
+        position: 'absolute',
+        opacity: 0,
+      });
+
+      await measureSentence(view, 40, 60);
+
+      expect(view.getByTestId('follower-action-below')).toBeTruthy();
+      expect(view.queryByTestId('follower-action-beside')).toBeNull();
+      // Not re-measured at the wider width below, so it cannot flip back.
+      expect(view.queryByTestId('follower-sentence-measure', hidden)).toBeNull();
+      expect(view.getByRole('button', { name: 'Follow' })).toBeTruthy();
+    });
+
+    it('stays beside the sentence when the sentence fits its two lines', async () => {
+      mockWindow(390, 1);
+      const view = await open();
+      await followButton(view);
+
+      await measureSentence(view, 40, 40);
+
+      expect(view.getByTestId('follower-action-beside')).toBeTruthy();
+      expect(view.queryByTestId('follower-action-below')).toBeNull();
+    });
+
     it('gives the button a full 44pt target inside its own box', async () => {
       mockWindow(390, 1);
       const view = await open();
