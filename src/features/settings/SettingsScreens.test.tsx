@@ -442,12 +442,12 @@ describe('the Settings hub', () => {
     const view = await renderWithProviders(<SettingsScreen />);
 
     // "Import from", with the two marks where a detail would be; one row, not one per service.
-    expect(view.getByText('Import from')).toBeTruthy();
+    expect(view.getByText('Manage Collection')).toBeTruthy();
     expect(view.getByTestId('logo-letterboxd', { includeHiddenElements: true })).toBeTruthy();
     expect(view.getByTestId('logo-imdb', { includeHiddenElements: true })).toBeTruthy();
     expect(view.queryByText('Import from Letterboxd')).toBeNull();
 
-    await fireEvent.press(view.getByLabelText('Import from Letterboxd or IMDb'));
+    await fireEvent.press(view.getByLabelText('Manage Collection'));
 
     expect(mockPush).toHaveBeenCalledWith('/settings/import');
   });

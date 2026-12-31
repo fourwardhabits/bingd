@@ -1,5 +1,5 @@
 import { editorial } from '@/ui/tokens/color';
-import { useIsFocused } from 'expo-router';
+import { useIsFocused, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Modal, View, ScrollView, Image, AccessibilityInfo } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -36,12 +36,16 @@ const cards = [
   },
 ] as const;
 
+const introducedThisLaunch = new Set<string>();
+
 export function RefreshTour({ userId, pendingLink }: { userId: string; pendingLink: boolean }) {
   return HONEY ? <Returning key={userId} userId={userId} pendingLink={pendingLink} /> : null;
 }
 // The server atomically claims this release per account. An offline launch or
 // ambiguous response never guesses eligibility from a missing local preference.
 function Returning({ userId, pendingLink }: { userId: string; pendingLink: boolean }) {
+  const router = useRouter();
+  const [quick, setQuick] = useState(false);
   const focused = useIsFocused();
   const [show, setShow] = useState(false);
   const resolved = useRef(false);
@@ -65,7 +69,19 @@ function Returning({ userId, pendingLink }: { userId: string; pendingLink: boole
         const { data, error } = await supabase.rpc('claim_refresh21', { p_viewer: userId });
         if (!active || error) return;
         resolved.current = true;
-        if (data === true) setShow(true);
+        if (data === true) {
+          introducedThisLaunch.add(userId);
+          setShow(true);
+        } else if (data === false && !introducedThisLaunch.has(userId)) {
+          const claim = await supabase.rpc('claim_quick_add', {
+            p_viewer: userId,
+            p_dismiss: false,
+          });
+          if (active && claim.data === true && !claim.error) {
+            setQuick(true);
+            setShow(true);
+          }
+        }
       } catch {
         /* A later focused visit can retry. */
       }
@@ -76,12 +92,56 @@ function Returning({ userId, pendingLink }: { userId: string; pendingLink: boole
     };
   }, [userId, focused, pendingLink]);
   useEffect(() => {
-    if (show)
+    if (show && !quick)
       AccessibilityInfo.announceForAccessibility?.(
         `What's new, ${index + 1} of ${cards.length}. ${card.title}`,
       );
-  }, [show, index, card]);
+  }, [show, index, card, quick]);
   if (!show || !focused || pendingLink) return null;
+  if (quick)
+    return (
+      <Modal
+        visible
+        transparent
+        onRequestClose={() => setShow(false)}
+        animationType={reduced ? 'none' : 'fade'}
+      >
+        <View
+          style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(28,16,22,0.5)' }}
+        >
+          <ScrollView
+            style={{
+              flexGrow: 0,
+              backgroundColor: theme.surface.base,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+            }}
+            contentContainerStyle={{ padding: 24, paddingBottom: insets.bottom + 20, gap: 12 }}
+          >
+            <Text variant="headline" tone="action">
+              What’s new
+            </Text>
+            <Text variant="title1" accessibilityRole="header">
+              Add movies and TV shows you’ve seen
+            </Text>
+            <Text>
+              Tap posters to build your collection. Rank your picks whenever you’re ready.
+            </Text>
+            <Text variant="footnote" tone="secondary">
+              Settings → Manage Collection
+            </Text>
+            <Button
+              label="Try Quick Add"
+              onPress={() => {
+                setShow(false);
+                router.push('/settings/import');
+              }}
+            />
+            <Button label="Got it" kind="secondary" onPress={() => setShow(false)} />
+          </ScrollView>
+        </View>
+      </Modal>
+    );
   const back = () => setIndex(Math.max(0, index - 1));
   const last = index === cards.length - 1;
   return (

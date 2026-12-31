@@ -142,7 +142,7 @@ function BacklogSession({
   const queryClient = useQueryClient();
   const withIntent = useOperationIntent();
   const analyticsMedium = medium === 'movies' ? 'movies' : 'tv';
-  const mediaKind = medium === 'movies' ? 'movie' : 'tv_season';
+  const mediaKind = medium === 'movies' ? 'movie' : medium === 'tv_shows' ? 'tv_series' : 'tv_season';
   const askPoster = askPosterWidth(useWindowDimensions());
 
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });

@@ -39,6 +39,16 @@ beforeEach(() => {
       jest.useRealTimers();
     }
   });
+  it('offers a direct path to both pickers when the previous tour is already claimed', async () => {
+    mockClaim.mockResolvedValueOnce({ data: false }).mockResolvedValueOnce({ data: true });
+    await renderWithProviders(<RefreshTour userId="returning" pendingLink={false} />);
+    await fireEvent.press(await screen.findByText('Try Quick Add'));
+    expect(mockNavigate).toHaveBeenCalledWith('/settings/import');
+    expect(mockClaim).toHaveBeenLastCalledWith('claim_quick_add', {
+      p_viewer: 'returning',
+      p_dismiss: false,
+    });
+  });
   it('keeps all four screenshots inside the tour until Done', async () => {
     mockClaim.mockResolvedValue({ data: true });
     await open();

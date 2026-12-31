@@ -522,8 +522,11 @@ export default function CollectionScreen() {
    * backend predates it) everything here is exactly as it was.
    */
   const backlog = useRankingBacklog(profile.id, medium);
-  const backlogOn = backlog.data !== undefined && backlog.data.status !== 'disabled';
-  const backlogTotal = backlogOn ? (backlog.data?.total ?? 0) : 0;
+  const seriesQueue = useRankingBacklog(profile.id, 'tv_shows', medium === 'tv_seasons');
+  const seriesTotal = medium === 'tv_seasons' ? (seriesQueue.data?.total ?? 0) : 0;
+  const backlogOn = (backlog.data !== undefined && backlog.data.status !== 'disabled') || seriesTotal > 0;
+  const regularTotal = backlog.data?.total ?? 0;
+  const backlogTotal = regularTotal + seriesTotal;
 
   const showNudge = shouldShowUnrankedNudge({
     unrankedCount: backlogOn ? backlogTotal : unrankedCount,
@@ -646,11 +649,20 @@ export default function CollectionScreen() {
       <View style={styles.nudge} testID="collection-start-ranking-card">
         <Text variant="callout">Rank your unranked titles</Text>
         <View style={styles.nudgeActions}>
-          <Button
-            label="Start ranking"
-            size="sm"
-            onPress={() => router.push(`/rank-session?medium=${medium}&start=backlog`)}
-          />
+          {seriesTotal > 0 ? (
+            <Button
+              label={regularTotal ? `Rank shows (${seriesTotal})` : 'Start ranking'}
+              size="sm"
+              onPress={() => router.push('/rank-session?medium=tv_shows&start=backlog')}
+            />
+          ) : null}
+          {regularTotal > 0 ? (
+            <Button
+              label={seriesTotal ? `Rank seasons (${regularTotal})` : 'Start ranking'}
+              size="sm"
+              onPress={() => router.push(`/rank-session?medium=${medium}&start=backlog`)}
+            />
+          ) : null}
         </View>
       </View>
     ) : null;
@@ -1043,6 +1055,7 @@ const useStyles = createThemedStyles((theme) => ({
    */
   nudgeActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: theme.space[2],
     paddingTop: theme.space[1],
     paddingBottom: theme.space[1],

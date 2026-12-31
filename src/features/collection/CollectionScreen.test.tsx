@@ -1296,6 +1296,18 @@ describe('the backlog and Refine cards', () => {
     expect(view.queryByRole('button', { name: 'Dismiss' })).toBeNull();
   });
 
+  it('routes mixed TV queues to separate sessions', async () => {
+    mockTables.user_media = [watched('s1', 'season')];
+    mockRpcAnswers.ranking_backlog = backlog(1);
+    const view = await open();
+    await switchTo(view, 'TV');
+    await choose(view, 'Unranked');
+    await fireEvent.press(await view.findByText('Rank shows (1)'));
+    expect(mockPush).toHaveBeenCalledWith('/rank-session?medium=tv_shows&start=backlog');
+    await fireEvent.press(view.getByText('Rank seasons (1)'));
+    expect(mockPush).toHaveBeenCalledWith('/rank-session?medium=tv_seasons&start=backlog');
+  });
+
   it('Start ranking opens the backlog session for this medium', async () => {
     mockTables.user_media = [watched('m1', 'movie')];
     mockRpcAnswers.ranking_backlog = backlog(1);

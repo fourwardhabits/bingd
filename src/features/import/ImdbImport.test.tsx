@@ -1,3 +1,4 @@
+import { HONEY } from '@/ui/tokens/wine';
 import { fireEvent, waitFor } from '@testing-library/react-native';
 import { strToU8, zipSync } from 'fflate';
 import { Linking, StyleSheet } from 'react-native';
@@ -112,7 +113,7 @@ const calls = (name: string) =>
 
 const openChooser = async () => {
   const view = await renderWithProviders(<ImportScreen surface="settings" chooser />);
-  await waitFor(() => expect(view.getByText('Bring your watch history')).toBeTruthy());
+  await waitFor(() => expect(view.getByText('Add more to your collection')).toBeTruthy());
   return view;
 };
 
@@ -126,9 +127,7 @@ const openImdb = async () => {
 describe('the choice of service', () => {
   it('says the founder’s words and offers exactly Letterboxd and IMDb, with their marks', async () => {
     const view = await openChooser();
-    expect(
-      view.getByText('Already track movies somewhere else? Bring your history into bingd.'),
-    ).toBeTruthy();
+    expect(view.getByText('Tap titles you’ve seen or import your watch history.')).toBeTruthy();
     expect(view.getByRole('button', { name: /^Letterboxd\./ })).toBeTruthy();
     expect(view.getByRole('button', { name: /^IMDb\./ })).toBeTruthy();
     expect(view.getByTestId('logo-letterboxd', { includeHiddenElements: true })).toBeTruthy();
@@ -173,7 +172,7 @@ describe('the choice of service', () => {
   it('no longer offers a way back to the choice from a service page', async () => {
     const view = await openImdb();
     expect(view.queryByRole('button', { name: 'Choose a different service' })).toBeNull();
-    expect(view.queryByText('Bring your watch history')).toBeNull();
+    expect(view.queryByText('Add more to your collection')).toBeNull();
   });
 
   it('shows an import already running instead of the choice', async () => {
@@ -183,7 +182,7 @@ describe('the choice of service', () => {
     };
     const view = await renderWithProviders(<ImportScreen surface="settings" chooser />);
     await waitFor(() => expect(view.getByText('Importing your IMDb history')).toBeTruthy());
-    expect(view.queryByText('Bring your watch history')).toBeNull();
+    expect(view.queryByText('Add more to your collection')).toBeNull();
     // The lookup asks for the job's provider, so its words can be the right ones.
     expect(mockSelected.some((columns) => columns.includes('provider'))).toBe(true);
     // Nobody chose, so the open is counted on the running job, with its provider.
@@ -209,7 +208,10 @@ describe('IMDb’s page', () => {
       ),
     ).toBeTruthy();
     const heading = view.getByText('Bring over your IMDb history');
-    expect(StyleSheet.flatten(heading.props.style)).toMatchObject(theme.typography.title1);
+    expect(StyleSheet.flatten(heading.props.style)).toMatchObject({
+      ...theme.typography.title1,
+      ...(HONEY ? { fontFamily: 'PlayfairDisplay_700Bold' } : {}),
+    });
     expect(view.getByRole('button', { name: 'IMDb Export' })).toBeTruthy();
     expect(view.getByRole('button', { name: 'Upload IMDb file' })).toBeTruthy();
     expect(view.queryByText('On imdb.com, sign in and open Your Ratings.')).toBeNull();
@@ -485,13 +487,13 @@ describe('the IMDb summary', () => {
 
     await fireEvent.press(view.getByRole('button', { name: 'Import another file' }));
 
-    await waitFor(() => expect(view.getByText('Bring your watch history')).toBeTruthy());
+    await waitFor(() => expect(view.getByText('Add more to your collection')).toBeTruthy());
     expect(view.queryByText(/added to bingd\./)).toBeNull();
     // The existing reset, which on a finished job is answered `running` and deletes nothing.
     expect(calls('import_discard')).toEqual([{ p_job_id: JOB }]);
     // And the other service is one tap away.
     await fireEvent.press(view.getByTestId('choose-letterboxd'));
-    await waitFor(() => expect(view.queryByText('Bring your watch history')).toBeNull());
+    await waitFor(() => expect(view.queryByText('Add more to your collection')).toBeNull());
   });
 
   it('says already here when a re-import changed nothing, and still offers ranking', async () => {
@@ -500,11 +502,11 @@ describe('the IMDb summary', () => {
       <ImportScreen surface="settings" chooser jobId={JOB} />,
     );
     await waitFor(() =>
-      expect(view.getByText('No new movies were added. Your existing titles are already in bingd.')).toBeTruthy(),
+      expect(
+        view.getByText('No new movies were added. Your existing titles are already in bingd.'),
+      ).toBeTruthy(),
     );
-    expect(
-      view.getByLabelText('Newly imported, 0'),
-    ).toBeTruthy();
+    expect(view.getByLabelText('Newly imported, 0')).toBeTruthy();
     expect(view.queryByText('Unmatched')).toBeNull();
     // The 640 are the import's and still unranked, so ranking them is still the way on
     // (IMP1113-UI: *Rank titles* is offered whenever the import owns unranked titles).
@@ -523,7 +525,9 @@ describe('the IMDb summary', () => {
       <ImportScreen surface="settings" chooser jobId={JOB} />,
     );
     await waitFor(() => expect(view.getByText('No new movies were added.')).toBeTruthy());
-    expect(view.queryByText('No new movies were added. Your existing titles are already in bingd.')).toBeNull();
+    expect(
+      view.queryByText('No new movies were added. Your existing titles are already in bingd.'),
+    ).toBeNull();
     expect(view.queryByText(/added to bingd\./)).toBeNull();
     expect(view.getByRole('button', { name: 'Unmatched, 4 titles' })).toBeTruthy();
     expect(view.getByText(/We found 2 TV shows from your file in bingd/)).toBeTruthy();
@@ -538,7 +542,9 @@ describe('the IMDb summary', () => {
       <ImportScreen surface="settings" chooser jobId={JOB} />,
     );
     await waitFor(() =>
-      expect(view.getByText('No new movies were added. Your existing titles are already in bingd.')).toBeTruthy(),
+      expect(
+        view.getByText('No new movies were added. Your existing titles are already in bingd.'),
+      ).toBeTruthy(),
     );
     expect(view.getByLabelText('Already in bingd, 5')).toBeTruthy();
     expect(view.queryByRole('button', { name: 'Rank titles' })).toBeNull();
@@ -572,7 +578,12 @@ describe('Settings ▸ Import ▸ IMDb after an earlier import', () => {
         reads += 1;
         return reads === 1
           ? { status: 'pending', counts: null, completed_at: null, provider: 'imdb' }
-          : { status: 'done', counts, completed_at: new Date().toISOString(), provider: 'imdb' };
+          : {
+              status: 'done',
+              counts,
+              completed_at: new Date().toISOString(),
+              provider: 'imdb',
+            };
       },
     };
   };
@@ -590,7 +601,9 @@ describe('Settings ▸ Import ▸ IMDb after an earlier import', () => {
     const view = await openImdb();
     expect(view.getByRole('button', { name: 'IMDb Export' })).toBeTruthy();
     expect(view.getByRole('button', { name: 'Upload IMDb file' })).toBeTruthy();
-    expect(view.queryByText('No new movies were added. Your existing titles are already in bingd.')).toBeNull();
+    expect(
+      view.queryByText('No new movies were added. Your existing titles are already in bingd.'),
+    ).toBeNull();
     expect(view.queryByText(/added to bingd\./)).toBeNull();
     // The earlier job is history: nothing discards or re-reads it.
     expect(calls('import_discard')).toEqual([]);
@@ -602,7 +615,9 @@ describe('Settings ▸ Import ▸ IMDb after an earlier import', () => {
     finishes({ watched: 0, already: 7 });
     const view = await importAgain();
     await waitFor(() =>
-      expect(view.getByText('No new movies were added. Your existing titles are already in bingd.')).toBeTruthy(),
+      expect(
+        view.getByText('No new movies were added. Your existing titles are already in bingd.'),
+      ).toBeTruthy(),
     );
     expect(calls('import_create')).toEqual([{ p_provider: 'imdb' }]);
   });
@@ -612,7 +627,9 @@ describe('Settings ▸ Import ▸ IMDb after an earlier import', () => {
     finishes({ watched: 3, already: 7 });
     const view = await importAgain();
     await waitFor(() => expect(view.getByText('Import complete')).toBeTruthy());
-    expect(view.queryByText('No new movies were added. Your existing titles are already in bingd.')).toBeNull();
+    expect(
+      view.queryByText('No new movies were added. Your existing titles are already in bingd.'),
+    ).toBeNull();
     expect(view.getByLabelText('Newly imported, 3')).toBeTruthy();
   });
 
@@ -659,13 +676,11 @@ describe('the onboarding question', () => {
     const view = await renderWithProviders(
       <ImportScreen surface="onboarding" chooser onboarding={{ header: null, onLeave }} />,
     );
-    await waitFor(() =>
-      expect(view.getByText('Already tracking movies somewhere else?')).toBeTruthy(),
-    );
+    await waitFor(() => expect(view.getByText('Add more to your collection')).toBeTruthy());
     expect(view.getByTestId('choose-letterboxd')).toBeTruthy();
     expect(view.getByTestId('choose-imdb')).toBeTruthy();
     await waitFor(() => expect(mockSelected.length).toBeGreaterThan(0));
-    await fireEvent.press(view.getByRole('button', { name: 'Not now' }));
+    await fireEvent.press(view.getByRole('button', { name: 'Maybe later' }));
     expect(onLeave).toHaveBeenCalledWith('skipped');
     expect(calls('import_create')).toEqual([]);
   });

@@ -132,8 +132,8 @@ export default function SettingsScreen() {
           <View style={[styles.group, styles.sectionGroup]}>
             <Row
               icon="download-outline"
-              label="Import from"
-              accessibilityLabel="Import from Letterboxd or IMDb"
+              label="Manage Collection"
+              accessibilityLabel="Manage Collection"
               accessory={<ProviderLogos />}
               onPress={() => router.push('/settings/import')}
             />
