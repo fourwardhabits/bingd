@@ -72,7 +72,7 @@ describe('Quick Add movie runs', () => {
     const search = { ...titles[0]!, id: shrek.id };
     expect(nextBatch(pool, [], true, { ...run, picks: [search] }).slice(3, 5)).toEqual(siblings.slice(0, 2));
     const drawn = [shrek, siblings[0]!];
-    const remaining = pool.filter((x) => !drawn.includes(x));
+    const remaining = pool.filter((x) => !drawn.some((item) => item.id === x.id));
     expect(nextBatch(remaining, [], true, { ...run, drawn })).toEqual(titles.slice(0, 24));
   });
   it('never guesses from titles, series IDs, selected siblings or remakes', () => {
@@ -97,7 +97,7 @@ test('movie groups are disjoint, positive and never exceed the six promotions bu
       kind: 'movie', catalog: pool, seen: new Set(), picks: [first!], drawn: [],
     });
     expect(page.slice(3, 3 + Math.min(others.length, 2))).toEqual(others.slice(0, 2));
-    expect(page.filter((t) => !titles.slice(0, 24).includes(t))).toHaveLength(6);
+    expect(page.filter((t) => !titles.slice(0, 24).some((item) => item.id === t.id))).toHaveLength(6);
     expect(new Set(page).size).toBe(24);
   }
 });
