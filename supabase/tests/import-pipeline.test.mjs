@@ -561,13 +561,19 @@ describe('goals and awards after an import', () => {
 
   it('counts a genuine diary date toward the year’s goal, and says nothing about it', async () => {
     // The locked decision: historical truth counts, fabricated engagement does not.
+    // The database's own calendar is the fixture authority, so the dates are never in
+    // its future, whatever the Node process's timezone and whatever the day of the year.
+    const { rows: [today] } = await t.sql(
+      `select extract(year from current_date)::int as goal_year,
+              to_char(current_date, 'YYYY-MM-DD') as watched_on`);
+    const { goal_year: goalYear, watched_on: watchedOn } = today;
+
     await t.sql(
       `insert into watch_goals (user_id, year, category, target)
-       values ($1, extract(year from current_date)::int, 'movies', 2)`,
-      [helen],
+       values ($1, $2, 'movies', 2)`,
+      [helen, goalYear],
     );
 
-    const thisYear = new Date().getFullYear();
     const names = [];
     for (let i = 0; i < 2; i += 1) {
       const name = `Goal Film ${seq}`;
@@ -579,12 +585,12 @@ describe('goals and awards after an import', () => {
     await importArchive(helen, names.map((name, i) =>
       staged(name, {
         correlation: `${name.toLowerCase()}|2001`,
-        watchedOn: `${thisYear}-02-0${i + 1}`,
-        watches: [{ diaryUri: `https://boxd.it/g${i}`, watchedOn: `${thisYear}-02-0${i + 1}`, isRewatch: false }],
+        watchedOn,
+        watches: [{ diaryUri: `https://boxd.it/g${i}`, watchedOn, isRewatch: false }],
       })));
 
     const { rows } = await t.sql(
-      `select _goal_qualifying_count($1, $2, 'movies') as n`, [helen, thisYear]);
+      `select _goal_qualifying_count($1, $2, 'movies') as n`, [helen, goalYear]);
     assert.equal(rows[0].n, 2, 'genuine diary dates are real viewing history');
 
     assert.equal(await count('feed_events', `actor_id = '${helen}'`), 0, 'no celebration');
