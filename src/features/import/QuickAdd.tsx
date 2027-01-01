@@ -23,7 +23,7 @@ import {
 } from './quick-add';
 import { empty, persist, restore, type Draft } from './quick-drafts';
 
-const fields = 'id,title,poster_path,release_date,genres,original_language';
+const fields = 'id,tmdb_id,title,poster_path,release_date,genres,original_language';
 const today = () => new Date().toISOString().slice(0, 10);
 async function catalog(kind: Kind, start = 0) {
   const query = () =>
@@ -37,7 +37,7 @@ async function catalog(kind: Kind, start = 0) {
       .order('popularity', { ascending: false, nullsFirst: false })
       .order('id');
   const [opening, tail] = await Promise.all([
-    start ? Promise.resolve({ data: [] }) : query().in('title', anchors[kind]),
+    start ? Promise.resolve({ data: [] }) : query().in('tmdb_id', anchors[kind]),
     start ? query().range(start, start + 999) : query().limit(1000),
   ]);
   if (tail.error) throw tail.error;
