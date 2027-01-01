@@ -588,6 +588,15 @@ export default function NotificationsScreen() {
           message: error instanceof Error ? error.message : 'Something went wrong. Try again.',
         };
       }
+      /**
+       * **Answered after a sign-out: nothing to say, nothing to read** (2026-12-31 review).
+       * The account that asked is gone. These `refetch`es outlive the screen — TanStack
+       * rebuilds a cleared query from the observer's own options — so a read sent from here
+       * would go out as the account now signed in and be cached under this one's keys, where
+       * it could also "settle" this write and alert the next account. The `finally` below
+       * still releases the write.
+       */
+      if (startedIn !== followerOverrideSession()) return;
       if (!result.ok && result.outcome === 'refused') {
         Alert.alert('Could not follow', result.message);
         return;
@@ -612,6 +621,8 @@ export default function NotificationsScreen() {
        */
       if (
         !result.ok &&
+        // Nor if the session ended while that read was out.
+        startedIn === followerOverrideSession() &&
         settles(fresh.data, viewerId, actorId, override) &&
         !fresh.data?.get(actorId)?.following
       ) {

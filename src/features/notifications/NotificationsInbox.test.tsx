@@ -1,7 +1,10 @@
 import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
 import { Alert, StyleSheet, useWindowDimensions, View, type ViewStyle } from 'react-native';
 
-import { clearFollowerOverrides } from '@/features/notifications/follower-override-session';
+import {
+  clearFollowerOverrides,
+  followerWritesInFlight,
+} from '@/features/notifications/follower-override-session';
 import { FollowControl } from '@/features/profile/FollowControl';
 import { useRelationships } from '@/features/profile/use-social';
 
@@ -172,7 +175,8 @@ type FollowOutcome =
   | { kind: 'dropped' }
   /** Committed, and answered as a replay of an earlier attempt: no state in the body. */
   | { kind: 'replayed' }
-  | { kind: 'hang' };
+  /** Held open until the test releases it; committed unless `reply` says it ends otherwise. */
+  | { kind: 'hang'; reply?: 'dropped' | 'refused' };
 const mockFollowOutcomes: FollowOutcome[] = [];
 const mockHeldFollows: (() => void)[] = [];
 /** Every social write the screen sent, in order: the double-tap and no-write assertions. */
@@ -238,7 +242,17 @@ const mockSocialRpc = (name: string, args: Record<string, unknown>) => {
       return Promise.resolve({ data: { status: 'already_applied' }, error: null });
     }
     if (outcome.kind === 'hang') {
-      return new Promise((resolve) => mockHeldFollows.push(() => resolve(commit('approved'))));
+      return new Promise((resolve) =>
+        mockHeldFollows.push(() =>
+          resolve(
+            outcome.reply === 'dropped'
+              ? { data: null, error: { code: '', message: 'Network request failed' } }
+              : outcome.reply === 'refused'
+                ? { data: null, error: { code: '53400', message: 'Too many follows' } }
+                : commit('approved'),
+          ),
+        ),
+      );
     }
     return Promise.resolve(commit(outcome.state));
   }
@@ -906,6 +920,65 @@ describe('the follower row’s control', () => {
     expect(followWrites()).toHaveLength(2);
     expect(followWrites()[1]?.args).toMatchObject({ p_followee_id: 'them' });
     alert.mockRestore();
+  });
+
+  /**
+   * **A follow answered after a sign-out says and reads nothing** (2026-12-31 review). The
+   * inbox that sent it has gone, but its queries' `refetch` has not: TanStack rebuilds a
+   * cleared query from the observer's own options, so a read sent by the old handler went
+   * out as the account now signed in and was cached under the previous account's key — and a
+   * lost reply's read then "settled" with the next account's edges and alerted it.
+   *
+   * The app's cache lifetimes (`createQueryClient`), so a rebuilt query would still be found.
+   */
+  it.each([
+    ['confirmed', undefined],
+    ['lost', 'dropped'],
+    ['refused', 'refused'],
+  ] as const)('ignores a %s reply that arrives after a sign-out and another sign-in', async (_, reply) => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const Inbox = ({ shown }: { shown: boolean }) => (shown ? <NotificationsScreen /> : null);
+    const view = await renderWithProviders(<Inbox shown={false} />);
+    view.client.setDefaultOptions({ queries: { retry: false, staleTime: 60_000, gcTime: 300_000 } });
+    const shownRows = () =>
+      waitFor(() => expect(view.getAllByText(/started following you/).length).toBeGreaterThan(0));
+    await view.rerender(<Inbox shown />);
+    await shownRows();
+
+    // Account A follows, and the reply is held.
+    mockFollowOutcomes.push({ kind: 'hang', reply });
+    await act(async () => fireEvent.press(await followButton(view)));
+    expect(mockHeldFollows).toHaveLength(1);
+
+    // A signs out, as `session.tsx` does it, and the inbox goes with the session.
+    await view.rerender(<Inbox shown={false} />);
+    view.client.clear();
+    clearFollowerOverrides();
+
+    // B signs in: the same person follows B, and the server now answers as B.
+    mockViewerId = 'other';
+    mockNotifications.length = 0;
+    mockNotifications.push(follow({ id: 'other-n1' }));
+    await view.rerender(<Inbox shown />);
+    await shownRows();
+    await followButton(view);
+
+    // A's reply arrives now.
+    await act(async () => mockHeldFollows.shift()?.());
+    await waitFor(() => expect(followerWritesInFlight().size).toBe(0));
+
+    // Nothing of B's was cached under A's keys, and A's outcome was never said to B.
+    const cache = view.client.getQueryCache();
+    expect(cache.findAll({ queryKey: ['notifications', 'me'] })).toHaveLength(0);
+    expect(cache.findAll({ queryKey: ['relationships', 'me'] })).toHaveLength(0);
+    expect(alert).not.toHaveBeenCalled();
+    // B's own inbox is untouched, with its own Follow free to press.
+    expect(cache.findAll({ queryKey: ['relationships', 'other'] }).length).toBeGreaterThan(0);
+    const offer = await followButton(view);
+    await waitFor(() => expect(offer.props.accessibilityState?.disabled).toBe(false));
+    expect(followWrites()).toHaveLength(1);
+    alert.mockRestore();
+    view.client.clear();
   });
 
   it('opens the profile from Following and Requested, and writes nothing', async () => {
