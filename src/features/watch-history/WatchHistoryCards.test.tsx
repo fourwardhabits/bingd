@@ -767,15 +767,46 @@ describe('the summary and its dates', () => {
   it('a date this year, even today’s, carries its year and is never Today or Yesterday', async () => {
     const now = today();
     const yesterday = addDays(now, -1);
-    const year = now.slice(0, 4);
-    history([watch('w1', yesterday), watch('w2', now)]);
+    // Each watch's own year. On 1 January yesterday is last year, and asserting one shared
+    // year for both failed the first time CI ran on that date (PR #415).
+    const watches = [
+      ['w1', yesterday],
+      ['w2', now],
+    ] as const;
+    history(watches.map(([id, on]) => watch(id, on)));
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    for (const id of ['w1', 'w2']) {
+    for (const [id, on] of watches) {
       const date = String(view.getByTestId(`watch-date-${id}`).props.children);
-      expect(date).toMatch(new RegExp(`\\b${year}$`));
+      expect(date).toMatch(new RegExp(`\\b${on.slice(0, 4)}$`));
       expect(date).not.toMatch(/Today|Yesterday/);
     }
-    expect(String(lines(view).latest)).toMatch(new RegExp(`^Latest watch: .*\\b${year}$`));
+    expect(String(lines(view).latest)).toMatch(
+      new RegExp(`^Latest watch: .*\\b${now.slice(0, 4)}$`),
+    );
     expect(view.queryByText(/Today|Yesterday/)).toBeNull();
+  });
+
+  it('across New Year: 31 December and 1 January each carry their own year', async () => {
+    // Pinned to midday on 1 January, so "yesterday" is 31 December of the year before.
+    jest.useFakeTimers().setSystemTime(new Date(2027, 0, 1, 12));
+    try {
+      expect(today()).toBe('2027-01-01');
+      expect(addDays(today(), -1)).toBe('2026-12-31');
+      history([watch('w1', '2026-12-31'), watch('w2', '2027-01-01')]);
+      const view = await renderWithProviders(<WatchHistoryScreen />);
+
+      expect(cardIds(view)).toEqual(['w2', 'w1']);
+      expect(view.getByTestId('watch-date-w1').props.children).toBe('December 31, 2026');
+      expect(view.getByTestId('watch-date-w2').props.children).toBe('January 1, 2027');
+      expect(lines(view)).toEqual({
+        first: 'First watch: December 31, 2026',
+        latest: 'Latest watch: January 1, 2027',
+      });
+      // One header per year, above its card.
+      for (const year of ['2027', '2026']) expect(view.getAllByText(year)).toHaveLength(1);
+      expect(view.queryByText(/Today|Yesterday/)).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

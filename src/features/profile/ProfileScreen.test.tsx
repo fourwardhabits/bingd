@@ -927,30 +927,39 @@ describe('the shape of the page', () => {
      * The order was awards then goals, on "identity before intention". The founder
      * reversed it: an owner opens their own profile for the year they are having, so
      * the half of the page that is still moving comes before the half that has settled.
+     *
+     * The clock is pinned to September 2026, as the streak test below does: the heading
+     * is the device's current year, so a literal `Your 2026` against a moving clock
+     * failed the first time CI ran on 1 January (PR #415).
      */
-    const view = await open();
-    await waitFor(() => expect(view.getByText('Nothing ranked yet')).toBeTruthy());
+    jest.useFakeTimers().setSystemTime(new Date(2026, 8, 2, 12));
+    try {
+      const view = await open();
+      await waitFor(() => expect(view.getByText('Nothing ranked yet')).toBeTruthy());
 
-    const found = positions(view, [
-      '@sai',
-      'Films, mostly.',
-      'Followers',
-      SHARE,
-      // `bingd. Awards` was the second button in this row until 2026-09-06. It is a
-      // section now and Invite friends took the slot — see `ProfileActions`.
-      'Invite friends',
-      // `SectionHeader` upper-cases, so both shelves are matched on what they render.
-      asDrawn('Your 2026'),
-      'bingd AWARDS',
-      // Top ranked’s empty state, which is its only marker on an empty account.
-      'Nothing ranked yet',
-    ]);
+      const found = positions(view, [
+        '@sai',
+        'Films, mostly.',
+        'Followers',
+        SHARE,
+        // `bingd. Awards` was the second button in this row until 2026-09-06. It is a
+        // section now and Invite friends took the slot — see `ProfileActions`.
+        'Invite friends',
+        // `SectionHeader` upper-cases, so both shelves are matched on what they render.
+        asDrawn('Your 2026'),
+        'bingd AWARDS',
+        // Top ranked’s empty state, which is its only marker on an empty account.
+        'Nothing ranked yet',
+      ]);
 
-    // Present at all, first: a missing piece would otherwise sort to the front as -1.
-    for (const piece of found) expect([piece.want, piece.at >= 0]).toEqual([piece.want, true]);
+      // Present at all, first: a missing piece would otherwise sort to the front as -1.
+      for (const piece of found) expect([piece.want, piece.at >= 0]).toEqual([piece.want, true]);
 
-    const order = found.map((piece) => piece.at);
-    expect(order).toEqual([...order].sort((a, b) => a - b));
+      const order = found.map((piece) => piece.at);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   /**
@@ -1051,6 +1060,74 @@ describe('the shape of the page', () => {
     // A 100% match with your own catalogue is a tautology, and the badge slot under the
     // avatar is empty on this screen by construction.
     expect(view.queryByText('Match')).toBeNull();
+  });
+});
+
+/**
+ * **The goals year across local midnight on 31 December** (PR #415).
+ *
+ * `Your <year>` is `currentYear()`, the device's local year, read when `GoalsSection`
+ * renders. So opening the profile after midnight, or coming back to it and making it render
+ * again, has to show the new year. That year's goals are read under the new year's key,
+ * last year's goals stay attached to last year, and a year with no goals set offers to set
+ * one.
+ *
+ * Not covered here: a profile left open across midnight with nothing causing a render. No
+ * test in this file claims it refreshes by itself.
+ */
+describe('the goals year at midnight on 31 December', () => {
+  const goal2026 = { user_id: 'user-1', year: 2026, category: 'movies', target: 52 };
+
+  it('shows Your 2026 with its goal before midnight', async () => {
+    jest.useFakeTimers().setSystemTime(new Date(2026, 11, 31, 23, 58));
+    try {
+      mockTables.watch_goals = [goal2026];
+      const view = await open();
+
+      await waitFor(() => expect(view.getByText(/^0 of 52 /)).toBeTruthy());
+      expect(view.getByText(asDrawn('Your 2026'))).toBeTruthy();
+      expect(view.queryByText(asDrawn('Your 2027'))).toBeNull();
+      expect(view.queryByText('Set a goal')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('opened after midnight, shows Your 2027 and offers a goal, leaving 2026’s alone', async () => {
+    jest.useFakeTimers().setSystemTime(new Date(2027, 0, 1, 0, 2));
+    try {
+      mockTables.watch_goals = [goal2026];
+      const view = await open();
+
+      await waitFor(() => expect(view.getByText('Set a goal')).toBeTruthy());
+      expect(view.getByText(asDrawn('Your 2027'))).toBeTruthy();
+      expect(view.queryByText(asDrawn('Your 2026'))).toBeNull();
+      // 2026's target is not carried into 2027.
+      expect(view.queryByText(/^0 of 52 /)).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('when the profile is returned to after midnight, moves to the new year', async () => {
+    jest.useFakeTimers().setSystemTime(new Date(2026, 11, 31, 23, 58));
+    try {
+      mockTables.watch_goals = [goal2026];
+      const view = await open();
+      await waitFor(() => expect(view.getByText(/^0 of 52 /)).toBeTruthy());
+      expect(view.getByText(asDrawn('Your 2026'))).toBeTruthy();
+
+      // Midnight passes while the profile is mounted. Returning to it renders it again.
+      jest.setSystemTime(new Date(2027, 0, 1, 0, 2));
+      await view.rerender(<ProfileScreen />);
+
+      await waitFor(() => expect(view.getByText(asDrawn('Your 2027'))).toBeTruthy());
+      expect(view.queryByText(asDrawn('Your 2026'))).toBeNull();
+      await waitFor(() => expect(view.getByText('Set a goal')).toBeTruthy());
+      expect(view.queryByText(/^0 of 52 /)).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 
