@@ -79,7 +79,8 @@ export function expirationFor(job: PushJob): number | null {
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
 }
 
-export function messagesFor(jobs: PushJob[]): Addressed[] {
+export type GoalDevice = { notification_id: string; token: string };
+export function messagesFor(jobs: PushJob[], goalDevices: GoalDevice[] = []): Addressed[] {
   const out: Addressed[] = [];
 
   for (const job of jobs) {
@@ -97,10 +98,16 @@ export function messagesFor(jobs: PushJob[]): Addressed[] {
      * `sent` (handed over), so it is never claimed again either. A reactive message is
      * built exactly as before, with no `expiration`.
      */
-    const expiration = job.proactive ? expirationFor(job) : null;
+    const reminder = job.type === 'goal_reminder_2027';
+    const expiration = reminder
+      ? Date.parse('2027-01-08T06:00:00Z') / 1000
+      : job.proactive ? expirationFor(job) : null;
     if (job.proactive && expiration === null) continue;
 
     for (const device of job.tokens ?? []) {
+      if (reminder && !goalDevices.some((d) =>
+        d.notification_id === job.notification_id && d.token === device.token
+      )) continue;
       out.push({
         notificationId: job.notification_id,
         attempt: job.attempt,

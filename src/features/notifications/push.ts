@@ -52,7 +52,8 @@ export type PushPlatform = 'ios' | 'android';
  * `season_premiere`. The server's minimum rose to 2 with it, so a version-1 token gets no
  * proactive push at all (reactive pushes are unchanged) rather than one it cannot open.
  */
-export const PROACTIVE_CLIENT_VERSION = 2;
+// v3 also handles the annual reminder. Only that campaign requires v3.
+export const PROACTIVE_CLIENT_VERSION = 3;
 
 /**
  * What the operating system currently thinks, reduced to the four cases that lead

@@ -187,7 +187,7 @@ describe('a payload whose subject is gone', () => {
       // parameter, goals plain — so neither has a subject to have gone missing and
       // neither falls back to the inbox. Everything else does.
       // The import kinds open the importer, which is a real screen with or without the job.
-      const ownProfile = kind === 'award_earned' || kind === 'goal_completed';
+      const ownProfile = kind === 'award_earned' || kind === 'goal_completed' || kind === 'goal_reminder_2027';
       const importer = kind.startsWith('import_');
       const landed = importer
         ? JSON.stringify(href) === JSON.stringify({ pathname: '/settings/import' })

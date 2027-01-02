@@ -63,6 +63,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import {
   type Addressed,
+  type GoalDevice,
   lateResults,
   messagesFor,
   partitionByDeadline,
@@ -195,18 +196,37 @@ Deno.serve(async (req) => {
     return json(counts(caller, { claimed: 0, sent: 0, failed: 0, revoked: 0 }));
   }
 
-  const built = messagesFor(allClaimed);
-  if (built.length === 0) {
-    // Claimed but unsendable. Settled as delivered so the rows leave the queue rather
-    // than being retried into the same nothing three times.
+  const reminders = allClaimed.filter((job) => job.type === 'goal_reminder_2027');
+  let devices: GoalDevice[] = [];
+  let retryReminders = false;
+  if (reminders.length) {
+    const { data, error } = await db.rpc('goal_reminder_devices_2027', {
+      p_ids: reminders.map((job) => job.notification_id),
+    });
+    // Fail closed only for this campaign. Do not hold unrelated notifications.
+    if (error) {
+      // Keep these leases unsettled for the normal bounded retry.
+      retryReminders = true;
+      console.error('Annual goal device eligibility unavailable');
+    } else devices = data ?? [];
+  }
+  const built = messagesFor(allClaimed, devices);
+  // Settle suppressed invitations even when unrelated jobs share this batch.
+  const suppressed = (built.length === 0 ? allClaimed : reminders).filter((job) =>
+    !(retryReminders && job.type === 'goal_reminder_2027') &&
+    !built.some((entry) => entry.notificationId === job.notification_id)
+  );
+  if (suppressed.length) {
     await db.rpc('settle_push_batch', {
-      p_results: allClaimed.map((job) => ({
+      p_results: suppressed.map((job) => ({
         notification_id: job.notification_id,
         attempt: job.attempt,
         delivered: true,
       })),
       p_invalid_tokens: null,
     });
+  }
+  if (built.length === 0) {
     return json(counts(caller, { claimed: allClaimed.length, sent: 0, failed: 0, revoked: 0 }));
   }
 

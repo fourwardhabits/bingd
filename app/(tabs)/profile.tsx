@@ -141,8 +141,14 @@ export default function ProfileScreen() {
   // every fresh arrival and immediately clears the param, which is what keeps the
   // original rule true by construction: closing the sheet cannot re-trigger a
   // param that is no longer there, and the *next* arrival sets it afresh.
-  const { awards: awardsParam } = useLocalSearchParams<{ awards?: string }>();
+  const { awards: awardsParam, goalYear } = useLocalSearchParams<{
+    awards?: string;
+    goalYear?: string;
+  }>();
   const navigation = useNavigation();
+  const clearReminder = useCallback(() => {
+    navigation.setParams({ goalYear: undefined } as never);
+  }, [navigation]);
   const [awardsOpen, setAwardsOpen] = useState(!HONEY && awardsParam === '1');
   useEffect(() => {
     if (awardsParam === '1') {
@@ -602,6 +608,8 @@ export default function ProfileScreen() {
             Movies goal, TV goal, then the weekly streak — all three inside this one
             section rather than the streak having a heading of its own. */}
         <GoalsSection
+          reminderYear={awardsParam === '1' ? '' : goalYear}
+          onReminderHandled={goalYear === undefined ? undefined : clearReminder}
           userId={profile.id}
           onPressTitle={(id) => router.push(`/title/${id}`)}
           /* Own profile only. See GoalsSectionProps.streakUserId. */

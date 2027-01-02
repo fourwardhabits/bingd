@@ -195,7 +195,11 @@ jest.mock('@/features/awards/ProfileAwards', () => {
 
 /** See the `useNavigation` stand-in below. */
 const mockTabPress: (() => void)[] = [];
+let mockProfileParams: { goalYear?: string; awards?: string } = {};
 const mockNavigation = {
+  setParams: jest.fn((params: { goalYear?: string }) => {
+    mockProfileParams = { ...mockProfileParams, ...params };
+  }),
   focused: true,
   addListener: (event: string, handler: () => void) => {
     if (event === 'tabPress') mockTabPress.push(handler);
@@ -220,11 +224,7 @@ jest.mock('expo-router', () => ({
   // rendering a bell reaches for this. A no-op here: focus is not what these test.
   useFocusEffect: () => {},
   useRouter: () => ({ push: mockPush }),
-  // No params, which is how this tab is reached everywhere except from an award
-  // notification — that one arrives as `?awards=1` and opens the sheet on mount
-  // (`features/notifications/routing.ts`). These tests are about the tab itself, so
-  // they assert the ordinary arrival.
-  useLocalSearchParams: () => ({}),
+  useLocalSearchParams: () => mockProfileParams,
 }));
 
 /**
@@ -276,6 +276,9 @@ const rankedRow = (id: string, position: number) => ({
 
 beforeEach(() => {
   mockPush.mockReset();
+  mockNavigation.setParams.mockClear();
+  mockProfileParams = {};
+  mockRpcCalls.length = 0;
   mockFailing.clear();
   for (const key of Object.keys(mockReads)) delete mockReads[key];
   for (const key of Object.keys(mockTables)) delete mockTables[key];
@@ -1330,5 +1333,54 @@ describe('the profile card', () => {
     expect(within(card).getByText('Invite friends')).toBeTruthy();
     const row = StyleSheet.flatten(within(card).getByTestId('profile-actions-compact').props.style);
     expect(row).toMatchObject({ flexDirection: 'row', justifyContent: 'center' });
+  });
+});
+
+
+describe('New Year goal reminder arrival', () => {
+  beforeEach(() => {
+    jest.useFakeTimers().setSystemTime(new Date(2027, 0, 2, 10));
+    mockTables.watch_goals = [{ user_id: 'user-1', year: 2026, category: 'movies', target: 52 }];
+  });
+  afterEach(() => { jest.useRealTimers(); });
+
+  it('opens once on cold arrival and writes only a deliberate 2027 target', async () => {
+    mockProfileParams = { goalYear: '2027' };
+    const view = await open();
+    const field = await view.findByLabelText('Movies');
+    expect(field.props.value).toBe('');
+    expect(view.getByText('Your 2027 goals')).toBeTruthy();
+    expect(mockRpcCalls.filter((c) => c.name === 'set_watch_goal')).toEqual([]);
+    await fireEvent.changeText(field, '24');
+    await fireEvent.press(view.getByText('Save'));
+    await waitFor(() => expect(view.queryByText('Your 2027 goals')).toBeNull());
+    expect(mockRpcCalls.filter((c) => c.name === 'set_watch_goal')).toEqual([
+      { name: 'set_watch_goal', args: { p_year: 2027, p_category: 'movies', p_target: 24 } },
+    ]);
+    expect(mockProfileParams.goalYear).toBeUndefined();
+  });
+
+  it('works on a mounted tab, and cancel does not reopen or save', async () => {
+    const view = await open();
+    await view.findByText('Set a goal');
+    mockProfileParams = { goalYear: '2027' };
+    await view.rerender(<ProfileScreen />);
+    await fireEvent.press(await view.findByText('Cancel'));
+    await view.rerender(<ProfileScreen />);
+    expect(view.queryByText('Your 2027 goals')).toBeNull();
+    expect(mockProfileParams.goalYear).toBeUndefined();
+    expect(mockRpcCalls.filter((c) => c.name === 'set_watch_goal')).toEqual([]);
+  });
+
+  it.each(['stale', 'malformed', 'already set', 'read failed'])('does not open for %s', async (why) => {
+    mockProfileParams = { goalYear: why === 'stale' ? '2026' : why === 'malformed' ? '2027x' : '2027' };
+    if (why === 'already set') {
+      mockTables.watch_goals!.push({ user_id: 'user-1', year: 2027, category: 'movies', target: 20 });
+    }
+    if (why === 'read failed') mockFailing.add('watch_goals');
+    const view = await open();
+    await waitFor(() => expect(mockProfileParams.goalYear).toBeUndefined());
+    expect(view.queryByText('Your 2027 goals')).toBeNull();
+    expect(mockRpcCalls.filter((c) => c.name === 'set_watch_goal')).toEqual([]);
   });
 });

@@ -90,7 +90,7 @@ export type NotificationTarget =
    */
   | { kind: 'award-celebration'; awardKey: string; tierKey: string }
   /** The reader's own profile, where their annual goals live (20260829000200). */
-  | { kind: 'goals' }
+  | { kind: 'goals'; goalYear?: '2027' }
   /**
    * A Letterboxd import (20260917001500), by job. `jobId` is null when the row lost it,
    * and the import screen is still the right place: it opens on that job when it can find
@@ -302,6 +302,8 @@ export function targetChainFor(row: Notification): NotificationTarget[] {
      * which is a different thing entirely and would leave the reader closing a modal to
      * find what they were congratulated for.
      */
+    case 'goal_reminder_2027':
+      return [{ kind: 'goals', goalYear: '2027' }];
     case 'goal_completed':
       return [{ kind: 'goals' }];
 
@@ -380,10 +382,10 @@ export function hrefFor(target: NotificationTarget): Href | null {
         pathname: '/awards/celebrate',
         params: { awards: `${target.awardKey}:${target.tierKey}` },
       };
-    // No parameter: the goals section is on the profile itself, a scroll under the
-    // identity block, rather than behind a sheet the way Awards is.
     case 'goals':
-      return { pathname: '/profile' };
+      return target.goalYear
+        ? { pathname: '/profile', params: { goalYear: target.goalYear } }
+        : { pathname: '/profile' };
     case 'import':
       return target.jobId
         ? { pathname: '/settings/import', params: { job: target.jobId } }
@@ -600,6 +602,7 @@ export const ROUTED_KINDS: readonly NotificationKind[] = [
   'invite_welcome',
   'award_earned',
   'goal_completed',
+  'goal_reminder_2027',
   'import_started',
   'import_completed',
   'import_failed',

@@ -111,6 +111,7 @@ describe('the routing matrix', () => {
     // The earner's own profile, where GoalsSection sits — not the feed post the same
     // crossing produced, and not the Awards sheet.
     goal_completed: { kind: 'goals' },
+    goal_reminder_2027: { kind: 'goals', goalYear: '2027' },
     // The fixture row's subject is a feed event, not a job, so these resolve to the importer
     // itself. The job-bearing case is asserted on its own below.
     import_started: { kind: 'import', jobId: null },
@@ -501,4 +502,12 @@ describe('push destinations', () => {
       expect(VOCABULARY).toContain(destination);
     }
   });
+});
+
+it('routes a New Year inbox row and push straight to the 2027 goal editor', () => {
+  const kind = 'goal_reminder_2027';
+  const link = { pathname: '/profile', params: { goalYear: '2027' } };
+  expect(hrefFor(targetFor(row({ kind, actorUsername: null, actorId: null })))).toEqual(link);
+  expect(hrefForPush({ kind })).toEqual(link);
+  expect(hrefForPush({ kind: 'goal_completed' })).toEqual({ pathname: '/profile' });
 });

@@ -216,7 +216,7 @@ describe('registering', () => {
       p_proactive_version: PROACTIVE_CLIENT_VERSION,
     });
     // 20261031000100: the first build that can open `season_premiere`.
-    expect(PROACTIVE_CLIENT_VERSION).toBe(2);
+    expect(PROACTIVE_CLIENT_VERSION).toBe(3);
   });
 
   /**

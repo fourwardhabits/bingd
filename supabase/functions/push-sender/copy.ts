@@ -587,6 +587,19 @@ export function contentFor(job: PushJob): PushContent | null {
   if (importPush) return importPush;
 
   if (job.type === 'award_earned') return awardContent(job);
+  if (job.type === 'goal_reminder_2027') {
+    return {
+      title: 'Happy New Year!',
+      body: 'Set your 2027 movie or TV season goal.',
+      data: {
+        notificationId: job.notification_id,
+        kind: job.type,
+        actorUsername: null,
+        mediaItemId: null,
+        feedEventId: null,
+      },
+    };
+  }
   if (job.type === 'goal_completed') return goalContent(job);
   if (job.proactive) return proactiveContent(job);
 
