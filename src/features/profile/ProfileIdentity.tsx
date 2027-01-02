@@ -1,11 +1,12 @@
-import type { ReactNode } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 
 import { Avatar, StatRow, Text } from '@/ui/components';
 import { createThemedStyles, useTheme } from '@/ui/tokens';
 import { drawnSize, longestWordFits } from '@/ui/reflow';
 import { HONEY } from '@/ui/tokens/wine';
 
+import { MeasuringCopy } from './measuring-copy';
 import { SocialLinkRow } from './SocialLinkRow';
 import { configuredSocialLinks, type ProfileSocialLinks } from './social-links';
 
@@ -140,15 +141,58 @@ export type ProfileIdentityProps = {
    */
   coverOverlap?: number;
   /**
-   * **On the page, under the cover** (§68 C, new layout). No card: the avatar alone rises
-   * `avatarMeet` onto the cover's lower edge with `aside` (the owner's *Edit profile*) at
-   * its right; then the serif name with up to two link icons beside it when they fit, the
-   * handle, Taste Match and bio; one rule; the four stats; one rule; the actions.
+   * Owner and visitor share the same flat header. Social links sit next to the complete
+   * handle when they fit, otherwise on their own line before the bio. Only the locked
+   * profile uses the inline relationship control.
    */
   flat?: boolean;
   avatarMeet?: number;
   aside?: ReactNode;
 };
+
+/** An inline link cell (`SocialLinkRow`'s `inlineTargets`): the whole 48pt target. */
+export const INLINE_LINK_CELL = 48;
+/** Between two inline link cells (`SocialLinkRow`'s `inlineRow`). */
+const INLINE_LINK_GAP = 4;
+/** Between the end of the handle and the first inline icon cell. */
+export const HANDLE_TO_LINKS = 8;
+
+/**
+ * Where the shared header puts its links and optional Match line, from measured widths.
+ *
+ * Every input is measured from something the decision does not move — the column the photo
+ * leaves is `flex: 1` beside a fixed photo, and the handle and Match are measured at their
+ * natural width off-screen — so the answer cannot oscillate. Until all of them are known
+ * the links take their own row and Match stays in the column, which is never cramped.
+ *
+ * - Links beside the handle only for one or two of them, and only when the complete handle,
+ *   the gap and every full 48pt cell fit the column: no partial icon, no clipped handle.
+ * - Match under the photo only when its natural width is wider than the column.
+ */
+export function visitorIdentityLayout({
+  columnWidth,
+  handleWidth,
+  matchWidth,
+  linkCount,
+}: {
+  columnWidth: number | undefined;
+  handleWidth: number | undefined;
+  matchWidth: number | undefined;
+  linkCount: number;
+}) {
+  const icons = linkCount * INLINE_LINK_CELL + Math.max(0, linkCount - 1) * INLINE_LINK_GAP;
+  const linksBeside =
+    columnWidth !== undefined &&
+    handleWidth !== undefined &&
+    linkCount >= 1 &&
+    linkCount <= 2 &&
+    Math.ceil(handleWidth) + HANDLE_TO_LINKS + icons <= Math.floor(columnWidth);
+  const matchBelow =
+    columnWidth !== undefined &&
+    matchWidth !== undefined &&
+    Math.ceil(matchWidth) > Math.floor(columnWidth);
+  return { linksBeside, matchBelow };
+}
 
 /**
  * One profile, wherever it is being looked at.
@@ -235,25 +279,85 @@ export function ProfileIdentity({
   const styles = useStyles();
   const theme = useTheme();
   const { width: windowWidth, fontScale: windowScale } = useWindowDimensions();
+  /** The shared header's measurements: the photo's column, and the handle and Match off-screen. */
+  const [measured, setMeasured] = useState<{ column?: number; handle?: number; match?: number }>(
+    {},
+  );
+  const measure = (key: 'column' | 'handle' | 'match') => (event: LayoutChangeEvent) => {
+    const width = event.nativeEvent.layout.width;
+    setMeasured((prev) => (prev[key] === width ? prev : { ...prev, [key]: width }));
+  };
   if (flat) {
     const portrait = profilePortrait(windowWidth, windowScale);
+    const { linksBeside, matchBelow } = visitorIdentityLayout({
+      columnWidth: measured.column,
+      handleWidth: measured.handle,
+      matchWidth: match ? measured.match : undefined,
+      linkCount: configuredSocialLinks(socialLinks).length,
+    });
     return (
       <View style={styles.flat} testID="profile-identity">
+        {/* The handle and Match at their natural widths, off-screen and silent, so the
+            decision above reads what is drawn — at this font scale, in this face — rather
+            than a guess from character counts. */}
+        <View
+          style={styles.measure}
+          pointerEvents="none"
+          accessibilityElementsHidden
+          aria-hidden
+          importantForAccessibility="no-hide-descendants"
+          testID="profile-identity-measure"
+        >
+          <View
+            style={styles.measureItem}
+            onLayout={measure('handle')}
+            testID="profile-measure-handle"
+          >
+            <Text variant="callout" tone="secondary">
+              @{username}
+            </Text>
+          </View>
+          {match ? (
+            <View
+              style={styles.measureItem}
+              onLayout={measure('match')}
+              testID="profile-measure-match"
+            >
+              {/* A copy to measure, not a second Match control: nothing in it can take
+                  a press or keyboard focus (`measuring-copy.ts`). */}
+              <MeasuringCopy.Provider value>{match}</MeasuringCopy.Provider>
+            </View>
+          ) : null}
+        </View>
         <View
           style={[styles.flatTop, { marginTop: -avatarMeet }]}
           testID="profile-identity-row"
         >
-          <View style={[styles.copy, { paddingTop: avatarMeet + theme.space[3] }]}>
+          <View
+            style={[styles.copy, { paddingTop: avatarMeet + theme.space[3] }]}
+            onLayout={measure('column')}
+            testID="profile-identity-column"
+          >
             {/* Wraps rather than shrinks: a long or enlarged name takes more lines. */}
-            <Text variant="title1" tone="action" style={{fontFamily:'PlayfairDisplay_700Bold',lineHeight:38}} testID="profile-name" >
+            <Text
+              variant="title1"
+              tone="action"
+              style={{ fontFamily: 'PlayfairDisplay_700Bold', lineHeight: 38 }}
+              testID="profile-name"
+            >
               {name}
             </Text>
-            <Text variant="callout" tone="secondary" numberOfLines={1}>
-              @{username}
-            </Text>
-            {match}
-            {/* Somebody else's relationship (Follow, Requested, Following) stays in the
-                identity row, under the name and beside the photo (BI3). */}
+            <View style={styles.handleRow} testID="profile-handle-row">
+              {/* Wraps when it has to, rather than being cut: a handle is how somebody is
+                  found, and an ellipsis in the middle of one names nobody. */}
+              <Text variant="callout" tone="secondary" style={styles.handle}>
+                @{username}
+              </Text>
+              {linksBeside ? (
+                <SocialLinkRow links={socialLinks} style={styles.socialBeside} inlineTargets />
+              ) : null}
+            </View>
+            {matchBelow ? null : match}
             {aside ? <View style={styles.asideUnder}>{aside}</View> : null}
           </View>
           <View style={[styles.avatar, { marginTop: portrait.marginTop }]}>
@@ -263,12 +367,21 @@ export function ProfileIdentity({
             {badge}
           </View>
         </View>
+        {matchBelow ? (
+          <View style={styles.matchBelow} testID="profile-match-below">
+            {match}
+          </View>
+        ) : null}
+        {/* Every link, once, in canonical order, on a row of its own after Match and before
+            the bio — and no row at all when there are none (`SocialLinkRow` returns null). */}
+        {linksBeside ? null : (
+          <SocialLinkRow links={socialLinks} style={styles.flatSocial} />
+        )}
         {bio ? (
           <Text variant="body" style={styles.flatBio} testID="profile-bio">
             {bio}
           </Text>
         ) : null}
-        <SocialLinkRow links={socialLinks} style={styles.flatSocial} />
         {statsFallback || stats ? <View style={styles.rule} testID="profile-rule" /> : null}
         {statsFallback ? (
           statsFallback
@@ -476,10 +589,6 @@ const useStyles = createThemedStyles((theme) => ({
     paddingTop: theme.space[3],
   },
   flatBio: { paddingTop: theme.space[2], color: theme.text.primary },
-  flatSocial: {
-    marginLeft: -(theme.layout.control.chipHeight - theme.layout.icon.sm) / 2,
-    paddingTop: theme.space[1],
-  },
   rule: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: theme.border.hairline,
@@ -487,6 +596,23 @@ const useStyles = createThemedStyles((theme) => ({
     marginBottom: theme.space[1],
   },
   flatControls: { paddingTop: theme.space[1] },
+  /**
+   * The shared header's measuring copies: out of the flow, invisible and untouchable.
+   * Each item hugs its content, so its width is the natural width, bounded by the page.
+   */
+  measure: { position: 'absolute', left: 0, top: 0, opacity: 0, alignItems: 'flex-start' },
+  measureItem: { alignSelf: 'flex-start' },
+  // The handle and, when they fit, its icons: one line, the icons centred on the handle.
+  handleRow: { flexDirection: 'row', alignItems: 'center', gap: HANDLE_TO_LINKS },
+  handle: { flexShrink: 1 },
+  // Match under the photo, at the page's full width, when the column was too narrow.
+  matchBelow: { paddingTop: theme.space[1] },
+  // The links' own row: the first glyph's drawn edge on the text edge, wrapping if it must.
+  flatSocial: {
+    flexWrap: 'wrap',
+    marginLeft: -(theme.layout.control.chipHeight - theme.layout.icon.sm) / 2,
+    paddingTop: theme.space[1],
+  },
   block: { gap: theme.space[1] },
   // The card's own inset is the gutter its rows already carry, so text sits 16pt inside
   // its edge; 16pt below the actions closes it.

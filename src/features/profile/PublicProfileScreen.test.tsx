@@ -1461,15 +1461,19 @@ describe('the shape of somebody else’s profile', () => {
     await waitFor(() => expect(view.getByText('Follow')).toBeTruthy());
 
     if (HONEY) {
-      // §68 C, BI3: the relationship stays in the identity row, under the name and beside
-      // the photo at the right; Share is the text action under the stats.
+      // Founder, 2026-12-31 (superseding §68 C / BI3, which put the relationship in the
+      // identity row beside the photo): the identity row holds no control, and under the
+      // stats Share profile and Follow are centred together.
       const top = view.getByTestId('profile-identity-row');
-      expect(within(top).getByRole('button', { name: 'Follow' })).toBeTruthy();
-      const [lead, trail] = top.children as unknown as Parameters<typeof within>[0][];
-      expect(within(lead!).getByRole('button', { name: 'Follow' })).toBeTruthy();
-      expect(within(trail!).getByTestId('profile-avatar-ring')).toBeTruthy();
-      const actions = view.getByTestId('profile-actions-text');
-      expect(within(actions).getByRole('button', { name: SHARE })).toBeTruthy();
+      expect(within(top).queryByRole('button', { name: 'Follow' })).toBeNull();
+      const pair = view.getByTestId('profile-actions-pair');
+      expect(StyleSheet.flatten(pair.props.style)).toMatchObject({ flexDirection: 'row' });
+      const [left, right] = pair.children as unknown as Parameters<typeof within>[0][];
+      expect(within(left!).getByRole('button', { name: SHARE })).toBeTruthy();
+      expect(within(right!).getByRole('button', { name: 'Follow' })).toBeTruthy();
+      for (const half of [left, right] as unknown as { props: { style: unknown } }[]) {
+        expect(StyleSheet.flatten(half.props.style as never)).toMatchObject({ maxWidth: '100%', paddingVertical: 4 });
+      }
       return;
     }
     const row = view.getByTestId('profile-actions-compact');
@@ -1491,9 +1495,8 @@ describe('the shape of somebody else’s profile', () => {
     const controls = view
       .getAllByText(/^(Share [Pp]rofile|Follow)$/)
       .map((node) => node.props.children);
-    // New layout (§68 C): the relationship beside the avatar, then Share under the stats,
-    // as Edit profile then Share profile on the owner's page.
-    expect(controls).toEqual(HONEY ? ['Follow', SHARE] : [SHARE, 'Follow']);
+    // Both layouts since 2026-12-31: Share on the left, the relationship on the right.
+    expect(controls).toEqual([SHARE, 'Follow']);
   });
 
   it('fills Follow in maroon while there is no relationship, a full 44pt target', async () => {
@@ -1503,7 +1506,7 @@ describe('the shape of somebody else’s profile', () => {
     const follow = view.getByRole('button', { name: 'Follow' });
     const style = StyleSheet.flatten(follow.props.style);
     expect(style.backgroundColor).toBe(theme.semantic.action);
-    const slop = follow.props.hitSlop as { top: number; bottom: number };
+    const slop = (follow.props.hitSlop ?? { top: 0, bottom: 0 }) as { top: number; bottom: number };
     expect((style.minHeight as number) + slop.top + slop.bottom).toBe(44);
   });
 
@@ -1518,11 +1521,11 @@ describe('the shape of somebody else’s profile', () => {
       view.getByRole('button', { name: 'Requested' }).props.style,
     );
     const share = StyleSheet.flatten(view.getByRole('button', { name: SHARE }).props.style);
+    expect(requested.minHeight).toBe(share.minHeight);
     if (HONEY) {
-      // A text action now: a full 44pt target of its own, beside nothing.
-      expect(share.minHeight).toBe(theme.layout.minTapTarget);
-    } else {
-      expect(requested.minHeight).toBe(share.minHeight);
+      // One footprint: Requested keeps Follow's half, in the Maroon outline beside Share's.
+      expect(requested.borderColor).toBe(theme.semantic.action);
+      expect(share.borderColor).toBe(theme.semantic.action);
     }
     expect(requested.flex).toBeUndefined();
   });
@@ -1535,7 +1538,7 @@ describe('the shape of somebody else’s profile', () => {
 
     expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
     expect(
-      view.getByTestId(HONEY ? 'profile-actions-text' : 'profile-actions-compact').children,
+      view.getByTestId(HONEY ? 'profile-actions-pair' : 'profile-actions-compact').children,
     ).toHaveLength(1);
   });
 
@@ -1727,7 +1730,9 @@ describe('the profile card, on somebody else’s profile', () => {
       // §68 C: the owner's flat identity, with nothing owner-only in it.
       expect(view.queryByTestId('profile-card')).toBeNull();
       const top = view.getByTestId('profile-identity-row');
-      expect(within(top).getByRole('button', { name: 'Follow' })).toBeTruthy();
+      expect(within(top).queryByRole('button', { name: 'Follow' })).toBeNull();
+      const pair = view.getByTestId('profile-actions-pair');
+      expect(within(pair).getByRole('button', { name: 'Follow' })).toBeTruthy();
       expect(view.queryByRole('button', { name: 'Edit profile' })).toBeNull();
     } else {
       const card = view.getByTestId('profile-card');
@@ -1783,5 +1788,73 @@ describe('a grouped watchlist post on their profile', () => {
     });
     fireEvent.press(view.getByLabelText('Enemy, 2013'));
     expect(mockPush).toHaveBeenCalledWith('/title/enemy');
+  });
+});
+
+/**
+ * **Somebody else's profile after the founder's 2026-12-31 direction**: the relationship in
+ * the action row beside Share profile, its confirmation intact, and nothing newly visible on
+ * a private account the reader may not read.
+ */
+describe('the visitor’s action row and what it protects', () => {
+  it('keeps Following, and writes nothing, when the unfollow confirmation is cancelled', async () => {
+    mockRpcResults.follow_state_with = [
+      { user_id: 'anna-id', following: 'approved', followed_by: null, blocked: false },
+    ];
+    alertSpy.mockImplementation((_title, _message, buttons) =>
+      buttons?.find((button) => button.style === 'cancel')?.onPress?.(),
+    );
+    const view = await open();
+    await waitFor(() => expect(view.getAllByText('Following')).toHaveLength(2));
+
+    await fireEvent.press(view.getByRole('button', { name: 'Following' }));
+
+    expect(alertSpy).toHaveBeenCalledWith('Unfollow Anna?', expect.any(String), [
+      expect.objectContaining({ text: 'Keep', style: 'cancel' }),
+      expect.objectContaining({ text: 'Unfollow', style: 'destructive' }),
+    ]);
+    expect(mockRpcCalls.map((call) => call.name)).not.toContain('unfollow');
+    expect(view.getByRole('button', { name: 'Following' })).toBeTruthy();
+    alertSpy.mockImplementation(() => {});
+  });
+
+  it('keeps a locked private account to its standalone Requested, revealing nothing new', async () => {
+    tableRows.public_profiles = [];
+    mockRpcResults.profile_identity = [
+      {
+        id: 'anna-id',
+        username: 'anna',
+        display_name: 'Anna',
+        avatar_path: null,
+        visibility: 'private',
+      },
+    ];
+    mockRpcResults.follow_state_with = [
+      { user_id: 'anna-id', following: 'pending', followed_by: null, blocked: false },
+    ];
+    mockRpcResults.taste_match = [{ score: 84, common_count: 12, min_common: 5 }];
+
+    const view = await open();
+
+    await waitFor(() => expect(view.getByRole('button', { name: 'Requested' })).toBeTruthy());
+    expect(view.getByText('This account is private')).toBeTruthy();
+    expect(view.queryByTestId('profile-actions-pair')).toBeNull();
+    expect(view.queryByRole('button', { name: SHARE })).toBeNull();
+    expect(view.queryByText(/Match/)).toBeNull();
+    expect(view.queryAllByRole('link')).toHaveLength(0);
+    expect(view.queryByText('Movies')).toBeNull();
+  });
+
+  it('lets the Match line wrap on the visitor header, and nowhere else', async () => {
+    mockRpcResults.taste_match = [{ score: 84, common_count: 12, min_common: 5 }];
+
+    const view = await open();
+
+    await waitFor(() => expect(view.getByText('84% Match · 12 shared')).toBeTruthy());
+    expect(view.getByText('84% Match · 12 shared').props.numberOfLines).toBe(
+      HONEY ? undefined : 1,
+    );
+    // Once on screen, whatever the header measured off-screen.
+    expect(view.getAllByLabelText('84% Match · 12 shared')).toHaveLength(1);
   });
 });

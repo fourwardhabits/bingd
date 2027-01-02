@@ -229,6 +229,8 @@ jest.mock('expo-router', () => ({
 
 jest.mock('@/features/auth', () => ({
   useCurrentProfile: () => ({ id: 'user-1', username: 'sai', display_name: 'Sai' }),
+  // The review editor's audience line reads the author's visibility through the session.
+  useAuth: () => ({ status: 'ready', profile: { id: 'user-1', username: 'sai', display_name: 'Sai' } }),
 }));
 
 // The screen fetches missing metadata on open. Not what these tests are about, and it

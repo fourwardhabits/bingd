@@ -1,11 +1,10 @@
-import { useQuery } from '@tanstack/react-query';
 import { Stack, useRouter } from 'expo-router';
 import { Alert, ScrollView, Switch, View } from 'react-native';
 
 import { useCurrentProfile } from '@/features/auth';
+import { useProfileVisibility } from '@/features/profile/use-profile-visibility';
 import { useMyBlocks, useSocialWrites } from '@/features/profile/use-social';
 import { useAccountWrites } from '@/features/settings/use-account';
-import { supabase } from '@/lib/supabase';
 import { EmptyState, Screen, SectionHeader, Text, UserRow } from '@/ui/components';
 import { createThemedStyles, useTheme } from '@/ui/tokens';
 
@@ -53,19 +52,11 @@ export default function PrivacyScreen() {
    * The session's copy is refreshed on sign-in and by its own invalidation, and this
    * switch has to reflect the row it is about to write. A control showing the wrong
    * state for a second is the one thing a privacy switch may not do.
+   *
+   * The read itself is `useProfileVisibility`, shared with the review editor's audience line
+   * so the two draw one answer from one key (2026-12-31). Its behaviour here is unchanged.
    */
-  const visibility = useQuery({
-    queryKey: ['profile', profile.id, 'visibility'],
-    queryFn: async (): Promise<'public' | 'private'> => {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('visibility')
-        .eq('id', profile.id)
-        .single();
-      if (error) throw error;
-      return data.visibility as 'public' | 'private';
-    },
-  });
+  const visibility = useProfileVisibility(profile.id);
 
   /**
    * Only ever a value that has been read.

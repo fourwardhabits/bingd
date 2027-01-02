@@ -1,5 +1,12 @@
-import { fireEvent, waitFor } from '@testing-library/react-native';
-import { StyleSheet, type ViewStyle } from 'react-native';
+import { act, fireEvent, waitFor, within } from '@testing-library/react-native';
+import { Alert, StyleSheet, useWindowDimensions, View, type ViewStyle } from 'react-native';
+
+import {
+  clearFollowerOverrides,
+  followerWritesInFlight,
+} from '@/features/notifications/follower-override-session';
+import { FollowControl } from '@/features/profile/FollowControl';
+import { useRelationships } from '@/features/profile/use-social';
 
 import { renderWithProviders } from '@/test-utils/render';
 import { theme } from '@/ui/tokens';
@@ -24,6 +31,22 @@ import NotificationsScreen, { NOTIFICATIONS_HEADER } from '../../../app/settings
  *   - The timestamp was an absolute date, which makes the reader do the subtraction.
  */
 
+/**
+ * The window, so the follower control's placement can be asserted at a phone width and a
+ * text scale. 390pt at the default scale unless a test says otherwise.
+ */
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions');
+const mockWindow = (width: number, fontScale: number) =>
+  (useWindowDimensions as unknown as jest.Mock).mockReturnValue({
+    width,
+    height: 844,
+    scale: 3,
+    fontScale,
+  });
+
+/** Every RPC the screen called, by name, so a test can say one was never sent. */
+const mockRpcNames: string[] = [];
+
 const mockNotifications: Record<string, unknown>[] = [];
 /**
  * The `comments` rows the inbox reads to tell a reply from a remark (`useCommentShapes`):
@@ -34,7 +57,10 @@ const mockCommentTable: { id: string; parent_id: string | null; author_id: strin
 
 jest.mock('@/lib/supabase', () => ({
   supabase: {
-    rpc: (name: string) => {
+    rpc: (name: string, args: Record<string, unknown> = {}) => {
+      mockRpcNames.push(name);
+      const social = mockSocialRpc(name, args);
+      if (social) return social;
       if (name === 'watchlist_social_post') return Promise.resolve({ data: '11111111-1111-4111-8111-111111111111', error: null });
       if (name === 'my_notifications') {
         return Promise.resolve({ data: mockNotifications, error: null });
@@ -110,9 +136,12 @@ jest.mock('react-native-safe-area-context', () => {
   };
 });
 
+/** Who is signed in. A test may switch it to check nothing crosses from one account to the next. */
+let mockViewerId = 'me';
+
 jest.mock('@/features/auth', () => ({
   useCurrentProfile: () => ({
-    id: 'me',
+    id: mockViewerId,
     username: 'sai',
     display_name: 'Sai',
     avatar_path: null,
@@ -120,31 +149,132 @@ jest.mock('@/features/auth', () => ({
   }),
 }));
 
-/** Empty by default, which is the state that offers Follow back. */
-const mockRelationships = new Map<string, { following: string | null }>();
+/**
+ * The reader's outgoing edges, as the server holds them: actor id → edge. Empty by default,
+ * which is "no edge to anybody" — the state that offers Follow on a follower row.
+ */
+const mockRelationships = new Map<string, { following: string | null; blocked?: boolean }>();
 /** The ids the screen actually asked about, most recent call last. */
 const mockAskedAbout: string[][] = [];
 
 /**
- * **Answers only for the ids it was asked about**, which is the whole point.
- *
- * A mock that returned the map wholesale would satisfy a screen that never asked, and
- * that is precisely the defect independent review found: `invite_welcome` reached
- * `canFollowBack` without reaching the list of actors whose state gets fetched, so the
- * real screen saw `undefined` and offered Follow to somebody already followed. A test
- * has to be able to fail that way or it is not testing it.
+ * How the next `follow_state_with` call answers. A queue so a test can make exactly the
+ * second read fail, or hold one open, and the default is the server's real answer.
  */
-jest.mock('@/features/profile/use-social', () => ({
-  useRelationships: (ids: string[]) => {
+type ReadOutcome = 'answer' | 'fail' | 'hang';
+const mockReadOutcomes: ReadOutcome[] = [];
+/** Reads held open by `hang`, released by the test with the server's answer at that time. */
+const mockHeldReads: (() => void)[] = [];
+/** How the next `follow` call answers; the default commits an approved edge. */
+type FollowOutcome =
+  | { kind: 'ok'; state: 'approved' | 'pending' }
+  | { kind: 'refused' }
+  /** Committed on the server, and the reply never arrived. */
+  | { kind: 'lost' }
+  /** Never reached the server, and the client cannot tell this from `lost`. */
+  | { kind: 'dropped' }
+  /** Committed, and answered as a replay of an earlier attempt: no state in the body. */
+  | { kind: 'replayed' }
+  /** Held open until the test releases it; committed unless `reply` says it ends otherwise. */
+  | { kind: 'hang'; reply?: 'dropped' | 'refused' };
+const mockFollowOutcomes: FollowOutcome[] = [];
+const mockHeldFollows: (() => void)[] = [];
+/** Every social write the screen sent, in order: the double-tap and no-write assertions. */
+const mockWrites: { name: string; args: Record<string, unknown> }[] = [];
+
+/**
+ * **`follow_state_with` answers for exactly the ids it was asked about**, one row each,
+ * with `following: null` where there is no edge — which is the function's own contract
+ * (`unnest(p_user_ids)` in 20260817000200).
+ *
+ * A mock that returned the map wholesale would satisfy a screen that never asked, and that
+ * is precisely the defect independent review found: `invite_welcome` reached the follow
+ * gate without reaching the list of actors whose state gets fetched, so the real screen
+ * saw `undefined` and offered Follow to somebody already followed. A test has to be able
+ * to fail that way or it is not testing it — and since an absent entry now reads as "not
+ * asked yet" rather than "no edge", a screen that forgot to ask draws no offer at all.
+ */
+const mockAnswerRead = (ids: string[]) => ({
+  data: ids.map((id) => ({
+    user_id: id,
+    following: mockRelationships.get(id)?.following ?? null,
+    followed_by: null,
+    blocked: mockRelationships.get(id)?.blocked ?? false,
+  })),
+  error: null,
+});
+
+const mockSocialRpc = (name: string, args: Record<string, unknown>) => {
+  if (name === 'follow_state_with') {
+    const ids = args.p_user_ids as string[];
     mockAskedAbout.push(ids);
-    const answered = new Map<string, { following: string | null }>();
-    for (const id of ids) {
-      const known = mockRelationships.get(id);
-      if (known) answered.set(id, known);
+    const outcome = mockReadOutcomes.shift() ?? 'answer';
+    if (outcome === 'fail') {
+      // No SQLSTATE at all: what `postgrest-js` reports for a dropped connection.
+      return Promise.resolve({ data: null, error: { code: '', message: 'Network request failed' } });
     }
-    return { data: answered };
-  },
-  useSocialWrites: () => ({ follow: jest.fn(), respondToRequest: jest.fn(), busy: false }),
+    if (outcome === 'hang') {
+      return new Promise((resolve) => mockHeldReads.push(() => resolve(mockAnswerRead(ids))));
+    }
+    return Promise.resolve(mockAnswerRead(ids));
+  }
+  if (name === 'follow') {
+    mockWrites.push({ name, args });
+    const id = args.p_followee_id as string;
+    const outcome = mockFollowOutcomes.shift() ?? { kind: 'ok', state: 'approved' };
+    const commit = (state: 'approved' | 'pending') => {
+      mockRelationships.set(id, { following: state });
+      return { data: { status: 'ok', state }, error: null };
+    };
+    if (outcome.kind === 'refused') {
+      return Promise.resolve({ data: null, error: { code: '53400', message: 'Too many follows' } });
+    }
+    if (outcome.kind === 'lost') {
+      // Committed on the server, and the reply never arrived.
+      commit('approved');
+      return Promise.resolve({ data: null, error: { code: '', message: 'Network request failed' } });
+    }
+    if (outcome.kind === 'dropped') {
+      return Promise.resolve({ data: null, error: { code: '', message: 'Network request failed' } });
+    }
+    if (outcome.kind === 'replayed') {
+      commit('approved');
+      return Promise.resolve({ data: { status: 'already_applied' }, error: null });
+    }
+    if (outcome.kind === 'hang') {
+      return new Promise((resolve) =>
+        mockHeldFollows.push(() =>
+          resolve(
+            outcome.reply === 'dropped'
+              ? { data: null, error: { code: '', message: 'Network request failed' } }
+              : outcome.reply === 'refused'
+                ? { data: null, error: { code: '53400', message: 'Too many follows' } }
+                : commit('approved'),
+          ),
+        ),
+      );
+    }
+    return Promise.resolve(commit(outcome.state));
+  }
+  if (name === 'unfollow') {
+    mockWrites.push({ name, args });
+    mockRelationships.delete(args.p_followee_id as string);
+    return Promise.resolve({ data: { status: 'ok' }, error: null });
+  }
+  if (name === 'respond_follow_request') {
+    mockWrites.push({ name, args });
+    return Promise.resolve({ data: { status: 'ok' }, error: null });
+  }
+  return null;
+};
+
+// The real `useSocialWrites` mints an operation id per intent and, after a follow, nudges
+// push delivery and may offer the permission primer. None of that is what this file is
+// about, and none of it has a native module under Jest.
+jest.mock('expo-crypto', () => ({ randomUUID: () => 'operation-id' }));
+jest.mock('@/features/notifications/push', () => ({ nudgePushDelivery: jest.fn() }));
+jest.mock('@/features/notifications/push-permission', () => ({
+  offerPushPermission: jest.fn(() => Promise.resolve()),
 }));
 
 const follow = (overrides: Record<string, unknown> = {}) => ({
@@ -173,11 +303,21 @@ beforeEach(() => {
   mockNotifications.push(follow());
   mockRelationships.clear();
   mockAskedAbout.length = 0;
+  mockReadOutcomes.length = 0;
+  mockHeldReads.length = 0;
+  mockFollowOutcomes.length = 0;
+  mockHeldFollows.length = 0;
+  mockWrites.length = 0;
+  mockRpcNames.length = 0;
+  mockViewerId = 'me';
+  mockWindow(390, 1);
+  // Held for the signed-in session, past any one screen: each test is a fresh session.
+  clearFollowerOverrides();
 });
 
 const open = async () => {
   const view = await renderWithProviders(<NotificationsScreen />);
-  await waitFor(() => expect(view.getByText(/started following you/)).toBeTruthy());
+  await waitFor(() => expect(view.getAllByText(/started following you/).length).toBeGreaterThan(0));
   return view;
 };
 
@@ -257,44 +397,1024 @@ describe('a follow notification', () => {
 
     expect(view.getByText('2d ago')).toBeTruthy();
   });
+});
 
-  /**
-   * The alignment defect, asserted as arithmetic rather than by eye: the control has to
-   * begin where the sentence above it begins, which is the gutter plus the avatar plus
-   * the row's own gap.
-   */
-  it('lines Follow back up with the text rather than the screen edge', async () => {
+/**
+ * **"Started following you" keeps a control that says where the reader stands**
+ * (founder, 2026-12-31).
+ *
+ * It used to offer Follow back and then vanish once the reader followed — asserted here,
+ * until this change, as "withdraws Follow back once the reader already follows them". The
+ * founder's screenshot was that bare row, read as the app having lost track. The incoming
+ * notification cannot say whether the reader follows the actor; the reader's outgoing
+ * edge from `follow_state_with` can, so the row now always states it.
+ */
+describe('the follower row’s control', () => {
+  const rowLabel = /Ada started following you/;
+  const followButton = (view: Awaited<ReturnType<typeof open>>) =>
+    view.findByRole('button', { name: 'Follow' });
+  const followWrites = () => mockWrites.filter((write) => write.name === 'follow');
+
+  it('offers Follow, filled Maroon, once the read says there is no edge', async () => {
     const view = await open();
 
-    const button = view.getByRole('button', { name: 'Follow back' });
-    const container = StyleSheet.flatten(button.parent?.props?.style);
-    expect(container.paddingLeft).toBe(
-      theme.layout.gutter + theme.layout.avatar.sm + theme.space[3],
-    );
-    // A row, so the button is as wide as its label and not as wide as the screen.
-    expect(container.flexDirection).toBe('row');
+    const button = await followButton(view);
+    expect(StyleSheet.flatten(button.props.style).backgroundColor).toBe(theme.semantic.action);
+    expect(button.props.accessibilityHint).toBe('Follow Ada');
+    // The old offer's wording is gone from this row.
+    expect(view.queryByRole('button', { name: 'Follow back' })).toBeNull();
   });
 
-  it('draws Follow back at the compact size, with slop for the target', async () => {
-    const view = await open();
-
-    const button = view.getByRole('button', { name: 'Follow back' });
-    const style = StyleSheet.flatten(button.props.style);
-    expect(style.minHeight).toBeLessThan(theme.layout.buttonMinHeight);
-    expect(button.props.hitSlop).toBe(theme.space[2]);
-  });
-
-  /**
-   * Not a stale actionable control: once the reader follows back, the relationship
-   * exists and a button offering to create it can only mislead.
-   */
-  it('withdraws Follow back once the reader already follows them', async () => {
+  it('says Following, in the Maroon outline, when the reader already follows them', async () => {
     mockRelationships.set('them', { following: 'approved' });
     const view = await open();
 
-    expect(view.queryByRole('button', { name: 'Follow back' })).toBeNull();
-    // The notification itself stays; it is the offer that goes.
+    const button = await view.findByRole('button', { name: 'Following' });
+    const style = StyleSheet.flatten(button.props.style);
+    expect(style.borderColor).toBe(theme.semantic.action);
+    expect(style.borderWidth).toBe(2);
+    expect(style.backgroundColor).not.toBe(theme.semantic.action);
+    expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+    // The notification itself stays, and so does the control.
     expect(view.getByText(/started following you/)).toBeTruthy();
+  });
+
+  it('says Requested while the reader’s request to a private account is pending', async () => {
+    mockRelationships.set('them', { following: 'pending' });
+    const view = await open();
+
+    const button = await view.findByRole('button', { name: 'Requested' });
+    expect(StyleSheet.flatten(button.props.style).borderColor).toBe(theme.semantic.action);
+    expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+  });
+
+  it('never flashes Follow before the read has answered', async () => {
+    mockRelationships.set('them', { following: 'approved' });
+    mockReadOutcomes.push('hang');
+    const view = await open();
+
+    expect(
+      view.getByTestId('follower-status-checking', { includeHiddenElements: true }),
+    ).toBeTruthy();
+    expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+    expect(view.queryByRole('button', { name: 'Following' })).toBeNull();
+
+    await act(async () => mockHeldReads.shift()?.());
+    expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+    expect(view.queryByTestId('follower-status-checking', { includeHiddenElements: true })).toBeNull();
+  });
+
+  it('turns Follow into Following in place, with one write and no navigation', async () => {
+    const view = await open();
+
+    await act(async () => fireEvent.press(await followButton(view)));
+
+    expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+    expect(followWrites()).toHaveLength(1);
+    expect(followWrites()[0]?.args).toMatchObject({ p_followee_id: 'them' });
+    expect(mockPush).not.toHaveBeenCalled();
+    // Following is not a reason to call the row read: only seeing or opening it does that.
+    expect(view.getByLabelText(/^Unread\. Ada started following you/)).toBeTruthy();
+    expect(mockRpcNames).not.toContain('read_inbox_rows');
+  });
+
+  it('turns Follow into Requested when the account is private', async () => {
+    mockFollowOutcomes.push({ kind: 'ok', state: 'pending' });
+    const view = await open();
+
+    await act(async () => fireEvent.press(await followButton(view)));
+
+    expect(await view.findByRole('button', { name: 'Requested' })).toBeTruthy();
+    expect(view.queryByRole('button', { name: 'Following' })).toBeNull();
+  });
+
+  it('refuses a second tap while the first follow is saving', async () => {
+    mockFollowOutcomes.push({ kind: 'hang' });
+    const view = await open();
+    const button = await followButton(view);
+
+    await act(async () => {
+      fireEvent.press(button);
+      fireEvent.press(button);
+    });
+    expect(followWrites()).toHaveLength(1);
+    const saving = view.getByRole('button', { name: 'Follow' });
+    expect(saving.props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+    fireEvent.press(saving);
+    expect(followWrites()).toHaveLength(1);
+
+    await act(async () => mockHeldFollows.shift()?.());
+    expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+    expect(followWrites()).toHaveLength(1);
+  });
+
+  it('keeps Following when every read after a successful follow fails', async () => {
+    const view = await open();
+    const button = await followButton(view);
+    // Each read after the write — the reconcile inside the write and the screen's own.
+    mockReadOutcomes.push('fail', 'fail', 'fail', 'fail');
+
+    await act(async () => fireEvent.press(button));
+
+    expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+    expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('says so when a follow is refused, and offers Follow again only afterwards', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockFollowOutcomes.push({ kind: 'refused' });
+    const view = await open();
+
+    await act(async () => fireEvent.press(await followButton(view)));
+
+    await waitFor(() => expect(alert).toHaveBeenCalledWith('Could not follow', expect.any(String)));
+    const again = await followButton(view);
+    await waitFor(() => expect(again.props.accessibilityState?.disabled).toBe(false));
+    expect(view.queryByRole('button', { name: 'Following' })).toBeNull();
+    alert.mockRestore();
+  });
+
+  it('reconciles a follow whose reply was lost, and does not call it a failure', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockFollowOutcomes.push({ kind: 'lost' });
+    const view = await open();
+
+    await act(async () => fireEvent.press(await followButton(view)));
+
+    // The write committed; the read after it is what the row draws.
+    expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+    expect(alert).not.toHaveBeenCalled();
+    alert.mockRestore();
+  });
+
+  /**
+   * **A follow whose outcome is unknown is neither offered again nor claimed** (2026-12-31
+   * review). The four cases the review reproduced, through the real hooks and a real query
+   * client: TanStack keeps the last good answer through a failed refetch, and that answer
+   * predates the write, so only a read sent after it may settle the row.
+   */
+  describe('when the outcome of a follow is not known', () => {
+    const unconfirmedCaption = (view: Awaited<ReturnType<typeof open>>) =>
+      view.queryByTestId('follower-unconfirmed');
+
+    it('stays unconfirmed when the reply is lost and the read after it fails too', async () => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      mockFollowOutcomes.push({ kind: 'lost' });
+      const view = await open();
+      const button = await followButton(view);
+      // The reconcile inside the write, and the screen's own read after it.
+      mockReadOutcomes.push('fail', 'fail');
+
+      await act(async () => fireEvent.press(button));
+
+      const retry = await view.findByRole('button', { name: 'Retry' });
+      expect(retry.props.accessibilityHint).toBe('Checks whether your follow of Ada went through');
+      expect(unconfirmedCaption(view)).toHaveTextContent('Couldn’t confirm your follow');
+      expect(view.getByLabelText(/Ada started following you\. Couldn’t confirm your follow$/)).toBeTruthy();
+      // Neither outcome is claimed, and no second write can be started.
+      expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+      expect(view.queryByRole('button', { name: 'Following' })).toBeNull();
+      expect(alert).not.toHaveBeenCalled();
+      // Ada's row still has an older answer, so this is not a failed batch.
+      expect(view.queryByTestId('follow-status-notice')).toBeNull();
+
+      const reads = mockAskedAbout.length;
+      await act(async () => fireEvent.press(retry));
+
+      // Retry is a read, and the read is what settles it: the write had landed.
+      expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+      expect(mockAskedAbout.length).toBe(reads + 1);
+      expect(followWrites()).toHaveLength(1);
+      expect(unconfirmedCaption(view)).toBeNull();
+      expect(alert).not.toHaveBeenCalled();
+      alert.mockRestore();
+    });
+
+    it('offers Follow again only once a fresh read shows the follow did not land', async () => {
+      mockFollowOutcomes.push({ kind: 'dropped' });
+      const view = await open();
+      const button = await followButton(view);
+      mockReadOutcomes.push('fail', 'fail');
+
+      await act(async () => fireEvent.press(button));
+      const retry = await view.findByRole('button', { name: 'Retry' });
+      expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+
+      await act(async () => fireEvent.press(retry));
+
+      const again = await followButton(view);
+      await waitFor(() => expect(again.props.accessibilityState?.disabled).toBe(false));
+      expect(unconfirmedCaption(view)).toBeNull();
+      expect(followWrites()).toHaveLength(1);
+    });
+
+    it('says Could not follow once the read after a lost reply proves nothing landed', async () => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      mockFollowOutcomes.push({ kind: 'dropped' });
+      const view = await open();
+
+      await act(async () => fireEvent.press(await followButton(view)));
+
+      await waitFor(() => expect(alert).toHaveBeenCalledWith('Could not follow', expect.any(String)));
+      const again = await followButton(view);
+      await waitFor(() => expect(again.props.accessibilityState?.disabled).toBe(false));
+      expect(view.queryByRole('button', { name: 'Retry' })).toBeNull();
+      alert.mockRestore();
+    });
+
+    it('does not trust a replayed follow that names no state until a read says which', async () => {
+      mockFollowOutcomes.push({ kind: 'replayed' });
+      const view = await open();
+      const button = await followButton(view);
+      mockReadOutcomes.push('fail', 'fail');
+
+      await act(async () => fireEvent.press(button));
+
+      // Still drawn as Follow before this review: an `already_applied` with no state.
+      const retry = await view.findByRole('button', { name: 'Retry' });
+      expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+      expect(view.queryByRole('button', { name: 'Following' })).toBeNull();
+
+      await act(async () => fireEvent.press(retry));
+      expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+      expect(followWrites()).toHaveLength(1);
+    });
+
+    it('settles a replayed follow straight away when the read after it answers', async () => {
+      mockFollowOutcomes.push({ kind: 'replayed' });
+      const view = await open();
+
+      await act(async () => fireEvent.press(await followButton(view)));
+
+      expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+      expect(view.queryByRole('button', { name: 'Retry' })).toBeNull();
+    });
+
+    /**
+     * **Closing the inbox is not an answer** (2026-12-31 review, GPT §2). The relationship
+     * cache outlives the screen, so a reopened inbox draws the read from before the write —
+     * no edge — and an override kept only by the screen would be gone with it, offering
+     * Follow again over a follow that may have landed.
+     *
+     * The client here keeps reads the way the app's does (`createQueryClient`: a minute
+     * fresh, five minutes kept), rather than the test default of dropping them on unmount,
+     * which would hide exactly this.
+     */
+    describe('across closing and reopening the inbox', () => {
+      const Inbox = ({ shown }: { shown: boolean }) => (shown ? <NotificationsScreen /> : null);
+      const openReopenable = async () => {
+        const view = await renderWithProviders(<Inbox shown={false} />);
+        view.client.setDefaultOptions({ queries: { retry: false, staleTime: 60_000 } });
+        await view.rerender(<Inbox shown />);
+        await waitFor(() => expect(view.getAllByText(/started following you/).length).toBeGreaterThan(0));
+        const close = () => view.rerender(<Inbox shown={false} />);
+        const reopen = async () => {
+          await view.rerender(<Inbox shown />);
+          await waitFor(() => expect(view.getAllByText(/started following you/).length).toBeGreaterThan(0));
+        };
+        return { view, close, reopen };
+      };
+
+      it('keeps an unconfirmed follow, and its read-only Retry, after the inbox is reopened', async () => {
+        const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+        mockFollowOutcomes.push({ kind: 'lost' });
+        const { view, close, reopen } = await openReopenable();
+        const button = await followButton(view);
+        mockReadOutcomes.push('fail', 'fail');
+        await act(async () => fireEvent.press(button));
+        await view.findByRole('button', { name: 'Retry' });
+
+        await close();
+        expect(view.queryByText(/started following you/)).toBeNull();
+        // Whatever the reopened screen reads first fails too, if it reads at all.
+        mockReadOutcomes.push('fail');
+        await reopen();
+
+        // The cached answer predates the write; it is not allowed to offer Follow again — not
+        // on the first frame, nor once the reopened screen's own read, if any, has failed.
+        expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+        await waitFor(() =>
+          expect(view.getByRole('button', { name: 'Retry' }).props.accessibilityHint).toBe(
+            'Checks whether your follow of Ada went through',
+          ),
+        );
+        const retry = view.getByRole('button', { name: 'Retry' });
+        expect(unconfirmedCaption(view)).toHaveTextContent('Couldn’t confirm your follow');
+        expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+        expect(view.queryByRole('button', { name: 'Following' })).toBeNull();
+        expect(followWrites()).toHaveLength(1);
+
+        mockReadOutcomes.length = 0;
+        const reads = mockAskedAbout.length;
+        await act(async () => fireEvent.press(retry));
+
+        // Still a read and never a write, and the read sent after the write settles it.
+        expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+        expect(mockAskedAbout.length).toBe(reads + 1);
+        expect(followWrites()).toHaveLength(1);
+        expect(unconfirmedCaption(view)).toBeNull();
+
+        // Settled for good: the next reopening draws the answer, with nothing held over.
+        await close();
+        await reopen();
+        expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+        expect(unconfirmedCaption(view)).toBeNull();
+        expect(followWrites()).toHaveLength(1);
+        expect(alert).not.toHaveBeenCalled();
+        alert.mockRestore();
+        view.client.clear();
+      });
+
+      /**
+       * GPT, follow-up review: the write was held only by the screen that sent it, and the
+       * override only exists once the write is answered — so in between, a reopened inbox
+       * drew the cached read from before the write and offered Follow, and a second write.
+       */
+      it('holds a follow still on its way after the inbox is reopened, with no second write', async () => {
+        mockFollowOutcomes.push({ kind: 'hang' });
+        const { view, close, reopen } = await openReopenable();
+        await act(async () => fireEvent.press(await followButton(view)));
+        expect(followWrites()).toHaveLength(1);
+        expect(mockHeldFollows).toHaveLength(1);
+
+        await close();
+        await reopen();
+
+        const saving = view.getByRole('button', { name: 'Follow' });
+        expect(saving.props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+        await act(async () => fireEvent.press(saving));
+        expect(followWrites()).toHaveLength(1);
+
+        // Answered after the screen that sent it has gone: the reopened one draws it.
+        await act(async () => mockHeldFollows.shift()?.());
+        expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+        expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+        expect(followWrites()).toHaveLength(1);
+        view.client.clear();
+      });
+    });
+  });
+
+  /**
+   * **One notice for a failed batch, not a Retry on every row** (2026-12-31 review,
+   * screenshot 13). Rows with an answer keep it; rows without one draw no control.
+   */
+  describe('when the relationship read fails', () => {
+    const others = () =>
+      mockNotifications.push(
+        follow({ id: 'n2', actor_id: 'grace', actor_username: 'grace', actor_display_name: 'Grace' }),
+        follow({ id: 'n3', actor_id: 'mo', actor_username: 'mo', actor_display_name: 'Mo' }),
+      );
+
+    it('shows one notice above the list, and its Retry reads exactly once', async () => {
+      others();
+      mockReadOutcomes.push('fail');
+      const view = await open();
+
+      const notice = await view.findByTestId('follow-status-notice');
+      expect(notice).toHaveTextContent('Couldn’t load follow status. Retry');
+      expect(notice.props.accessibilityLabel).toBe('Couldn’t load follow status. Retry');
+      expect(view.getAllByTestId('follow-status-notice')).toHaveLength(1);
+      // No row carries a Retry of its own, or an offer drawn from no answer.
+      expect(view.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+      // Above the rows it is about.
+      type Node = typeof notice;
+      const all: Node[] = [];
+      const walk = (node: Node) => {
+        all.push(node);
+        for (const child of node.children) if (typeof child !== 'string') walk(child);
+      };
+      walk(view.root!);
+      expect(all.indexOf(notice)).toBeGreaterThanOrEqual(0);
+      expect(all.indexOf(notice)).toBeLessThan(all.indexOf(view.getAllByTestId('notification-entry')[0]!));
+
+      const reads = mockAskedAbout.length;
+      mockReadOutcomes.push('hang');
+      await act(async () => {
+        fireEvent.press(notice);
+        fireEvent.press(notice);
+      });
+      expect(mockAskedAbout.length).toBe(reads + 1);
+      expect(view.getByTestId('follow-status-notice').props.accessibilityState).toMatchObject({
+        disabled: true,
+      });
+
+      await act(async () => mockHeldReads.shift()?.());
+      expect(await view.findAllByRole('button', { name: 'Follow' })).toHaveLength(3);
+      expect(view.queryByTestId('follow-status-notice')).toBeNull();
+      expect(mockAskedAbout.length).toBe(reads + 1);
+      expect(mockWrites).toHaveLength(0);
+    });
+
+    it('keeps confirmed states drawn when only a newly arrived row has no answer', async () => {
+      mockRelationships.set('them', { following: 'approved' });
+      const view = await open();
+      expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+
+      mockNotifications.push(
+        follow({ id: 'n2', actor_id: 'grace', actor_username: 'grace', actor_display_name: 'Grace' }),
+      );
+      mockReadOutcomes.push('fail');
+      await act(async () => view.client.invalidateQueries({ queryKey: ['notifications'] }));
+
+      expect(await view.findByTestId('follow-status-notice')).toBeTruthy();
+      expect(view.getByText(/Grace/)).toBeTruthy();
+      expect(view.getByRole('button', { name: 'Following' })).toBeTruthy();
+      expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+      expect(view.queryByRole('button', { name: 'Retry' })).toBeNull();
+
+      await act(async () => fireEvent.press(view.getByTestId('follow-status-notice')));
+      expect(await followButton(view)).toBeTruthy();
+      expect(view.getByRole('button', { name: 'Following' })).toBeTruthy();
+    });
+
+    it('lets an unconfirmed follow share the notice’s Retry rather than add its own', async () => {
+      others();
+      mockFollowOutcomes.push({ kind: 'lost' });
+      const view = await open();
+      const [ada] = await view.findAllByRole('button', { name: 'Follow' });
+      mockReadOutcomes.push('fail', 'fail');
+      await act(async () => fireEvent.press(ada!));
+      await view.findByRole('button', { name: 'Retry' });
+
+      // A newly arrived row with no answer turns it into a failed batch.
+      mockNotifications.push(
+        follow({ id: 'n4', actor_id: 'zed', actor_username: 'zed', actor_display_name: 'Zed' }),
+      );
+      mockReadOutcomes.push('fail');
+      await act(async () => view.client.invalidateQueries({ queryKey: ['notifications'] }));
+
+      expect(await view.findByTestId('follow-status-notice')).toBeTruthy();
+      expect(view.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(view.getByTestId('follower-unconfirmed')).toBeTruthy();
+
+      await act(async () => fireEvent.press(view.getByTestId('follow-status-notice')));
+      await waitFor(() => expect(view.getAllByRole('button', { name: 'Following' })).toHaveLength(1));
+      expect(view.queryByTestId('follower-unconfirmed')).toBeNull();
+      expect(followWrites()).toHaveLength(1);
+    });
+  });
+
+  /**
+   * **Nothing crosses from one account to the next** (2026-12-31 review). The same people
+   * can follow both accounts; one account's answers and just-landed follows are not the
+   * other's, as a placeholder or as an override.
+   */
+  it('keeps one account’s follows and answers away from the next, for the same people', async () => {
+    const view = await open();
+    await act(async () => fireEvent.press(await followButton(view)));
+    expect(await view.findByRole('button', { name: 'Following' })).toBeTruthy();
+
+    // Another account, which the same person follows and which does not follow them.
+    mockViewerId = 'other';
+    mockRelationships.clear();
+    mockReadOutcomes.push('hang');
+    await view.rerender(<NotificationsScreen />);
+    await waitFor(() => expect(mockHeldReads.length).toBe(1));
+
+    expect(view.getByText(/Ada started following you/)).toBeTruthy();
+    expect(view.queryByRole('button', { name: 'Following' })).toBeNull();
+    expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+    expect(view.getByTestId('follower-status-checking', { includeHiddenElements: true })).toBeTruthy();
+
+    await act(async () => mockHeldReads.shift()?.());
+    expect(await followButton(view)).toBeTruthy();
+    expect(view.queryByRole('button', { name: 'Following' })).toBeNull();
+  });
+
+  /**
+   * GPT, follow-up review: a write answered after the account changed used to create the
+   * session store for its own, old account when none was held yet. The next account's
+   * overrides were then discarded as another viewer's, and its unconfirmed follow offered
+   * Follow again.
+   */
+  it('keeps a late answer for the previous account from taking the next account’s store', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockFollowOutcomes.push({ kind: 'hang' });
+    const view = await open();
+    await act(async () => fireEvent.press(await followButton(view)));
+    expect(mockHeldFollows).toHaveLength(1);
+
+    mockViewerId = 'other';
+    await view.rerender(<NotificationsScreen />);
+    await followButton(view);
+
+    // The first account's follow is answered now, and every read after it fails, so the
+    // next account's answer stays as it was.
+    mockReadOutcomes.push('fail', 'fail', 'fail', 'fail');
+    await act(async () => mockHeldFollows.shift()?.());
+    const offer = await followButton(view);
+    await waitFor(() => expect(offer.props.accessibilityState?.disabled).toBe(false));
+
+    // This account's own follow, whose reply is lost and whose reads fail.
+    mockFollowOutcomes.push({ kind: 'lost' });
+    mockReadOutcomes.length = 0;
+    mockReadOutcomes.push('fail', 'fail', 'fail', 'fail');
+    await act(async () => fireEvent.press(offer));
+    expect(followWrites()).toHaveLength(2);
+
+    expect(await view.findByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
+    expect(followWrites()).toHaveLength(2);
+    expect(followWrites()[1]?.args).toMatchObject({ p_followee_id: 'them' });
+    alert.mockRestore();
+  });
+
+  /**
+   * **A follow answered after a sign-out says and reads nothing** (2026-12-31 review). The
+   * inbox that sent it has gone, but its queries' `refetch` has not: TanStack rebuilds a
+   * cleared query from the observer's own options, so a read sent by the old handler went
+   * out as the account now signed in and was cached under the previous account's key — and a
+   * lost reply's read then "settled" with the next account's edges and alerted it.
+   *
+   * The app's cache lifetimes (`createQueryClient`), so a rebuilt query would still be found.
+   */
+  it.each([
+    ['confirmed', undefined],
+    ['lost', 'dropped'],
+    ['refused', 'refused'],
+  ] as const)('ignores a %s reply that arrives after a sign-out and another sign-in', async (_, reply) => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const Inbox = ({ shown }: { shown: boolean }) => (shown ? <NotificationsScreen /> : null);
+    const view = await renderWithProviders(<Inbox shown={false} />);
+    view.client.setDefaultOptions({ queries: { retry: false, staleTime: 60_000, gcTime: 300_000 } });
+    const shownRows = () =>
+      waitFor(() => expect(view.getAllByText(/started following you/).length).toBeGreaterThan(0));
+    await view.rerender(<Inbox shown />);
+    await shownRows();
+
+    // Account A follows, and the reply is held.
+    mockFollowOutcomes.push({ kind: 'hang', reply });
+    await act(async () => fireEvent.press(await followButton(view)));
+    expect(mockHeldFollows).toHaveLength(1);
+
+    // A signs out, as `session.tsx` does it, and the inbox goes with the session.
+    await view.rerender(<Inbox shown={false} />);
+    view.client.clear();
+    clearFollowerOverrides();
+
+    // B signs in: the same person follows B, and the server now answers as B.
+    mockViewerId = 'other';
+    mockNotifications.length = 0;
+    mockNotifications.push(follow({ id: 'other-n1' }));
+    await view.rerender(<Inbox shown />);
+    await shownRows();
+    await followButton(view);
+
+    // A's reply arrives now.
+    await act(async () => mockHeldFollows.shift()?.());
+    await waitFor(() => expect(followerWritesInFlight().size).toBe(0));
+
+    // Nothing of B's was cached under A's keys, and A's outcome was never said to B.
+    const cache = view.client.getQueryCache();
+    expect(cache.findAll({ queryKey: ['notifications', 'me'] })).toHaveLength(0);
+    expect(cache.findAll({ queryKey: ['relationships', 'me'] })).toHaveLength(0);
+    expect(alert).not.toHaveBeenCalled();
+    // B's own inbox is untouched, with its own Follow free to press.
+    expect(cache.findAll({ queryKey: ['relationships', 'other'] }).length).toBeGreaterThan(0);
+    const offer = await followButton(view);
+    await waitFor(() => expect(offer.props.accessibilityState?.disabled).toBe(false));
+    expect(followWrites()).toHaveLength(1);
+    alert.mockRestore();
+    view.client.clear();
+  });
+
+  it('opens the profile from Following and Requested, and writes nothing', async () => {
+    mockRelationships.set('them', { following: 'approved' });
+    mockRelationships.set('grace', { following: 'pending' });
+    mockNotifications.push(
+      follow({ id: 'n2', actor_id: 'grace', actor_username: 'grace', actor_display_name: 'Grace' }),
+    );
+    const view = await open();
+
+    const following = await view.findByRole('button', { name: 'Following' });
+    expect(following.props.accessibilityHint).toBe('Opens their profile');
+    await act(async () => fireEvent.press(following));
+    expect(mockPush).toHaveBeenLastCalledWith('/u/ada');
+
+    await act(async () => fireEvent.press(view.getByRole('button', { name: 'Requested' })));
+    expect(mockPush).toHaveBeenLastCalledWith('/u/grace');
+    expect(mockWrites).toHaveLength(0);
+  });
+
+  it('keeps the row and the control as two targets', async () => {
+    const view = await open();
+    await followButton(view);
+
+    const row = view.getByLabelText(rowLabel);
+    expect(within(row).queryByRole('button', { name: 'Follow' })).toBeNull();
+    await act(async () => fireEvent.press(row));
+    expect(mockPush).toHaveBeenCalledWith('/u/ada');
+    expect(mockWrites).toHaveLength(0);
+
+    mockPush.mockClear();
+    await act(async () => fireEvent.press(view.getByRole('button', { name: 'Follow' })));
+    await view.findByRole('button', { name: 'Following' });
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The read the screen is waiting on after one follow is an uncertain moment for every
+   * other row: an offer pressed then could be pressed against a stale answer. The settled
+   * rows stay drawn and stay pressable — they only open a profile.
+   */
+  it('keeps settled rows visible, and holds other offers, while a read is in flight', async () => {
+    mockRelationships.set('them', { following: 'approved' });
+    mockNotifications.push(
+      follow({ id: 'n2', actor_id: 'grace', actor_username: 'grace', actor_display_name: 'Grace' }),
+      follow({ id: 'n3', actor_id: 'mo', actor_username: 'mo', actor_display_name: 'Mo' }),
+    );
+    const view = await open();
+    const offers = await view.findAllByRole('button', { name: 'Follow' });
+    expect(offers).toHaveLength(2);
+    // The reconcile read inside the write is held; every read after it answers.
+    mockReadOutcomes.push('hang');
+
+    await act(async () => fireEvent.press(offers[0]!));
+
+    // The write has answered and its reconcile read is held open. Ada's settled row stays
+    // drawn and pressable; Grace's offer is held as saving and Mo's as checking.
+    await waitFor(() => expect(mockHeldReads.length).toBeGreaterThan(0));
+    const settled = view.getByRole('button', { name: 'Following' });
+    expect(settled.props.accessibilityState?.disabled).toBe(false);
+    const [grace, mo] = view.getAllByRole('button', { name: 'Follow' });
+    expect(grace?.props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+    expect(grace?.props.accessibilityHint).toBe('Saving your follow');
+    expect(mo?.props.accessibilityState?.disabled).toBe(true);
+    // The shared write lock speaks first while Grace's follow is still being reconciled.
+    expect(mo?.props.accessibilityHint).toBe('One at a time');
+    fireEvent.press(mo!);
+    expect(followWrites()).toHaveLength(1);
+
+    await act(async () => {
+      while (mockHeldReads.length) mockHeldReads.shift()?.();
+    });
+    await waitFor(() =>
+      expect(view.getAllByRole('button', { name: 'Following' })).toHaveLength(2),
+    );
+    await waitFor(() =>
+      expect(view.getByRole('button', { name: 'Follow' }).props.accessibilityState?.disabled).toBe(
+        false,
+      ),
+    );
+  });
+
+  it('draws nothing for the reader, a missing actor, a gone account or a block', async () => {
+    mockNotifications.length = 0;
+    mockNotifications.push(
+      follow({ id: 's1', actor_id: 'me', actor_username: 'sai', actor_display_name: 'Sai' }),
+      follow({ id: 's2', actor_id: null }),
+      follow({ id: 's3', actor_id: 'gone', actor_username: null, actor_display_name: 'Gone' }),
+      follow({ id: 's4', actor_id: 'blocked', actor_username: 'blk', actor_display_name: 'Blk' }),
+    );
+    mockRelationships.set('blocked', { following: null, blocked: true });
+    const view = await renderWithProviders(<NotificationsScreen />);
+
+    // The actorless row never reaches the screen at all — the reader drops a follow with
+    // nobody behind it — so three are drawn; `followerActionFor` answers it directly below.
+    await waitFor(() => expect(view.getAllByText(/started following you/).length).toBe(3));
+    await waitFor(() => expect(mockAskedAbout.length).toBeGreaterThan(0));
+    for (const name of ['Follow', 'Following', 'Requested', 'Retry', 'Follow back']) {
+      expect(view.queryByRole('button', { name })).toBeNull();
+    }
+    expect(view.queryByTestId('follower-status-checking', { includeHiddenElements: true })).toBeNull();
+  });
+
+  describe('where it sits', () => {
+    const textInset = theme.layout.gutter + theme.layout.avatar.sm + theme.space[3];
+
+    it('sits beside the sentence at an ordinary phone width', async () => {
+      mockWindow(390, 1);
+      const view = await open();
+      await followButton(view);
+
+      expect(view.getByTestId('follower-action-beside')).toBeTruthy();
+      expect(view.queryByTestId('follower-action-below')).toBeNull();
+      // Centred on the whole text block, sentence and time together.
+      const wrapper = view.getByTestId('follower-action-beside').parent;
+      expect(StyleSheet.flatten(wrapper?.props.style)).toMatchObject({
+        flexDirection: 'row',
+        alignItems: 'center',
+      });
+    });
+
+    it('moves under the sentence, at its leading edge, on a narrow phone', async () => {
+      mockWindow(320, 1);
+      const view = await open();
+      await followButton(view);
+
+      const below = view.getByTestId('follower-action-below');
+      expect(view.queryByTestId('follower-action-beside')).toBeNull();
+      expect(StyleSheet.flatten(below.props.style).paddingLeft).toBe(textInset);
+    });
+
+    it('moves under the sentence at large text on an ordinary phone', async () => {
+      mockWindow(390, 1.5);
+      const view = await open();
+      await followButton(view);
+
+      expect(view.getByTestId('follower-action-below')).toBeTruthy();
+    });
+
+    /**
+     * A long name beside the button would lose "started following you" to the two-line
+     * clamp. The row measures its own sentence at the width it has beside the control and
+     * moves the control under it when the sentence would be cut. The layouts are fired by
+     * hand, as Jest has no layout engine: the heights are what a device would report.
+     */
+    /** The ruler is hidden from screen readers, which the default queries respect. */
+    const hidden = { includeHiddenElements: true } as const;
+    const measureSentence = async (
+      view: Awaited<ReturnType<typeof open>>,
+      clamped: number,
+      full: number,
+    ) => {
+      const layout = (height: number) => ({
+        nativeEvent: { layout: { x: 0, y: 0, width: 160, height } },
+      });
+      await fireEvent(view.getByTestId('follower-sentence-clamped', hidden), 'layout', layout(clamped));
+      await fireEvent(view.getByTestId('follower-sentence-full', hidden), 'layout', layout(full));
+    };
+
+    it('moves under the sentence when a long name would be cut short beside it', async () => {
+      mockWindow(390, 1);
+      const view = await open();
+      await followButton(view);
+      const measure = view.getByTestId('follower-sentence-measure', hidden);
+      // Invisible and silent: it is a ruler, not content.
+      expect(measure.props.pointerEvents).toBe('none');
+      expect(measure.props.importantForAccessibility).toBe('no-hide-descendants');
+      expect(StyleSheet.flatten(measure.props.style)).toMatchObject({
+        position: 'absolute',
+        opacity: 0,
+      });
+
+      await measureSentence(view, 40, 60);
+
+      expect(view.getByTestId('follower-action-below')).toBeTruthy();
+      expect(view.queryByTestId('follower-action-beside')).toBeNull();
+      // Not re-measured at the wider width below, so it cannot flip back.
+      expect(view.queryByTestId('follower-sentence-measure', hidden)).toBeNull();
+      expect(view.getByRole('button', { name: 'Follow' })).toBeTruthy();
+      // And with the row to itself, the sentence is no longer held to two lines.
+      expect(view.getByText(/^Ada started following you$/).props.numberOfLines).toBeUndefined();
+    });
+
+    /** The ruler holds words and nothing a keyboard or a finger can reach (2026-12-31 review). */
+    it('keeps the ruler free of anything to focus or press', async () => {
+      mockWindow(390, 1);
+      const view = await open();
+      await followButton(view);
+
+      const measure = view.getByTestId('follower-sentence-measure', hidden);
+      const nodes: (typeof measure)[] = [];
+      const walk = (node: typeof measure) => {
+        nodes.push(node);
+        for (const child of node.children) if (typeof child !== 'string') walk(child);
+      };
+      walk(measure);
+      expect(nodes.length).toBeGreaterThan(2);
+      for (const node of nodes) {
+        expect(node.props.accessibilityRole).toBeUndefined();
+        expect(node.props.onPress ?? node.props.onClick ?? node.props.onResponderRelease).toBeUndefined();
+        expect(node.props.focusable).not.toBe(true);
+      }
+    });
+
+    /**
+     * **Very long names at large text** (2026-12-31 review). Stacked, the sentence has the
+     * row to itself and is not clamped, so "started following you" survives however many
+     * lines the name takes; beside the control it keeps its two measured lines.
+     */
+    it.each([
+      [390, 2],
+      [320, 1.5],
+      [430, 3],
+    ])('keeps the whole sentence of a very long name at %ipt and %fx text', async (width, scale) => {
+      mockWindow(width, scale);
+      const longName = 'Maximiliana Alexandrovna Featherstonehaugh-Montgomery of Greater Wolverhampton';
+      mockNotifications.length = 0;
+      mockNotifications.push(follow({ actor_display_name: longName }));
+      const view = await renderWithProviders(<NotificationsScreen />);
+      await followButton(view);
+
+      const sentence = view.getByText(new RegExp(`^${longName} started following you$`));
+      expect(sentence.props.numberOfLines).toBeUndefined();
+      expect(view.getByTestId('follower-action-below')).toBeTruthy();
+      expect(view.queryByTestId('follower-sentence-measure', hidden)).toBeNull();
+      // The spoken label carries all of it too.
+      expect(view.getByLabelText(new RegExp(`${longName} started following you$`))).toBeTruthy();
+    });
+
+    it('keeps the two-line clamp, and its ruler, beside the control', async () => {
+      mockWindow(390, 1);
+      const view = await open();
+      await followButton(view);
+
+      expect(view.getByTestId('follower-action-beside')).toBeTruthy();
+      // The default query skips the hidden ruler, so this is the sentence on screen.
+      expect(view.getByText(/^Ada started following you$/).props.numberOfLines).toBe(2);
+      expect(view.getByTestId('follower-sentence-measure', hidden)).toBeTruthy();
+    });
+
+    it('ignores a zero-width layout, as from a screen held under another', async () => {
+      mockWindow(390, 1);
+      const view = await open();
+      await followButton(view);
+      const zero = (height: number) => ({
+        nativeEvent: { layout: { x: 0, y: 0, width: 0, height } },
+      });
+      await fireEvent(view.getByTestId('follower-sentence-clamped', hidden), 'layout', zero(40));
+      await fireEvent(view.getByTestId('follower-sentence-full', hidden), 'layout', zero(400));
+
+      expect(view.getByTestId('follower-action-beside')).toBeTruthy();
+      expect(view.queryByTestId('follower-action-below')).toBeNull();
+    });
+
+    it('stays beside the sentence when the sentence fits its two lines', async () => {
+      mockWindow(390, 1);
+      const view = await open();
+      await followButton(view);
+
+      await measureSentence(view, 40, 40);
+
+      expect(view.getByTestId('follower-action-beside')).toBeTruthy();
+      expect(view.queryByTestId('follower-action-below')).toBeNull();
+    });
+
+    it('gives the button a full 44pt target inside its own box', async () => {
+      mockWindow(390, 1);
+      const view = await open();
+      const button = await followButton(view);
+
+      const box = StyleSheet.flatten(button.parent?.props.style);
+      expect(box.minHeight).toBeGreaterThanOrEqual(theme.layout.minTapTarget);
+      const visible = StyleSheet.flatten(button.props.style).minHeight as number;
+      const slop = button.props.hitSlop as { top: number; bottom: number };
+      expect(visible + slop.top + slop.bottom).toBeGreaterThanOrEqual(theme.layout.minTapTarget);
+      // The slop stays inside the box, so Android cannot clip it and it cannot reach a
+      // neighbouring row.
+      expect(visible + slop.top + slop.bottom).toBeLessThanOrEqual(box.minHeight as number);
+    });
+
+    it('keeps one footprint for Follow, Following and Requested', async () => {
+      mockWindow(390, 1);
+      mockRelationships.set('grace', { following: 'approved' });
+      mockRelationships.set('mo', { following: 'pending' });
+      mockNotifications.push(
+        follow({ id: 'n2', actor_id: 'grace', actor_username: 'grace', actor_display_name: 'Grace' }),
+        follow({ id: 'n3', actor_id: 'mo', actor_username: 'mo', actor_display_name: 'Mo' }),
+      );
+      const view = await open();
+
+      const widths = await Promise.all(
+        ['Follow', 'Following', 'Requested'].map(async (name) => {
+          const button = await view.findByRole('button', { name });
+          return StyleSheet.flatten(button.parent?.props.style).width;
+        }),
+      );
+      expect(new Set(widths).size).toBe(1);
+    });
+  });
+});
+
+/**
+ * **Both directions between the profile and the inbox**, through the real hooks and one
+ * cache. The profile's `FollowControl` stands in for the screen a row opens; both are
+ * mounted at once, which is the stack as it is when the reader comes back.
+ */
+describe('the follower row and the profile it opens', () => {
+  function ProfileStandIn() {
+    const relationships = useRelationships(['them'], 'me');
+    return (
+      <View testID="profile-stand-in">
+        <FollowControl
+          userId="them"
+          name="Ada"
+          viewerId="me"
+          relationship={relationships.data?.get('them')}
+          isSelf={false}
+          surface="profile"
+        />
+      </View>
+    );
+  }
+
+  const both = async () => {
+    const view = await renderWithProviders(
+      <>
+        <NotificationsScreen />
+        <ProfileStandIn />
+      </>,
+    );
+    await waitFor(() => expect(view.getByText(/started following you/)).toBeTruthy());
+    return view;
+  };
+  const inboxEntry = (view: Awaited<ReturnType<typeof both>>) =>
+    view.getAllByTestId('notification-entry')[0]!;
+  const profile = (view: Awaited<ReturnType<typeof both>>) => view.getByTestId('profile-stand-in');
+
+  it('shows Following on the row after a follow made on the profile', async () => {
+    const view = await both();
+    await waitFor(() =>
+      expect(within(inboxEntry(view)).getByRole('button', { name: 'Follow' })).toBeTruthy(),
+    );
+
+    await act(async () =>
+      fireEvent.press(within(profile(view)).getByRole('button', { name: 'Follow' })),
+    );
+
+    await waitFor(() =>
+      expect(within(inboxEntry(view)).getByRole('button', { name: 'Following' })).toBeTruthy(),
+    );
+  });
+
+  it('shows Follow on the row again after an unfollow confirmed on the profile', async () => {
+    mockRelationships.set('them', { following: 'approved' });
+    const alert = jest
+      .spyOn(Alert, 'alert')
+      .mockImplementation((_title, _message, buttons) =>
+        buttons?.find((button) => button.style === 'destructive')?.onPress?.(),
+      );
+    const view = await both();
+    await waitFor(() =>
+      expect(within(inboxEntry(view)).getByRole('button', { name: 'Following' })).toBeTruthy(),
+    );
+
+    await act(async () =>
+      fireEvent.press(within(profile(view)).getByRole('button', { name: 'Following' })),
+    );
+
+    expect(alert).toHaveBeenCalledWith('Unfollow Ada?', expect.any(String), expect.any(Array));
+    await waitFor(() =>
+      expect(within(inboxEntry(view)).getByRole('button', { name: 'Follow' })).toBeTruthy(),
+    );
+    alert.mockRestore();
+  });
+
+  /**
+   * **The review's reproduction** (2026-12-31): follow on the row, unfollow on the profile,
+   * then a new row changes the inbox's actor batch. The previous answer becomes the
+   * placeholder — `dataUpdatedAt` zero — and the old timestamp check let the row's own
+   * just-landed Following come back over an unfollow the server had already confirmed.
+   */
+  it('never brings an old Following back after an unfollow when the actor batch changes', async () => {
+    const alert = jest
+      .spyOn(Alert, 'alert')
+      .mockImplementation((_title, _message, buttons) =>
+        buttons?.find((button) => button.style === 'destructive')?.onPress?.(),
+      );
+    const view = await both();
+    await act(async () =>
+      fireEvent.press(await within(inboxEntry(view)).findByRole('button', { name: 'Follow' })),
+    );
+    await waitFor(() =>
+      expect(within(profile(view)).getByRole('button', { name: 'Following' })).toBeTruthy(),
+    );
+    expect(within(inboxEntry(view)).getByRole('button', { name: 'Following' })).toBeTruthy();
+
+    await act(async () =>
+      fireEvent.press(within(profile(view)).getByRole('button', { name: 'Following' })),
+    );
+    await waitFor(() =>
+      expect(within(inboxEntry(view)).getByRole('button', { name: 'Follow' })).toBeTruthy(),
+    );
+
+    // A new follower arrives; the new batch's read is held, so the old answer is the
+    // placeholder for as long as the test looks.
+    mockNotifications.push(
+      follow({ id: 'n2', actor_id: 'grace', actor_username: 'grace', actor_display_name: 'Grace' }),
+    );
+    mockReadOutcomes.push('hang');
+    await act(async () => view.client.invalidateQueries({ queryKey: ['notifications'] }));
+    await waitFor(() => expect(view.getByText(/Grace started following you/)).toBeTruthy());
+    await waitFor(() => expect(mockHeldReads.length).toBe(1));
+
+    expect(within(inboxEntry(view)).queryByRole('button', { name: 'Following' })).toBeNull();
+    expect(within(inboxEntry(view)).getByRole('button', { name: 'Follow' })).toBeTruthy();
+
+    // And once the new batch answers, it says the same.
+    await act(async () => mockHeldReads.shift()?.());
+    expect(within(inboxEntry(view)).queryByRole('button', { name: 'Following' })).toBeNull();
+    expect(within(inboxEntry(view)).getByRole('button', { name: 'Follow' })).toBeTruthy();
+    alert.mockRestore();
+  });
+
+  it('shows Following on the profile after a follow made on the row', async () => {
+    const view = await both();
+    await waitFor(() =>
+      expect(within(inboxEntry(view)).getByRole('button', { name: 'Follow' })).toBeTruthy(),
+    );
+
+    await act(async () =>
+      fireEvent.press(within(inboxEntry(view)).getByRole('button', { name: 'Follow' })),
+    );
+
+    await waitFor(() =>
+      expect(within(profile(view)).getByRole('button', { name: 'Following' })).toBeTruthy(),
+    );
   });
 });
 
@@ -773,11 +1893,15 @@ describe('the shelves and the rules between rows', () => {
     const view = await renderWithProviders(<NotificationsScreen />);
 
     await waitFor(() => expect(view.getAllByText(/started following you/)).toHaveLength(2));
-    const entryOf = (row: { parent: unknown }) =>
-      StyleSheet.flatten((row.parent as { props: { style: unknown } }).props.style as never) as Record<
-        string,
-        unknown
-      >;
+    // The entry is the row's own wrapper — the tint has to cover the follower control
+    // beside the sentence as well as the sentence, so it is found by name rather than as
+    // the press target's immediate parent.
+    type Node = { parent: Node | null; props: { testID?: string; style?: unknown } };
+    const entryOf = (row: Node) => {
+      let node: Node | null = row;
+      while (node && node.props.testID !== 'notification-entry') node = node.parent;
+      return StyleSheet.flatten(node?.props.style as never) as Record<string, unknown>;
+    };
     const unread = entryOf(view.getByLabelText(/^Unread\./) as never);
     const read = entryOf(
       view.getAllByRole('button').find((b) => /^\S+ started following you/.test(String(b.props.accessibilityLabel)) && !/^Unread/.test(String(b.props.accessibilityLabel))) as never,

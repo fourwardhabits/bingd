@@ -1232,15 +1232,19 @@ const INVITE_ROWS = new Set<string>(['invite_welcome', 'invite_joined']);
  * ordinarily draw **Following** — these two labels are what is left when somebody has
  * since unfollowed and comes back to the row.
  *
- * Everything else keeps the old rule exactly. `follow` and `friendship` offer Follow
- * back only where no edge goes the other way; `follow_request` is excluded because it
- * has Approve and Decline, and a third control that quietly starts a relationship in the
- * opposite direction beside them is one mis-tap from a follow nobody meant.
- * `follow_approved` is excluded because the reader followed *them*.
+ * **`follow` is no longer answered here** (founder, 2026-12-31). "Started following you"
+ * keeps a persistent control that reports the reader's outgoing edge — Follow, Following
+ * or Requested — rather than an offer that vanishes once taken; see `followerActionFor`.
+ * `friendship` keeps the old rule exactly: Follow back only where no edge goes the other
+ * way. `follow_request` is excluded because it has Approve and Decline, and a third
+ * control that quietly starts a relationship in the opposite direction beside them is one
+ * mis-tap from a follow nobody meant. `follow_approved` is excluded because the reader
+ * followed *them*.
  *
  * `resolved` is not the same question as "is there an edge". Until `follow_state_with`
- * has answered, an absent entry means nobody has looked — and drawing `Follow` on that
- * would flash the wrong word on the row most likely to already be Following.
+ * has answered for this actor, an absent entry means nobody has looked — and drawing
+ * `Follow` on that would flash the wrong word on the row most likely to already be
+ * Following.
  */
 export function relationshipActionFor(
   row: Notification,
@@ -1260,14 +1264,80 @@ export function relationshipActionFor(
     return { label: row.kind === 'invite_welcome' ? 'Follow' : 'Follow back', actionable: true };
   }
 
-  // `friendship` joins the pair (20260827000200): a one-way acceptance is exactly
-  // "somebody now follows you", and the edge check hides the control by itself
-  // whenever the friendship was mutual.
-  if (row.kind === 'follow' || row.kind === 'friendship') {
+  // `friendship` (20260827000200): a one-way acceptance is exactly "somebody now follows
+  // you", and the edge check hides the control by itself whenever the friendship was
+  // mutual. `follow` used to share this branch; it is `followerActionFor`'s now.
+  if (row.kind === 'friendship') {
     return edge?.following ? null : { label: 'Follow back', actionable: true };
   }
 
   return null;
+}
+
+/**
+ * What the control on a "started following you" row shows.
+ *
+ * - `follow` — the read answered for this actor and the reader has no outgoing edge: an
+ *   offer, pressed once, that runs the shared follow mutation.
+ * - `following` / `requested` — the reader's outgoing edge, approved or pending. Statements
+ *   rather than offers: pressing them opens the profile the row opens, which is where
+ *   unfollowing and withdrawing live behind their confirmation.
+ * - `checking` — nobody has looked yet. A reserved slot, never a `Follow` that might be
+ *   wrong for a second.
+ * - `unloaded` — the read failed and there is no answer for this actor to show. The row
+ *   draws no control of its own: one shared notice above the list says so and carries the
+ *   single Retry for the batch (2026-12-31 review — a Retry on every row was too much).
+ * - `unconfirmed` — the reader pressed Follow and the outcome is not known: the reply was
+ *   lost, or a replay did not say which state the edge is in, and no read since has
+ *   answered for this actor (`follower-overrides.ts`). Its own Retry reads and never writes,
+ *   and no follow can be sent until a read settles it.
+ */
+export type FollowerAction =
+  | 'follow'
+  | 'following'
+  | 'requested'
+  | 'checking'
+  | 'unloaded'
+  | 'unconfirmed';
+
+/**
+ * The control on a `follow` row, or nothing (founder, 2026-12-31).
+ *
+ * **It used to vanish once the reader followed back**, as `relationshipActionFor` still
+ * does for `friendship`. The founder read the bare row as the app having lost track of
+ * whether they follow this person, which it had: the incoming notification says nothing
+ * about the reader's outgoing edge, and the row stopped saying anything about it either.
+ * It now always states that edge.
+ *
+ * **Absent is never "none".** `follow_state_with` returns one row for every id it is
+ * asked about (`unnest` over the argument), so a successful read that included this actor
+ * always has an entry for them — with `following: null` when there is no edge. An absent
+ * entry therefore means this actor was not part of any read that has answered (the first
+ * load, or a newly arrived row while the previous answer is still on screen), and that is
+ * `checking`, or `unloaded` once the read has failed.
+ *
+ * `unconfirmed` comes before any edge: a follow whose outcome is unknown is not answered by
+ * an older read that happens to be on screen, whatever it says.
+ *
+ * Nothing for a row with no actor, no handle to open (the account is gone), the reader
+ * themselves, or somebody the reader has blocked — the block removes the row server-side
+ * and this is the window before the refetch.
+ */
+export function followerActionFor(
+  row: Notification,
+  viewerId: string,
+  edge: OutgoingEdge | undefined,
+  readFailed: boolean,
+  unconfirmed = false,
+): FollowerAction | null {
+  if (row.kind !== 'follow') return null;
+  if (!row.actorId || !row.actorUsername || row.actorId === viewerId) return null;
+  if (edge?.blocked) return null;
+  if (unconfirmed) return 'unconfirmed';
+  if (!edge) return readFailed ? 'unloaded' : 'checking';
+  if (edge.following === 'approved') return 'following';
+  if (edge.following === 'pending') return 'requested';
+  return 'follow';
 }
 
 /**

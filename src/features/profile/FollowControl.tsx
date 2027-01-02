@@ -37,8 +37,9 @@ export type FollowControlProps = {
    * which is the bug this pass is fixing elsewhere. Everything below the styling is
    * shared: the confirmation before unfollowing, the three-state label, `priorState`
    * and its `unknown` case, and `useSocialWrites`.
+   * The profile's `pair` variant uses the compact size within a padded action slot.
    */
-  size?: 'full' | 'compact';
+  size?: 'full' | 'compact' | 'pair';
 };
 
 /**
@@ -90,7 +91,15 @@ export function FollowControl({
 }: FollowControlProps) {
   const { follow, unfollow, unblock, busy } = useSocialWrites(viewerId, surface);
   const state = relationship ?? noRelationship();
-  const compact = size === 'compact';
+  const compact = size !== 'full';
+  // In the profile pair the slot itself reserves the hit area. A second tight
+  // parent here would clip the button's vertical hitSlop on native devices.
+  const frame = (control: React.ReactElement) =>
+    size === 'pair' ? (
+      control
+    ) : (
+      <View style={compact ? styles.compact : styles.control}>{control}</View>
+    );
 
   if (isSelf) return null;
 
@@ -103,23 +112,21 @@ export function FollowControl({
   // client half of the rule `report()` states server-side (20260813002000 §4): blocking
   // somebody may not become a way to suppress the complaint about them.
   if (state.blocked) {
-    return (
-      <View style={compact ? styles.compact : styles.control}>
-        <Button
-          label="Unblock"
-          kind="secondary"
-          size={compact ? 'sm' : 'md'}
-          hitSlop={compact ? COMPACT_SLOP : undefined}
-          fit={!compact}
-          disabled={busy}
-          disabledReason="Saving your last change."
-          onPress={() =>
-            void (async () => {
-              report(await unblock({ userId }), 'Could not unblock');
-            })()
-          }
-        />
-      </View>
+    return frame(
+      <Button
+        label="Unblock"
+        kind="secondary"
+        size={compact ? 'sm' : 'md'}
+        hitSlop={compact ? COMPACT_SLOP : undefined}
+        fit={!compact}
+        disabled={busy}
+        disabledReason="Saving your last change."
+        onPress={() =>
+          void (async () => {
+            report(await unblock({ userId }), 'Could not unblock');
+          })()
+        }
+      />,
     );
   }
 
@@ -145,75 +152,60 @@ export function FollowControl({
       ],
     );
 
-  return (
-    <View style={compact ? styles.compact : styles.control}>
-      <Button
-        label={following ? 'Following' : requested ? 'Requested' : 'Follow'}
-        /**
-         * Filled Maroon to create the relationship, Maroon outline once it exists.
-         *
-         * It was `secondary` — grey — for both of the latter two, which made the
-         * control the reader had just pressed look as though it had been swapped for a
-         * different one. Outline keeps the colour and gives up the fill, so the same
-         * button visibly changes state.
-         *
-         * **`Requested` shares the outline and keeps its own word.** The two states are
-         * not the same thing and the label is what says so: a pending request is not a
-         * follow, and collapsing it into "Following" would tell somebody they have
-         * access they have not been granted. What they share is that the act is done
-         * and the button is now reporting rather than offering.
-         */
-        kind={following || requested ? 'outline' : 'primary'}
-        size={compact ? 'sm' : 'md'}
-          hitSlop={compact ? COMPACT_SLOP : undefined}
-        /**
-         * The half-row rule, which this control is now subject to.
-         *
-         * Half of a gutter row is 140pt at the 320pt widths this app supports, and a
-         * label at `md`'s default padding wants about 40 of those for padding alone.
-         * `Requested` is the long one, and at a raised Dynamic Type size it is the one
-         * that would wrap and grow this button taller than the Share Profile beside it —
-         * which is the exact defect `ProfileActions` was extracted to stop. `fit` caps
-         * the line and shrinks rather than clipping; see `Button`'s note for the
-         * arithmetic.
-         *
-         * Not in a list: `compact` hugs its own label, so there is nothing to fit it to.
-         */
-        fit={!compact}
-        accessibilityHint={
-          following
-            ? `Unfollow ${name}`
-            : requested
-              ? `Withdraw your request to follow ${name}`
-              : `Follow ${name}`
-        }
-        disabled={busy}
-        disabledReason="Saving your last change."
-        onPress={() => {
-          if (following || requested) return confirmUnfollow();
-          void (async () => {
-            /**
-             * **`undefined` is not "no relationship".**
-             *
-             * This button renders "Follow" from `noRelationship()` while
-             * `follow_state_with` is still in flight, so a press can arrive before anybody
-             * has looked. Reporting that as "there was no edge" is how a re-follow gets
-             * counted as a new one, which independent review 24 named. The three states
-             * are passed through as three, and `unknown` emits nothing.
-             *
-             * The branch above already returned for anybody the screen *knows* is in a
-             * relationship, so the only two possibilities left here are a genuine new
-             * follow and a read that has not landed.
-             */
-            const result = await follow({
-              userId,
-              priorState: relationship === undefined ? 'unknown' : 'none',
-            });
-            report(result, 'Could not follow');
-          })();
-        }}
-      />
-    </View>
+  return frame(
+    <Button
+      label={following ? 'Following' : requested ? 'Requested' : 'Follow'}
+      /**
+       * Filled Maroon to create the relationship, Maroon outline once it exists.
+       *
+       * It was `secondary` — grey — for both of the latter two, which made the
+       * control the reader had just pressed look as though it had been swapped for a
+       * different one. Outline keeps the colour and gives up the fill, so the same
+       * button visibly changes state.
+       *
+       * **`Requested` shares the outline and keeps its own word.** The two states are
+       * not the same thing and the label is what says so: a pending request is not a
+       * follow, and collapsing it into "Following" would tell somebody they have
+       * access they have not been granted. What they share is that the act is done
+       * and the button is now reporting rather than offering.
+       */
+      kind={following || requested ? 'outline' : 'primary'}
+      size={compact ? 'sm' : 'md'}
+      hitSlop={compact ? COMPACT_SLOP : undefined}
+      fit={!compact}
+      accessibilityHint={
+        following
+          ? `Unfollow ${name}`
+          : requested
+            ? `Withdraw your request to follow ${name}`
+            : `Follow ${name}`
+      }
+      disabled={busy}
+      disabledReason="Saving your last change."
+      onPress={() => {
+        if (following || requested) return confirmUnfollow();
+        void (async () => {
+          /**
+           * **`undefined` is not "no relationship".**
+           *
+           * This button renders "Follow" from `noRelationship()` while
+           * `follow_state_with` is still in flight, so a press can arrive before anybody
+           * has looked. Reporting that as "there was no edge" is how a re-follow gets
+           * counted as a new one, which independent review 24 named. The three states
+           * are passed through as three, and `unknown` emits nothing.
+           *
+           * The branch above already returned for anybody the screen *knows* is in a
+           * relationship, so the only two possibilities left here are a genuine new
+           * follow and a read that has not landed.
+           */
+          const result = await follow({
+            userId,
+            priorState: relationship === undefined ? 'unknown' : 'none',
+          });
+          report(result, 'Could not follow');
+        })();
+      }}
+    />,
   );
 }
 

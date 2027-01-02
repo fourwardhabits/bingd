@@ -58,7 +58,6 @@ import { HONEY } from '@/ui/tokens/wine';
 import {
   ActivityRow,
   AppHeader,
-  Button,
   HeaderBoundary,
   EmptyState,
   Screen,
@@ -572,23 +571,11 @@ export default function ProfileScreen() {
              * is about somebody else.
              */
             HONEY ? (
-              // Match both actions below the stats. Editing stays in Settings.
-              <View style={styles.ownerControls} testID="profile-actions-text">
-                <View style={styles.ownerAction}>
-                  <Button
-                    label="Share profile"
-                    kind="secondary"
-                    icon="share-outline"
-                    inset="snug"
-                    stretch
-                    onPress={() => void shareProfile()}
-                    testID="profile-share"
-                  />
-                </View>
-                <View style={styles.ownerAction}>
-                  <InviteFriendsButton kind="profile" />
-                </View>
-              </View>
+              <ProfileActions
+                paired
+                onShare={() => void shareProfile()}
+                trailing={<InviteFriendsButton kind="profile" />}
+              />
             ) : (
               <ProfileActions
                 compact
@@ -801,13 +788,6 @@ export default function ProfileScreen() {
 const RECENT_ROWS = 5;
 
 const styles = StyleSheet.create({
-  ownerControls: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'stretch',
-    gap: theme.space[2],
-  },
-  ownerAction: { flexBasis: 138, flexGrow: 1, flexShrink: 1, minWidth: 0 },
   content: { paddingBottom: theme.space[10] },
   /**
    * A profile section: 20pt of seam, then the heading's 44pt row, whose 13pt under the line

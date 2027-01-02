@@ -63,7 +63,6 @@ import {
   SectionHeader,
   SpoilerNote,
   Text,
-  TextAction,
   TitleRow,
 } from '@/ui/components';
 import { theme } from '@/ui/tokens';
@@ -591,20 +590,6 @@ export default function PublicProfileScreen() {
             card={!HONEY}
             flat={HONEY}
             avatarMeet={HONEY ? AVATAR_MEET : undefined}
-            // §68 C: the one act the page is for sits where the owner's Edit profile does.
-            aside={
-              HONEY && !isSelf ? (
-                <FollowControl
-                  userId={subjectId}
-                  name={profile.data.name}
-                  viewerId={viewer.id}
-                  relationship={relationships.data?.get(subjectId)}
-                  isSelf={isSelf}
-                  surface="profile"
-                  size="compact"
-                />
-              ) : undefined
-            }
             name={profile.data.name}
             username={profile.data.username}
             bio={profile.data.bio}
@@ -659,7 +644,13 @@ export default function PublicProfileScreen() {
                  §25, and it comes for free because `taste_match` refuses that case and
                  this branch of the screen is not the one a locked shell renders. */
               matchLine ? (
-                <MatchLine line={matchLine} onPress={() => setMatchOpen(true)} />
+                // The visitor header gives it its own line and lets it wrap rather than
+                // clip `· 18 shared` at large text; elsewhere it keeps its one line.
+                <MatchLine
+                  line={matchLine}
+                  onPress={() => setMatchOpen(true)}
+                  wrap={HONEY && !isSelf}
+                />
               ) : null
             }
             controls={
@@ -695,13 +686,23 @@ export default function PublicProfileScreen() {
                * own rule: one filled control, spent on the act the page is for.
                */
               HONEY ? (
-                <View style={styles.textActions} testID="profile-actions-text">
-                  <TextAction
-                    label="Share profile"
-                    onPress={() => void shareProfile()}
-                    testID="profile-share"
-                  />
-                </View>
+                <ProfileActions
+                  paired
+                  onShare={() => void shareProfile()}
+                  trailing={
+                    isSelf ? undefined : (
+                      <FollowControl
+                        userId={subjectId}
+                        name={profile.data.name}
+                        viewerId={viewer.id}
+                        relationship={relationships.data?.get(subjectId)}
+                        isSelf={isSelf}
+                        surface="profile"
+                        size="pair"
+                      />
+                    )
+                  }
+                />
               ) : (
               <ProfileActions
                 compact
@@ -1013,7 +1014,6 @@ const RECENT_ROWS = 5;
 const styles = StyleSheet.create({
   // Follow, alone on a locked profile's card, centred like the readable profile's pair.
   centredControl: { flexDirection: 'row', justifyContent: 'center' },
-  textActions: { flexDirection: 'row', justifyContent: 'center' },
   content: { paddingBottom: theme.space[10] },
   // Taste Match had a style here — centred under the photo, two tight lines — and needs
   // none now that it is one line inside the identity column, which `ProfileIdentity`

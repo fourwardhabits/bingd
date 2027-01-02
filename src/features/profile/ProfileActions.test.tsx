@@ -166,12 +166,55 @@ describe('compact', () => {
     expect(row.flexDirection).toBe('row');
     const share = view.getByRole('button', { name: 'Share Profile' });
     const style = StyleSheet.flatten(
-      typeof share.props.style === 'function' ? share.props.style({ pressed: false }) : share.props.style,
+      typeof share.props.style === 'function'
+        ? share.props.style({ pressed: false })
+        : share.props.style,
     );
     expect(style.minHeight).toBe(36);
     expect(style.flex).toBeUndefined();
     expect(style.minHeight + share.props.hitSlop.top + share.props.hitSlop.bottom).toBe(
       theme.layout.minTapTarget,
     );
+  });
+});
+
+describe('the owner and visitor action row', () => {
+  it.each(['Follow', 'Following', 'Requested', 'Invite friends'])(
+    'centres Share profile and %s without forcing half-width columns',
+    async (label) => {
+      const view = await render(
+        <ProfileActions
+          paired
+          onShare={() => {}}
+          trailing={<Button size="sm" label={label} onPress={() => {}} />}
+        />,
+      );
+      const pair = view.getByTestId('profile-actions-pair');
+      expect(pair).toHaveStyle({
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        justifyContent: 'center',
+      });
+      const [share, trailing] = view.getAllByRole('button');
+      expect(share).toBe(view.getByRole('button', { name: 'Share profile' }));
+      expect(trailing).toBe(view.getByRole('button', { name: label }));
+      expect(share).toHaveStyle({
+        borderColor: theme.semantic.action,
+        borderWidth: 2,
+        minHeight: 36,
+      });
+      expect(view.getByText('Share profile').props.adjustsFontSizeToFit).toBe(false);
+      for (const button of [share!, trailing!]) {
+        const slot = StyleSheet.flatten(button.parent!.props.style);
+        expect(slot).toMatchObject({ maxWidth: '100%', paddingVertical: 4 });
+        expect(slot.flex).toBeUndefined();
+        expect(button.props.hitSlop).toMatchObject({ top: 4, bottom: 4 });
+      }
+    },
+  );
+
+  it('keeps a single share target on the self URL', async () => {
+    const view = await render(<ProfileActions paired onShare={() => {}} />);
+    expect(view.getByTestId('profile-actions-pair').children).toHaveLength(1);
   });
 });

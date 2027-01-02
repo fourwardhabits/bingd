@@ -49,7 +49,7 @@ check('keeps both actions separate with the tighter gap', async () => {
   expect(save).toHaveBeenCalledTimes(1);
 });
 
-check('keeps the poster and title anchored for all three ranking states', async () => {
+check('keeps the poster and title anchored with and without a ranking label', async () => {
   const props = {
     heading: 'Heat',
     posterTitle: 'Heat',
@@ -58,14 +58,15 @@ check('keeps the poster and title anchored for all three ranking states', async 
     meta: '1995',
     onClose: jest.fn(),
   };
-  const page = (label: string) => (
+  const page = (label?: string) => (
     <SafeAreaInsetsContext.Provider value={{ top: 47, left: 0, right: 0, bottom: 34 }}>
       <LogPageHead {...props} label={label} />
     </SafeAreaInsetsContext.Provider>
   );
-  const view = await render(page('Rank movie'));
-  for (const label of ['Rank movie', 'Log rewatch', 'Ranked']) {
+  const view = await render(page());
+  for (const label of [undefined, 'Ranked']) {
     await view.rerender(page(label));
+    expect(screen.getByRole('header', { name: label ?? 'Heat' })).toBeTruthy();
     const head = screen.getByTestId('log-artwork-head');
     expect(head).toHaveStyle({ flexGrow: 1 });
     expect(screen.getByTestId('log-art-frame')).toHaveStyle({ flexGrow: 1, minHeight: 231, paddingTop: 47 });

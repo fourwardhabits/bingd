@@ -1664,7 +1664,6 @@ function Body({
     title.kind === 'movie' ? 'Movies' : title.kind === 'series' ? 'TV show' : 'TV season';
   // The new layout's compact metadata line names the one title, not its pool (BI3).
   const kindLabel = title.kind === 'movie' ? 'Movie' : category;
-  const kindNoun = title.kind === 'movie' ? 'movie' : title.kind === 'series' ? 'show' : 'season';
   // The compact identity, which is what a sheet heading is: one line, series and
   // season joined the way every other row in the app joins them (`lib/titles.ts`).
   const heading = HONEY && title.kind==='season' && title.seriesTitle && title.seasonNumber!=null ?
@@ -1947,7 +1946,7 @@ function Body({
             posterTitle={title.title}
             heading={heading}
             meta={[title.year, kindLabel].filter(Boolean).join(' · ')}
-            label={postRank ? 'Ranked' : `Rank ${kindNoun}`}
+            label={postRank ? 'Ranked' : undefined}
             onClose={close}
           />
           {postRank && <PlacementHeader result={postRank}/>}

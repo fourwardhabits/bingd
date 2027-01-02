@@ -1,6 +1,7 @@
 import {useRef} from 'react';
 import { clearPicks } from '@/features/import/quick-drafts';
 import {clearCelebrations} from '@/features/awards/celebration-queue';
+import { clearFollowerOverrides } from '@/features/notifications/follower-override-session';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Session } from '@supabase/supabase-js';
 import { useRouter, useSegments } from 'expo-router';
@@ -225,6 +226,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!next) {
         clearCelebrations();
         queryClient.clear();
+        // The inbox's unsettled follows speak over that cache, and end with it.
+        clearFollowerOverrides();
         // The provider cooldown is per account; the next one to sign in has its own hour.
         clearProviderCooldown();
       }
@@ -236,7 +239,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
      * `SIGNED_OUT` is emitted only after `_removeSession` has awaited three storage
      * operations, and a device whose storage has stopped answering is exactly the device
      * somebody is trying to leave. `signOut` says it here instead, once the credential is
-     * gone — and this branch does the same three things the null case above does, because
+     * gone — and this branch does the same things the null case above does, because
      * it means the same thing.
      */
     const stopListeningForLocalSignOut = onLocalSignOut(() => {
@@ -248,6 +251,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSessionLoaded(true);
       clearCelebrations();
       queryClient.clear();
+      clearFollowerOverrides();
       clearProviderCooldown();
     });
 

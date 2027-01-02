@@ -21,9 +21,31 @@ import { LogAnotherWatchSheet } from './LogAnotherWatchSheet';
 
 jest.mock('@/features/auth/session', () => ({
   useCurrentProfile: () => ({ id: 'user-1', username: 'sai', display_name: 'Sai' }),
+  // The review editor's audience line reads the author's visibility through the session.
+  useAuth: () => ({ status: 'ready', profile: { id: 'user-1', username: 'sai', display_name: 'Sai' } }),
 }));
 
 jest.mock('@/lib/analytics', () => ({ track: jest.fn() }));
+
+/**
+ * The author's profile visibility, as the review editor's audience line reads it. Mocked here
+ * because this suite has no Supabase stand-in, and the real read would leave the machine.
+ */
+let mockAuthorVisibility: 'public' | 'private' = 'public';
+jest.mock('@/features/profile/use-profile-visibility', () => ({
+  // The real rule for when an answer counts as established; only the read is stood in for.
+  ...jest.requireActual('@/features/profile/use-profile-visibility'),
+  useProfileVisibility: () => ({
+    isSuccess: true,
+    isFetching: false,
+    isStale: false,
+    fetchStatus: 'idle',
+    data: mockAuthorVisibility,
+  }),
+}));
+beforeEach(() => {
+  mockAuthorVisibility = 'public';
+});
 
 /** The reader's mutuals, as `useTaggablePeople` answers. Empty unless a test sets it. */
 let mockPeople: { id: string; username: string; name: string; avatarUri: null }[] = [];
@@ -709,7 +731,8 @@ describe('a share whose answer is lost (B1225)', () => {
         />,
       );
       expect(view.getByTestId('log-artwork-head')).toBeTruthy();
-      expect(view.getByText('Log rewatch')).toBeTruthy();
+      expect(view.queryByText('Log rewatch')).toBeNull();
+      expect(view.getByRole('header', { name: 'The Operative' })).toBeTruthy();
       expect(view.getByText('2024')).toBeTruthy();
       expect(JSON.stringify(view.getByTestId('log-artwork').props.source)).toContain('b.jpg');
       const body = StyleSheet.flatten(view.getByTestId('sheet-body').props.style);
@@ -785,5 +808,74 @@ describe('a share whose answer is lost (B1225)', () => {
     expect(mockRewatch).toHaveBeenCalledTimes(2);
     expect(mockRewatch.mock.calls[0]).toEqual(mockRewatch.mock.calls[1]);
     expect(mockShare).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * **The rewatch's review opens on its text** (31 Dec 2026). The editor goes from its header
+ * straight to the input: "Your 6th watch" belongs to the private note, not to the review, and
+ * the one line under the input says who can read it from the author's profile visibility.
+ */
+(newEditor ? describe : describe.skip)('the rewatch review editor', () => {
+  type Node = NonNullable<Awaited<ReturnType<typeof renderWithProviders>>['root']>;
+  const flat = (root: Node) => {
+    const out: Node[] = [];
+    const walk = (node: Node) => {
+      out.push(node);
+      for (const child of node.children) if (typeof child !== 'string') walk(child);
+    };
+    walk(root);
+    return out;
+  };
+  /** The words the editor draws between its header and its input. */
+  const aboveInput = (view: Awaited<ReturnType<typeof renderWithProviders>>, header: string) => {
+    const all = flat(view.root!);
+    const head = view.getAllByRole('header').find((node) => node.props.children === header)!;
+    const input = view.getByPlaceholderText('What did you think?');
+    return all
+      .slice(all.indexOf(head) + 1, all.indexOf(input))
+      .filter((node) => String(node.type) === 'Text' && typeof node.children[0] === 'string')
+      .map((node) => node.children.join(''));
+  };
+  const sixth = () =>
+    renderWithProviders(
+      <LogAnotherWatchSheet
+        open
+        title="Marty Supreme"
+        mediaItemId="film-1"
+        count={5}
+        onClose={jest.fn()}
+        onSaved={jest.fn()}
+        onRank={jest.fn()}
+      />,
+    );
+
+  it('on a private profile: no watch line above the text, and approved followers below it', async () => {
+    mockAuthorVisibility = 'private';
+    const view = await sixth();
+    await fireEvent.press(view.getByRole('button', { name: 'bingd review' }));
+
+    expect(aboveInput(view, 'Write a review')).toEqual(['Close']);
+    const all = flat(view.root!);
+    const input = view.getByPlaceholderText('What did you think?');
+    const hint = view.getByTestId('review-audience');
+    expect(hint).toHaveTextContent('Approved followers only');
+    expect(all.indexOf(input)).toBeLessThan(all.indexOf(hint));
+    expect(all.indexOf(hint)).toBeLessThan(all.indexOf(view.getByTestId('writing-actions')));
+    expect(view.getByLabelText('Contains spoilers')).toBeTruthy();
+    expect(view.getByText('Save review')).toBeTruthy();
+  });
+
+  it('on a public profile says anyone on bingd', async () => {
+    const view = await sixth();
+    await fireEvent.press(view.getByRole('button', { name: 'bingd review' }));
+    expect(view.getByTestId('review-audience')).toHaveTextContent('Anyone on bingd');
+  });
+
+  it('keeps the watch line on the private note, with no audience line', async () => {
+    const view = await sixth();
+    await fireEvent.press(view.getByRole('button', { name: 'Private note' }));
+    expect(aboveInput(view, 'Private note')).toEqual(['Close', 'Your 6th watch']);
+    expect(view.queryByTestId('review-audience')).toBeNull();
   });
 });

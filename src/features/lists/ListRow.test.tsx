@@ -85,9 +85,40 @@ describe('the row', () => {
     expect(view.getAllByRole('button')).toHaveLength(1);
   });
 
+  /**
+   * The clock is pinned to later in September 2026 in the tests below. `Updated <date>`
+   * leaves the year out for this year's dates only, so a September 2026 fixture read
+   * against a moving clock gained `, 2026` on 1 January (PR #415).
+   */
   it('is spoken as one sentence rather than as four results', async () => {
-    const view = await open(summary({ orderStyle: 'ranked', visibility: 'link' }));
-    view.getByLabelText('Best breakup movies. 14 titles. Numbered. Anyone with the link. Updated Sep 12');
+    jest.useFakeTimers().setSystemTime(new Date(2026, 8, 20, 12));
+    try {
+      const view = await open(summary({ orderStyle: 'ranked', visibility: 'link' }));
+      view.getByLabelText('Best breakup movies. 14 titles. Numbered. Anyone with the link. Updated Sep 12');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('dates a list last updated in an earlier year with its year', async () => {
+    jest.useFakeTimers().setSystemTime(new Date(2026, 8, 20, 12));
+    try {
+      const view = await open(summary({ updatedAt: '2025-09-12T10:00:00Z' }));
+      view.getByText('Updated Sep 12, 2025');
+      view.getByLabelText('Best breakup movies. 14 titles. Only you. Updated Sep 12, 2025');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('on 1 January, dates a list updated in December with last year', async () => {
+    jest.useFakeTimers().setSystemTime(new Date(2027, 0, 1, 12));
+    try {
+      const view = await open(summary({ updatedAt: '2026-12-12T10:00:00Z' }));
+      view.getByText('Updated Dec 12, 2026');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 

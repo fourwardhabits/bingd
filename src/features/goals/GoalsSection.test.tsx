@@ -478,13 +478,13 @@ describe('the invitation', () => {
   });
 
   it.each([
-    [320, 1, 'light', true],
-    [390, 1, 'light', true],
-    [320, 1.6, 'light', false],
-    [390, 1.6, 'light', false],
-    [430, 2, 'light', false],
-    [390, 1, 'dark', false],
-  ] as const)('fits the owner action at %i / %s in %s', async (width, fontScale, name, compact) => {
+    [320, 1, 'light'],
+    [390, 1, 'light'],
+    [320, 1.6, 'light'],
+    [390, 1.6, 'light'],
+    [430, 2, 'light'],
+    [390, 1, 'dark'],
+  ] as const)('fits the owner action at %i / %s in %s', async (width, fontScale, name) => {
     mockWindow = { ...mockWindow, width, fontScale };
     await renderWithProviders(
       <ThemeContext.Provider value={themeNamed(name)}>
@@ -492,15 +492,16 @@ describe('the invitation', () => {
       </ThemeContext.Provider>,
     );
     const button = await screen.findByRole('button', { name: 'Set a goal' });
-    if (HONEY && name === 'light') expect(button).toHaveStyle({ minHeight: 48 });
-    if (HONEY && compact) {
-      const row = screen.getByTestId('goals-prompt-heading');
+    if (HONEY) {
+      const row = screen.getByLabelText('Your 2026');
+      expect(row.props.accessibilityRole).toBe('header');
       expect(within(row).getByText('Your 2026')).toBeTruthy();
       expect(within(row).getByRole('button', { name: 'Set a goal' })).toBe(button);
-      expect(StyleSheet.flatten(row.props.style)).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
+      expect(button).toHaveStyle({ minHeight: 44 });
+      expect(StyleSheet.flatten(button.props.style).borderWidth).toBeUndefined();
+      expect(row).toHaveStyle({ flexDirection: 'row', flexWrap: 'wrap' });
       expect(screen.queryByTestId('goals-prompt-row')).toBeNull();
     } else {
-      expect(screen.queryByTestId('goals-prompt-heading')).toBeNull();
       expect(within(screen.getByTestId('goals-prompt-row')).getByText('Set a goal')).toBeTruthy();
     }
     expect(screen.getByText(/Set a goal for how many films/)).toBeTruthy();

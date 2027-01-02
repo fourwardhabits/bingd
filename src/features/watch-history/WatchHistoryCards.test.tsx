@@ -4,6 +4,7 @@ import { StyleSheet } from 'react-native';
 import { addDays, today } from '@/features/collection/dates';
 import { renderWithProviders } from '@/test-utils/render';
 import { theme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 // Imported from `app/` by path, as WatchHistoryScreen.test.tsx does: a test file inside
 // `app/` would be picked up by expo-router's require.context (app-directory.test.ts).
@@ -83,6 +84,8 @@ jest.mock('@/features/watch-history/use-history-title', () => ({
 
 jest.mock('@/features/auth/session', () => ({
   useCurrentProfile: () => ({ id: 'user-1', username: 'sai', display_name: 'Sai' }),
+  // The review editor's audience line reads the author's visibility through the session.
+  useAuth: () => ({ status: 'ready', profile: { id: 'user-1', username: 'sai', display_name: 'Sai' } }),
 }));
 
 jest.mock('@/lib/analytics', () => ({ track: jest.fn() }));
@@ -228,7 +231,7 @@ describe('a watch is a card', () => {
     const view = await renderWithProviders(<WatchHistoryScreen />);
     expect(cardIds(view)).toEqual(['w1']);
     // The count rides in the heading (B3, 2026-11-15); the "Watched once" heading is gone.
-    expect(view.getAllByText('WATCH HISTORY (1)')).toHaveLength(1);
+    expect(view.getAllByText(HONEY ? 'Watch history (1)' : 'WATCH HISTORY (1)')).toHaveLength(1);
     expect(view.queryByText(/^Watched /)).toBeNull();
     expect(view.queryByTestId('watch-history-span')).toBeNull();
     expect(hasRule(view)).toBe(false);
@@ -242,7 +245,7 @@ describe('a watch is a card', () => {
       watch('w4', '2026-10-12'),
     ]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getAllByText('WATCH HISTORY (4)')).toHaveLength(1);
+    expect(view.getAllByText(HONEY ? 'Watch history (4)' : 'WATCH HISTORY (4)')).toHaveLength(1);
     expect(view.queryByText(/^Watched /)).toBeNull();
     expect(cardIds(view)).toEqual(['w4', 'w3', 'w2', 'w1']);
     // One header per year, above its first card.
@@ -692,7 +695,7 @@ describe('the summary and its dates', () => {
   it('one watch: no summary repeating the card’s date', async () => {
     history([watch('w1', '2026-05-28')]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getByText('WATCH HISTORY (1)')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Watch history (1)' : 'WATCH HISTORY (1)')).toBeTruthy();
     expect(lines(view)).toEqual({ first: null, latest: null });
     expect(view.queryByTestId('watch-history-span')).toBeNull();
     expect(view.getByTestId('watch-date-w1').props.children).toBe('May 28, 2026');
@@ -701,7 +704,7 @@ describe('the summary and its dates', () => {
   it('several watches: First watch and Latest watch, one line each', async () => {
     history([watch('w1', '2026-05-28'), watch('w2', '2026-08-02'), watch('w3', '2026-11-13')]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getByText('WATCH HISTORY (3)')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Watch history (3)' : 'WATCH HISTORY (3)')).toBeTruthy();
     expect(lines(view)).toEqual({
       first: 'First watch: May 28, 2026',
       latest: 'Latest watch: November 13, 2026',
@@ -718,7 +721,7 @@ describe('the summary and its dates', () => {
       watch('w2', '2026-11-13', { recordedAt: '2026-11-13T22:00:00Z' }),
     ]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getByText('WATCH HISTORY (2)')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Watch history (2)' : 'WATCH HISTORY (2)')).toBeTruthy();
     expect(lines(view)).toEqual({ first: null, latest: null });
   });
 
@@ -736,7 +739,7 @@ describe('the summary and its dates', () => {
   it('undated only: counted in the heading, with no summary', async () => {
     history([watch('w0', null, { recordedAt: '2024-01-01T10:00:00Z' }), watch('w1', null)]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getByText('WATCH HISTORY (2)')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Watch history (2)' : 'WATCH HISTORY (2)')).toBeTruthy();
     expect(lines(view)).toEqual({ first: null, latest: null });
     expect(view.getByTestId('watch-date-w0').props.children).toBe('Earlier');
   });
@@ -748,7 +751,7 @@ describe('the summary and its dates', () => {
       watch('w2', '2025-06-01'),
     ]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getByText('WATCH HISTORY (3)')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Watch history (3)' : 'WATCH HISTORY (3)')).toBeTruthy();
     expect(lines(view)).toEqual({
       first: 'First watch: March 4, 2024',
       latest: 'Latest watch: June 1, 2025',
@@ -758,22 +761,53 @@ describe('the summary and its dates', () => {
   it('one dated watch beside an undated one: no summary', async () => {
     history([watch('w0', null), watch('w1', '2026-05-28')]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getByText('WATCH HISTORY (2)')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Watch history (2)' : 'WATCH HISTORY (2)')).toBeTruthy();
     expect(lines(view)).toEqual({ first: null, latest: null });
   });
 
   it('a date this year, even today’s, carries its year and is never Today or Yesterday', async () => {
     const now = today();
     const yesterday = addDays(now, -1);
-    const year = now.slice(0, 4);
-    history([watch('w1', yesterday), watch('w2', now)]);
+    // Each watch's own year. On 1 January yesterday is last year, and asserting one shared
+    // year for both failed the first time CI ran on that date (PR #415).
+    const watches = [
+      ['w1', yesterday],
+      ['w2', now],
+    ] as const;
+    history(watches.map(([id, on]) => watch(id, on)));
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    for (const id of ['w1', 'w2']) {
+    for (const [id, on] of watches) {
       const date = String(view.getByTestId(`watch-date-${id}`).props.children);
-      expect(date).toMatch(new RegExp(`\\b${year}$`));
+      expect(date).toMatch(new RegExp(`\\b${on.slice(0, 4)}$`));
       expect(date).not.toMatch(/Today|Yesterday/);
     }
-    expect(String(lines(view).latest)).toMatch(new RegExp(`^Latest watch: .*\\b${year}$`));
+    expect(String(lines(view).latest)).toMatch(
+      new RegExp(`^Latest watch: .*\\b${now.slice(0, 4)}$`),
+    );
     expect(view.queryByText(/Today|Yesterday/)).toBeNull();
+  });
+
+  it('across New Year: 31 December and 1 January each carry their own year', async () => {
+    // Pinned to midday on 1 January, so "yesterday" is 31 December of the year before.
+    jest.useFakeTimers().setSystemTime(new Date(2027, 0, 1, 12));
+    try {
+      expect(today()).toBe('2027-01-01');
+      expect(addDays(today(), -1)).toBe('2026-12-31');
+      history([watch('w1', '2026-12-31'), watch('w2', '2027-01-01')]);
+      const view = await renderWithProviders(<WatchHistoryScreen />);
+
+      expect(cardIds(view)).toEqual(['w2', 'w1']);
+      expect(view.getByTestId('watch-date-w1').props.children).toBe('December 31, 2026');
+      expect(view.getByTestId('watch-date-w2').props.children).toBe('January 1, 2027');
+      expect(lines(view)).toEqual({
+        first: 'First watch: December 31, 2026',
+        latest: 'Latest watch: January 1, 2027',
+      });
+      // One header per year, above its card.
+      for (const year of ['2027', '2026']) expect(view.getAllByText(year)).toHaveLength(1);
+      expect(view.queryByText(/Today|Yesterday/)).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

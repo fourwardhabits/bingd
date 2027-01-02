@@ -639,7 +639,12 @@ describe('a causal group reads in the order it happened', () => {
     // announces at *that* instant instead -- a different timestamp again, still before
     // the ranking, still unclaimed by any activity.
     const user = await t.createUser({ username: 'causal_goal_logfirst' });
-    const year = new Date().getUTCFullYear();
+    // The database's own calendar is the fixture authority: the goal's year and the
+    // stamped date come from the same `current_date`, so the date is never in its future.
+    const { rows: [today] } = await t.sql(
+      `select extract(year from current_date)::int as goal_year,
+              to_char(current_date, 'YYYY-MM-DD') as watched_on`);
+    const { goal_year: year, watched_on: watchedOn } = today;
     await t.sql(
       `insert into watch_goals (user_id, year, category, target) values ($1, $2, 'movies', 1)`,
       [user, year],
@@ -651,7 +656,7 @@ describe('a causal group reads in the order it happened', () => {
     // Step one: the bucket. No date yet, so no goal.
     await t.sql(`select set_bucket(gen_random_uuid(), $1, 'loved')`, [film]);
     // Step two: the sheet's own date stamp, in its own statement and its own instant.
-    await t.sql(`select log_watched(gen_random_uuid(), $1, make_date($2, 6, 1))`, [film, year]);
+    await t.sql(`select log_watched(gen_random_uuid(), $1, $2::date)`, [film, watchedOn]);
 
     const beforeRanking = (
       await t.sql(
