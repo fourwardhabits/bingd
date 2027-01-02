@@ -64,6 +64,7 @@ it('provides 145 editorial shelves with fixed art plus five live shelves and shu
 it('sorts without hiding awards and opens the detail route', async () => {
   await renderWithProviders(<Album userId="me" viewerId="me" />);
   const heading = await screen.findByText('bingd Awards (2)');
+  expect(screen.getAllByTestId(/^illustration-/)[0]?.props.testID).toBe('illustration-movie-muncher-bronze');
   expect(heading).toBeTruthy();
   if (HONEY) expect(heading).toHaveStyle({ color: shades.ink });
   await fireEvent.press(await screen.findByLabelText('Sort awards'));
@@ -151,4 +152,69 @@ it('shows a new award with its own earned tier, next threshold and pin option', 
   expect(screen.getAllByTestId('illustration-rom-com-bronze')).toHaveLength(2);
   expect(screen.getByText('Watched 5 movies tagged both Romance and Comedy')).toBeTruthy();
   expect(screen.getByText('Pin to profile')).toBeTruthy();
+});
+
+it('opens a visitor album in tier order and preserves catalog order within each tier', async () => {
+  mockRpc.mockResolvedValueOnce({
+    data: {
+      pins: ['movie-muncher'],
+      counts: { 'movie-muncher': 478, 'two-screen-life': 33 },
+      earned: { 'season-ticket': 3, 'movie-muncher': 1, 'one-done': 3, 'season-snacker': 2 },
+    },
+    error: null,
+  });
+  await renderWithProviders(<Album userId="other" viewerId="me" />);
+  expect(await screen.findByText('bingd Awards (4)')).toBeTruthy();
+  const firstFive = () =>
+    screen.getAllByTestId(/^illustration-/).slice(0, 5).map((el) => el.props.testID);
+  const tierOrder = [
+    'illustration-one-done-gold',
+    'illustration-season-ticket-gold',
+    'illustration-season-snacker-silver',
+    'illustration-movie-muncher-bronze',
+    'illustration-invite-instigator-locked',
+  ];
+  expect(firstFive()).toEqual(tierOrder);
+  expect(screen.queryByText(/to Silver|to Gold|Gold earned|478/)).toBeNull();
+
+  await fireEvent.press(screen.getByLabelText('Sort awards'));
+  await fireEvent.press(screen.getByLabelText('Sort, Earned first'));
+  await fireEvent.press(screen.getByText('Default'));
+  await fireEvent.press(screen.getByText('Apply'));
+  expect(firstFive()[0]).toBe('illustration-movie-muncher-bronze');
+  await fireEvent.press(screen.getByLabelText('Sort awards'));
+  await fireEvent.press(screen.getByText('Reset'));
+  await fireEvent.press(screen.getByText('Apply'));
+  expect(firstFive()).toEqual(tierOrder);
+
+  await fireEvent.press(screen.getByText('Channel Hopper'));
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/awards/book',
+    params: { user: 'other', key: 'two-screen-life' },
+  });
+});
+
+it('shows the locked catalog with no visible unlocks and counts only earned awards', async () => {
+  mockRpc.mockResolvedValueOnce({ data: { counts: {}, earned: {}, pins: [] }, error: null });
+  await renderWithProviders(<Album userId="other" viewerId="me" />);
+  expect(await screen.findByText('bingd Awards (0)')).toBeTruthy();
+  expect(screen.getByTestId('illustration-movie-muncher-locked')).toBeTruthy();
+  expect(screen.getByText('First Stamp')).toBeTruthy();
+  expect(screen.queryByText('No awards to show here yet.')).toBeNull();
+});
+
+it('opens a visitor’s locked award with criteria but no private progress or pin actions', async () => {
+  await renderWithProviders(<Album userId="other" viewerId="me" award="two-screen-life" />);
+  expect(await screen.findByLabelText('Bronze locked')).toBeTruthy();
+  expect(screen.getByLabelText('Silver locked')).toBeTruthy();
+  expect(screen.getByLabelText('Gold locked')).toBeTruthy();
+  expect(screen.getByText('Both Worlds')).toBeTruthy();
+  expect(screen.queryByText(/of 5 movies|to Bronze|pin to profile/i)).toBeNull();
+});
+
+it('keeps a visitor’s earned detail read-only even for a pinned award', async () => {
+  await renderWithProviders(<Album userId="other" viewerId="me" award="movie-muncher" />);
+  expect(await screen.findByLabelText('Bronze earned')).toBeTruthy();
+  expect(screen.getByLabelText('Silver locked')).toBeTruthy();
+  expect(screen.queryByText(/to Silver|pin from profile|pin to profile/i)).toBeNull();
 });

@@ -65,27 +65,27 @@ it('groups actual contributing seasons by show id excluding specials, duplicates
     ]),
   ).toEqual([{ name: 'Test', id: 'id', numbers: [1, 2, 3] }]);
 });
-it('keeps 100 awards, stable ties and personal progress private', () => {
+it('keeps 100 awards and the default order within each tier', () => {
   const b = {
     earned: { 'season-ticket': 3, 'movie-muncher': 1, 'season-snacker': 1 },
     pins: [],
     counts: {},
   };
-  const def = orderedAwards(b, true, 'Default');
+  const def = orderedAwards(b, 'Default');
   expect(def.slice(0, 3).map((x) => x.key)).toEqual([
     'movie-muncher',
     'season-snacker',
     'invite-instigator',
   ]);
-  const ordered = orderedAwards(b, true, 'Earned first');
+  const ordered = orderedAwards(b, 'Earned first');
   expect(ordered).toHaveLength(100);
   expect(ordered.slice(0, 3).map((x) => x.key)).toEqual([
     'season-ticket',
     'movie-muncher',
     'season-snacker',
   ]);
-  expect(orderedAwards(b, true, 'Unearned first')[99]?.key).toBe('season-ticket');
-  expect(orderedAwards(b, false, 'Default')).toHaveLength(3);
+  expect(orderedAwards(b, 'Unearned first')[99]?.key).toBe('season-ticket');
+  expect(ordered.slice(3)).toEqual(def.filter((a) => !(a.key in b.earned)));
 });
 it('includes a criterion and a metal for all 300 tiers', () => {
   for (const t of album)
