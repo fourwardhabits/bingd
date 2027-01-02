@@ -42,7 +42,10 @@ jest.mock('@/lib/analytics', () => ({ track: (...a: unknown[]) => mockTrack(...a
 const mockTables: Record<string, unknown[]> = {};
 jest.mock('@/lib/supabase', () => ({
   supabase: {
-    rpc: () => Promise.resolve({ data: [], error: null }),
+    rpc: (name: string) => Promise.resolve({
+      data: name === 'award_book_v2' ? { counts: {}, earned: {}, pins: [] } : [],
+      error: null,
+    }),
     from: (table: string) => {
       const chain: Record<string, unknown> = {};
       const result = () => Promise.resolve({ data: mockTables[table] ?? [], error: null });
@@ -151,6 +154,12 @@ const UNRANKED_FILM = {
 };
 
 const CASES = [
+  {
+    tab: 'Annual goals',
+    url: `/profile?goalYear=${new Date().getFullYear()}`,
+    pathname: '/profile',
+    applied: () => expect(screen.getByText(`Your ${new Date().getFullYear()} goals`)).toBeTruthy(),
+  },
   {
     tab: 'Feed',
     url: '/?show=people&from=onboarding',

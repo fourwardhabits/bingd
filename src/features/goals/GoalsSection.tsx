@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 
 import { queryKeys } from '@/lib/query';
@@ -27,6 +27,9 @@ export type GoalsSectionProps = {
   /** Overridable so a test — or a later year-in-review screen — can ask about another
    *  year without this component reaching for the clock itself. */
   year?: number;
+  /** Optional one-shot entry on the owner’s profile, consumed even on a stale link. */
+  reminderYear?: string;
+  onReminderHandled?: () => void;
   /**
    * Opens a title from the drill-down.
    *
@@ -62,6 +65,8 @@ export type GoalsSectionProps = {
 export function GoalsSection({
   userId,
   year = currentYear(),
+  reminderYear,
+  onReminderHandled,
   onPressTitle,
   streakUserId,
   headingSize,
@@ -74,6 +79,26 @@ export function GoalsSection({
   // section are independent states rather than one enum, because editing a target and
   // reading what counted are different questions about the same row.
   const [inspecting, setInspecting] = useState<GoalCategory | null>(null);
+
+  // A goal might have been set on another device since the reminder was created.
+  // Join an in-flight read or refresh cached data before opening a blank editor.
+  const { refetch } = goals;
+  useEffect(() => {
+    if (reminderYear === undefined || !onReminderHandled) return;
+    if (userId !== streakUserId || reminderYear !== String(year) || year !== currentYear()) {
+      onReminderHandled();
+      return;
+    }
+    let active = true;
+    void refetch({ cancelRefetch: false }).then((result) => {
+      if (!active) return;
+      if (result.isSuccess && result.data.statuses.length === 0 && year === currentYear()) {
+        setEditing(true);
+      }
+      onReminderHandled();
+    });
+    return () => { active = false; };
+  }, [reminderYear, onReminderHandled, year, userId, streakUserId, refetch]);
 
   const save = async (changes: { category: GoalCategory; target: number | null }[]) => {
     if (saving) return false;
