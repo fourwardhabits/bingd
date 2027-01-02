@@ -2559,3 +2559,15 @@ describe('a comment notification, tapped and read', () => {
     expect(view.queryByText(/on your activity/)).toBeNull();
   });
 });
+
+it('opens the goal editor from an actorless New Year invitation', async () => {
+  mockNotifications.push(follow({
+    id: 'year', kind: 'goal_reminder_2027', type: 'goal_reminder_2027',
+    actor_id: null, actor_username: null, actor_display_name: null,
+    subject_id: null, subject_type: null,
+  }));
+  const view = await open();
+  const message = await view.findByText('Happy New Year! Set your 2027 movie or TV season goal.');
+  await fireEvent.press(message);
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/profile', params: { goalYear: '2027' } });
+});

@@ -993,7 +993,7 @@ export default function NotificationsScreen() {
                               ? // The earned tier, from the same function the row's own
                                 // sentence and the Awards sheet read.
                                 `You earned ${row.award?.title ?? 'a new Award'}`
-                              : row.kind === 'goal_completed' || IMPORT_KINDS.has(row.kind)
+                              : row.kind === 'goal_completed' || row.kind === 'goal_reminder_2027' || IMPORT_KINDS.has(row.kind)
                                 ? // The second actorless sentence. `verbFor` returns the
                                   // whole clause here, so there is no name to template in
                                   // and no "null" to read aloud.
@@ -1065,7 +1065,7 @@ export default function NotificationsScreen() {
                                   }
                                 />
                               </View>
-                            ) : row.kind === 'goal_completed' ? (
+                            ) : row.kind === 'goal_completed' || row.kind === 'goal_reminder_2027' ? (
                               // The same flag the feed row leads with, at avatar size. An
                               // empty avatar chip would say "somebody unnameable" where the
                               // truth is that nobody did this to them.
@@ -1171,6 +1171,8 @@ export default function NotificationsScreen() {
                                   row.importProvider,
                                 )}
                               </Text>
+                            ) : row.kind === 'goal_reminder_2027' ? (
+                              <Text variant="callout">{verbFor(row.kind, null, null)}</Text>
                             ) : row.kind === 'goal_completed' ? (
                               /* "You hit your 2026 Movies goal 🎉" — the founder's copy.
                                The goal takes the emphasis every other row gives the actor,

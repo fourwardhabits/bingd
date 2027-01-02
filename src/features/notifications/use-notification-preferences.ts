@@ -136,7 +136,7 @@ export const SECTIONS: readonly NotificationSection[] = [
       {
         key: 'awards',
         label: 'bingd Awards',
-        description: 'You reach a new tier on an Award.',
+        description: 'Award tiers, goal completions and annual goal reminders.',
       },
     ],
   },

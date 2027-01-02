@@ -142,6 +142,7 @@ export type NotificationKind =
    * migration's own rollout all produce nothing.
    */
   | 'goal_completed'
+  | 'goal_reminder_2027'
   /**
    * A Letterboxd import's lifecycle (20260917001500): accepted, finished, or failed after
    * starting. Actorless, and `subject_type = 'import_job'` names the job a tap opens.
@@ -346,6 +347,7 @@ const KINDS = new Set<string>([
   'friendship',
   'award_earned',
   'goal_completed',
+  'goal_reminder_2027',
   'import_started',
   'import_completed',
   'import_failed',
@@ -366,6 +368,7 @@ const KINDS = new Set<string>([
 const ACTORLESS_KINDS = new Set<string>([
   'award_earned',
   'goal_completed',
+  'goal_reminder_2027',
   'import_started',
   'import_completed',
   'import_failed',
@@ -909,6 +912,8 @@ export function verbFor(
      * copy and is the only one in this file: a goal is the single most deliberate thing
      * anybody does in this app, and it is the one place a 🎉 is not decoration.
      */
+    case 'goal_reminder_2027':
+      return 'Happy New Year! Set your 2027 movie or TV season goal.';
     case 'goal_completed':
       return goal
         ? `You hit your ${goal.year} ${GOAL_LABEL[goal.category]} goal 🎉`
