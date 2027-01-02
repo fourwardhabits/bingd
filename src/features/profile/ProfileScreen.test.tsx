@@ -1312,7 +1312,11 @@ describe('the profile card', () => {
       expect(within(top).queryByRole('button', { name: 'Edit profile' })).toBeNull();
       expect(within(identity).getByText('@sai')).toBeTruthy();
       expect(within(identity).getAllByTestId('profile-rule')).toHaveLength(2);
-      const actions = within(identity).getByTestId('profile-actions-text');
+      expect(within(identity).getByTestId('profile-handle-row')).toBeTruthy();
+      const actions = within(identity).getByTestId('profile-actions-pair');
+      for (const button of within(actions).getAllByRole('button')) {
+        expect(button).toHaveStyle({ borderColor: theme.semantic.action, borderWidth: 2, minHeight: 36 });
+      }
       expect(within(actions).getByRole('button', { name: 'Share profile' })).toBeTruthy();
       expect(within(actions).getByRole('button', { name: 'Invite friends' })).toBeTruthy();
       return;

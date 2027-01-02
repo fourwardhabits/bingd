@@ -4440,7 +4440,7 @@ describe('the refresh after a first log', () => {
 
 /**
  * **The owner's artwork head** (BI3, new layout): the still fades into the sheet's colour, the
- * label and Close sit over it, the poster, serif title and one compact metadata line sit where
+ * Close button sits over it, the poster, serif title and one compact metadata line sit where
  * the fade ends, and "How was it?" heads the three tiles without being read twice.
  */
 (HONEY_LOG ? describe : describe.skip)('the artwork head (new layout)', () => {
@@ -4451,7 +4451,8 @@ describe('the refresh after a first log', () => {
       { onClose },
     );
     const head = sheet.getByTestId('log-artwork-head');
-    expect(within(head).getByText('Rank movie')).toBeTruthy();
+    expect(within(head).queryByText('Rank movie')).toBeNull();
+    expect(within(head).getByRole('header', { name: 'Film A' })).toBeTruthy();
     expect(within(head).getByTestId('log-heading')).toHaveTextContent('Film A');
     expect(within(head).getByText('2010 · Movie')).toBeTruthy();
     expect(JSON.stringify(sheet.getByTestId('log-artwork').props.source)).toContain('b.jpg');
@@ -4473,7 +4474,7 @@ describe('the refresh after a first log', () => {
       posterUri: 'https://example.test/season.jpg',
       year: 2022,
     });
-    expect(sheet.getByText('Rank season')).toBeTruthy();
+    expect(sheet.queryByText('Rank season')).toBeNull();
     expect(sheet.getByText('2022 · TV season')).toBeTruthy();
     expect(JSON.stringify(sheet.getByTestId('log-artwork').props.source)).toContain('season.jpg');
   });

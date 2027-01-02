@@ -23,8 +23,8 @@ export type LogPageHeadProps = {
   heading: string;
   /** One compact metadata line: `2025 · Movie`, `Another watch · 2025`. */
   meta: string;
-  /** What the page is for, beside the back chevron: `Rank movie`, `Log another watch`. */
-  label: string;
+  /** Reserved for ranking steps and the completed ranking. */
+  label?: string;
   onClose: () => void;
 };
 
@@ -37,7 +37,7 @@ export type LogPageHeadProps = {
  * ends. The same head for logging a film, a season, a whole show and another watch, so the
  * two log pages are one design. Pictures only: nothing here is fetched.
  *
- * The back chevron is the page's one way out besides Android Back; it is named "Close"
+ * The close button and Android Back both dismiss the page. The button is named "Close"
  * because it closes the page (nothing is lost: every row writes on its own, or the draft is
  * the sheet's), and there is no second ✕.
  */
@@ -98,15 +98,17 @@ export function LogPageHead({
           >
             <Ionicons name="close" size={theme.layout.icon.md} color={ARTWORK_INK} />
           </Pressable>
-          <Text
-            variant="headline"
-            style={styles.artLabel}
-            accessibilityRole="header"
-            numberOfLines={1}
-            maxFontSizeMultiplier={1.5}
-          >
-            {label}
-          </Text>
+          {label ? (
+            <Text
+              variant="headline"
+              style={styles.artLabel}
+              accessibilityRole="header"
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.5}
+            >
+              {label}
+            </Text>
+          ) : null}
         </View>
       </View>
       <View style={styles.identity}>
@@ -115,6 +117,7 @@ export function LogPageHead({
           <Text
             variant="title1"
             heading="media"
+            accessibilityRole={label ? undefined : 'header'}
             style={{ fontSize: 34, lineHeight: 45 }}
             maxFontSizeMultiplier={1.4}
             testID="log-heading"
@@ -164,7 +167,7 @@ const useStyles = createThemedStyles((theme) => ({
   artScrim: {
     experimental_backgroundImage: `linear-gradient(to bottom, ${inkAlpha(0.75)} 0%, ${inkAlpha(0.65)} 16%, ${inkAlpha(0.22)} 32%, ${inkAlpha(0)} 55%)`,
   },
-  // The compact back bar: a 44pt chevron on the gutter, the page's name beside it.
+  // Reversing the row keeps Close on the right even when there is no label.
   artBar: {
     flexDirection: 'row-reverse',
     alignItems: 'center',

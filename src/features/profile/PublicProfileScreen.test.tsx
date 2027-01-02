@@ -1463,7 +1463,7 @@ describe('the shape of somebody else’s profile', () => {
     if (HONEY) {
       // Founder, 2026-12-31 (superseding §68 C / BI3, which put the relationship in the
       // identity row beside the photo): the identity row holds no control, and under the
-      // stats Share profile and Follow are two equal halves of one row.
+      // stats Share profile and Follow are centred together.
       const top = view.getByTestId('profile-identity-row');
       expect(within(top).queryByRole('button', { name: 'Follow' })).toBeNull();
       const pair = view.getByTestId('profile-actions-pair');
@@ -1472,7 +1472,7 @@ describe('the shape of somebody else’s profile', () => {
       expect(within(left!).getByRole('button', { name: SHARE })).toBeTruthy();
       expect(within(right!).getByRole('button', { name: 'Follow' })).toBeTruthy();
       for (const half of [left, right] as unknown as { props: { style: unknown } }[]) {
-        expect(StyleSheet.flatten(half.props.style as never)).toMatchObject({ flex: 1 });
+        expect(StyleSheet.flatten(half.props.style as never)).toMatchObject({ maxWidth: '100%', paddingVertical: 4 });
       }
       return;
     }
@@ -1507,10 +1507,7 @@ describe('the shape of somebody else’s profile', () => {
     const style = StyleSheet.flatten(follow.props.style);
     expect(style.backgroundColor).toBe(theme.semantic.action);
     const slop = (follow.props.hitSlop ?? { top: 0, bottom: 0 }) as { top: number; bottom: number };
-    // The new layout's pair is the regular button, whose own 48pt box is the target.
-    expect((style.minHeight as number) + slop.top + slop.bottom).toBe(
-      HONEY ? theme.layout.buttonMinHeight : 44,
-    );
+    expect((style.minHeight as number) + slop.top + slop.bottom).toBe(44);
   });
 
   it('keeps Requested the same height as Share, each hugging its own label', async () => {
@@ -1541,7 +1538,7 @@ describe('the shape of somebody else’s profile', () => {
 
     expect(view.queryByRole('button', { name: 'Follow' })).toBeNull();
     expect(
-      view.getByTestId(HONEY ? 'profile-actions-text' : 'profile-actions-compact').children,
+      view.getByTestId(HONEY ? 'profile-actions-pair' : 'profile-actions-compact').children,
     ).toHaveLength(1);
   });
 

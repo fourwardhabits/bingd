@@ -105,10 +105,8 @@ export function InviteFriendsButton({
     return (
       <Button
         label={opening ? 'Opening…' : 'Invite friends'}
-        kind="secondary"
-        icon="person-add-outline"
-        inset="snug"
-        stretch
+        kind="outline"
+        size="sm"
         onPress={() => void invite()}
         testID="profile-invite"
       />

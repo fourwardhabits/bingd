@@ -4,6 +4,7 @@ import { StyleSheet } from 'react-native';
 import { addDays, today } from '@/features/collection/dates';
 import { renderWithProviders } from '@/test-utils/render';
 import { theme } from '@/ui/tokens';
+import { HONEY } from '@/ui/tokens/wine';
 
 // Imported from `app/` by path, as WatchHistoryScreen.test.tsx does: a test file inside
 // `app/` would be picked up by expo-router's require.context (app-directory.test.ts).
@@ -230,7 +231,7 @@ describe('a watch is a card', () => {
     const view = await renderWithProviders(<WatchHistoryScreen />);
     expect(cardIds(view)).toEqual(['w1']);
     // The count rides in the heading (B3, 2026-11-15); the "Watched once" heading is gone.
-    expect(view.getAllByText('WATCH HISTORY (1)')).toHaveLength(1);
+    expect(view.getAllByText(HONEY ? 'Watch history (1)' : 'WATCH HISTORY (1)')).toHaveLength(1);
     expect(view.queryByText(/^Watched /)).toBeNull();
     expect(view.queryByTestId('watch-history-span')).toBeNull();
     expect(hasRule(view)).toBe(false);
@@ -244,7 +245,7 @@ describe('a watch is a card', () => {
       watch('w4', '2026-10-12'),
     ]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getAllByText('WATCH HISTORY (4)')).toHaveLength(1);
+    expect(view.getAllByText(HONEY ? 'Watch history (4)' : 'WATCH HISTORY (4)')).toHaveLength(1);
     expect(view.queryByText(/^Watched /)).toBeNull();
     expect(cardIds(view)).toEqual(['w4', 'w3', 'w2', 'w1']);
     // One header per year, above its first card.
@@ -694,7 +695,7 @@ describe('the summary and its dates', () => {
   it('one watch: no summary repeating the card’s date', async () => {
     history([watch('w1', '2026-05-28')]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getByText('WATCH HISTORY (1)')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Watch history (1)' : 'WATCH HISTORY (1)')).toBeTruthy();
     expect(lines(view)).toEqual({ first: null, latest: null });
     expect(view.queryByTestId('watch-history-span')).toBeNull();
     expect(view.getByTestId('watch-date-w1').props.children).toBe('May 28, 2026');
@@ -703,7 +704,7 @@ describe('the summary and its dates', () => {
   it('several watches: First watch and Latest watch, one line each', async () => {
     history([watch('w1', '2026-05-28'), watch('w2', '2026-08-02'), watch('w3', '2026-11-13')]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getByText('WATCH HISTORY (3)')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Watch history (3)' : 'WATCH HISTORY (3)')).toBeTruthy();
     expect(lines(view)).toEqual({
       first: 'First watch: May 28, 2026',
       latest: 'Latest watch: November 13, 2026',
@@ -720,7 +721,7 @@ describe('the summary and its dates', () => {
       watch('w2', '2026-11-13', { recordedAt: '2026-11-13T22:00:00Z' }),
     ]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getByText('WATCH HISTORY (2)')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Watch history (2)' : 'WATCH HISTORY (2)')).toBeTruthy();
     expect(lines(view)).toEqual({ first: null, latest: null });
   });
 
@@ -738,7 +739,7 @@ describe('the summary and its dates', () => {
   it('undated only: counted in the heading, with no summary', async () => {
     history([watch('w0', null, { recordedAt: '2024-01-01T10:00:00Z' }), watch('w1', null)]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getByText('WATCH HISTORY (2)')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Watch history (2)' : 'WATCH HISTORY (2)')).toBeTruthy();
     expect(lines(view)).toEqual({ first: null, latest: null });
     expect(view.getByTestId('watch-date-w0').props.children).toBe('Earlier');
   });
@@ -750,7 +751,7 @@ describe('the summary and its dates', () => {
       watch('w2', '2025-06-01'),
     ]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getByText('WATCH HISTORY (3)')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Watch history (3)' : 'WATCH HISTORY (3)')).toBeTruthy();
     expect(lines(view)).toEqual({
       first: 'First watch: March 4, 2024',
       latest: 'Latest watch: June 1, 2025',
@@ -760,7 +761,7 @@ describe('the summary and its dates', () => {
   it('one dated watch beside an undated one: no summary', async () => {
     history([watch('w0', null), watch('w1', '2026-05-28')]);
     const view = await renderWithProviders(<WatchHistoryScreen />);
-    expect(view.getByText('WATCH HISTORY (2)')).toBeTruthy();
+    expect(view.getByText(HONEY ? 'Watch history (2)' : 'WATCH HISTORY (2)')).toBeTruthy();
     expect(lines(view)).toEqual({ first: null, latest: null });
   });
 

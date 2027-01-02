@@ -731,7 +731,8 @@ describe('a share whose answer is lost (B1225)', () => {
         />,
       );
       expect(view.getByTestId('log-artwork-head')).toBeTruthy();
-      expect(view.getByText('Log rewatch')).toBeTruthy();
+      expect(view.queryByText('Log rewatch')).toBeNull();
+      expect(view.getByRole('header', { name: 'The Operative' })).toBeTruthy();
       expect(view.getByText('2024')).toBeTruthy();
       expect(JSON.stringify(view.getByTestId('log-artwork').props.source)).toContain('b.jpg');
       const body = StyleSheet.flatten(view.getByTestId('sheet-body').props.style);

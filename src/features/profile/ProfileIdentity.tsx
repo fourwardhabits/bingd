@@ -141,27 +141,13 @@ export type ProfileIdentityProps = {
    */
   coverOverlap?: number;
   /**
-   * **On the page, under the cover** (§68 C, new layout). No card: the avatar alone rises
-   * `avatarMeet` onto the cover's lower edge with `aside` (the owner's *Edit profile*) at
-   * its right; then the serif name with up to two link icons beside it when they fit, the
-   * handle, Taste Match and bio; one rule; the four stats; one rule; the actions.
+   * Owner and visitor share the same flat header. Social links sit next to the complete
+   * handle when they fit, otherwise on their own line before the bio. Only the locked
+   * profile uses the inline relationship control.
    */
   flat?: boolean;
   avatarMeet?: number;
   aside?: ReactNode;
-  /**
-   * **Somebody else's readable profile, in the new layout** (founder, 2026-12-31). With
-   * `flat` only. The name on its own line; under it the handle, with one or two link icons
-   * beside it only when the whole handle and the icons' full targets measurably fit the
-   * width the photo leaves; then Match on a line of its own — moved under the photo, at
-   * the full width, when it does not fit beside it. Otherwise every icon moves to one row
-   * of its own after Match and before the bio. Nothing is drawn under the bio, and `aside`
-   * is not drawn: the relationship is in `controls`, beside Share profile.
-   *
-   * The owner's profile, your own handle reached by URL, the locked shell and the minimal
-   * layout do not pass it and are unchanged.
-   */
-  visitor?: boolean;
 };
 
 /** An inline link cell (`SocialLinkRow`'s `inlineTargets`): the whole 48pt target. */
@@ -172,7 +158,7 @@ const INLINE_LINK_GAP = 4;
 export const HANDLE_TO_LINKS = 8;
 
 /**
- * Where the visitor header puts its links and its Match line, from measured widths.
+ * Where the shared header puts its links and optional Match line, from measured widths.
  *
  * Every input is measured from something the decision does not move — the column the photo
  * leaves is `flex: 1` beside a fixed photo, and the handle and Match are measured at their
@@ -289,12 +275,11 @@ export function ProfileIdentity({
   flat = false,
   avatarMeet = 0,
   aside,
-  visitor = false,
 }: ProfileIdentityProps) {
   const styles = useStyles();
   const theme = useTheme();
   const { width: windowWidth, fontScale: windowScale } = useWindowDimensions();
-  /** The visitor header's measurements: the photo's column, and the handle and Match off-screen. */
+  /** The shared header's measurements: the photo's column, and the handle and Match off-screen. */
   const [measured, setMeasured] = useState<{ column?: number; handle?: number; match?: number }>(
     {},
   );
@@ -302,7 +287,7 @@ export function ProfileIdentity({
     const width = event.nativeEvent.layout.width;
     setMeasured((prev) => (prev[key] === width ? prev : { ...prev, [key]: width }));
   };
-  if (flat && visitor) {
+  if (flat) {
     const portrait = profilePortrait(windowWidth, windowScale);
     const { linksBeside, matchBelow } = visitorIdentityLayout({
       columnWidth: measured.column,
@@ -373,6 +358,7 @@ export function ProfileIdentity({
               ) : null}
             </View>
             {matchBelow ? null : match}
+            {aside ? <View style={styles.asideUnder}>{aside}</View> : null}
           </View>
           <View style={[styles.avatar, { marginTop: portrait.marginTop }]}>
             <View style={styles.avatarRing} testID="profile-avatar-ring">
@@ -389,91 +375,13 @@ export function ProfileIdentity({
         {/* Every link, once, in canonical order, on a row of its own after Match and before
             the bio — and no row at all when there are none (`SocialLinkRow` returns null). */}
         {linksBeside ? null : (
-          <SocialLinkRow links={socialLinks} style={styles.visitorSocial} />
+          <SocialLinkRow links={socialLinks} style={styles.flatSocial} />
         )}
         {bio ? (
           <Text variant="body" style={styles.flatBio} testID="profile-bio">
             {bio}
           </Text>
         ) : null}
-        {statsFallback || stats ? <View style={styles.rule} testID="profile-rule" /> : null}
-        {statsFallback ? (
-          statsFallback
-        ) : stats ? (
-          <StatRow
-            bare
-            centered
-            stats={[
-              {
-                label: 'Movies',
-                value: stats.movies,
-                onPress: onPressMovies,
-                hint: 'Opens the list',
-              },
-              {
-                label: 'TV Shows',
-                value: stats.seasons,
-                onPress: onPressSeasons,
-                hint: 'Opens the list',
-              },
-              {
-                label: 'Following',
-                value: stats.following,
-                onPress: onPressFollowing,
-                hint: 'Opens the list',
-              },
-              {
-                label: 'Followers',
-                value: stats.followers,
-                onPress: onPressFollowers,
-                hint: 'Opens the list',
-              },
-            ]}
-          />
-        ) : null}
-        {controls ? (
-          <>
-            {statsFallback || stats ? <View style={styles.rule} testID="profile-rule" /> : null}
-            <View style={styles.flatControls}>{controls}</View>
-          </>
-        ) : null}
-      </View>
-    );
-  }
-  if (flat) {
-    const portrait = profilePortrait(windowWidth, windowScale);
-    return (
-      <View style={styles.flat} testID="profile-identity">
-        <View
-          style={[styles.flatTop, { marginTop: -avatarMeet }]}
-          testID="profile-identity-row"
-        >
-          <View style={[styles.copy, { paddingTop: avatarMeet + theme.space[3] }]}>
-            {/* Wraps rather than shrinks: a long or enlarged name takes more lines. */}
-            <Text variant="title1" tone="action" style={{fontFamily:'PlayfairDisplay_700Bold',lineHeight:38}} testID="profile-name" >
-              {name}
-            </Text>
-            <Text variant="callout" tone="secondary" numberOfLines={1}>
-              @{username}
-            </Text>
-            {match}
-            {/* Somebody else's relationship (Follow, Requested, Following) stays in the
-                identity row, under the name and beside the photo (BI3). */}
-            {aside ? <View style={styles.asideUnder}>{aside}</View> : null}
-          </View>
-          <View style={[styles.avatar, { marginTop: portrait.marginTop }]}>
-            <View style={styles.avatarRing} testID="profile-avatar-ring">
-              <Avatar size={portrait.size} uri={avatarUri} name={name} />
-            </View>
-            {badge}
-          </View>
-        </View>
-        {bio ? (
-          <Text variant="body" style={styles.flatBio} testID="profile-bio">
-            {bio}
-          </Text>
-        ) : null}
-        <SocialLinkRow links={socialLinks} style={styles.flatSocial} />
         {statsFallback || stats ? <View style={styles.rule} testID="profile-rule" /> : null}
         {statsFallback ? (
           statsFallback
@@ -681,10 +589,6 @@ const useStyles = createThemedStyles((theme) => ({
     paddingTop: theme.space[3],
   },
   flatBio: { paddingTop: theme.space[2], color: theme.text.primary },
-  flatSocial: {
-    marginLeft: -(theme.layout.control.chipHeight - theme.layout.icon.sm) / 2,
-    paddingTop: theme.space[1],
-  },
   rule: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: theme.border.hairline,
@@ -693,7 +597,7 @@ const useStyles = createThemedStyles((theme) => ({
   },
   flatControls: { paddingTop: theme.space[1] },
   /**
-   * The visitor header's measuring copies: out of the flow, invisible and untouchable.
+   * The shared header's measuring copies: out of the flow, invisible and untouchable.
    * Each item hugs its content, so its width is the natural width, bounded by the page.
    */
   measure: { position: 'absolute', left: 0, top: 0, opacity: 0, alignItems: 'flex-start' },
@@ -704,7 +608,7 @@ const useStyles = createThemedStyles((theme) => ({
   // Match under the photo, at the page's full width, when the column was too narrow.
   matchBelow: { paddingTop: theme.space[1] },
   // The links' own row: the first glyph's drawn edge on the text edge, wrapping if it must.
-  visitorSocial: {
+  flatSocial: {
     flexWrap: 'wrap',
     marginLeft: -(theme.layout.control.chipHeight - theme.layout.icon.sm) / 2,
     paddingTop: theme.space[1],

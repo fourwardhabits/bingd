@@ -210,7 +210,6 @@ describe('the visitor header', () => {
   const visitor = (over: Parameters<typeof identity>[0] = {}) =>
     identity({
       flat: true,
-      visitor: true,
       match: <MatchLine line={line} onPress={() => {}} wrap />,
       ...over,
     });
@@ -291,6 +290,15 @@ describe('the visitor header', () => {
       }
       await view.unmount();
     }
+  });
+
+  it('places owner icons beside the handle or above the bio as available space changes', async () => {
+    const view = await renderWithProviders(identity({ flat: true, socialLinks: two }));
+    await layout(view, { column: 240, handle: 100 });
+    expect(labels(view.getByTestId('profile-handle-row'))).toHaveLength(2);
+    await layout(view, { column: 175, handle: 100 });
+    expect(order(view)).toEqual(['profile-identity-row', 'links', 'profile-bio']);
+    expect(view.getAllByRole('link')).toHaveLength(2);
   });
 
   it('moves both icons to their own row, after Match and before the bio, when they do not fit', async () => {

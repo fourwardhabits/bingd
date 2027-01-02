@@ -1,22 +1,10 @@
 import { render } from '@testing-library/react-native';
-import { StyleSheet, useWindowDimensions } from 'react-native';
+import { StyleSheet } from 'react-native';
 
-import { fontFile } from '@/test-utils/font-files';
 import { Button } from '@/ui/components';
 import { theme } from '@/ui/tokens';
 
-import { ProfileActions, VISITOR_PAIR_EM, visitorPairFitsRow } from './ProfileActions';
-
-// The visitor pair decides row or stack from the window; everything else ignores it.
-jest.mock('react-native/Libraries/Utilities/useWindowDimensions');
-const windowOf = (width: number, fontScale: number) =>
-  (useWindowDimensions as unknown as jest.Mock).mockReturnValue({
-    width,
-    height: 844,
-    scale: 3,
-    fontScale,
-  });
-beforeEach(() => windowOf(390, 1));
+import { ProfileActions } from './ProfileActions';
 
 /**
  * The profile's header row: `[ Share Profile ] [ Invite friends ]`.
@@ -178,7 +166,9 @@ describe('compact', () => {
     expect(row.flexDirection).toBe('row');
     const share = view.getByRole('button', { name: 'Share Profile' });
     const style = StyleSheet.flatten(
-      typeof share.props.style === 'function' ? share.props.style({ pressed: false }) : share.props.style,
+      typeof share.props.style === 'function'
+        ? share.props.style({ pressed: false })
+        : share.props.style,
     );
     expect(style.minHeight).toBe(36);
     expect(style.flex).toBeUndefined();
@@ -188,122 +178,43 @@ describe('compact', () => {
   });
 });
 
-/**
- * **Somebody else's profile in the new layout** (founder, 2026-12-31): Share profile on the
- * left in the Maroon outline, the relationship on the right, two equal halves of one height
- * — stacked at the full width, Share first, where the labels would not fit, rather than
- * shrinking either one.
- */
-describe('the visitor pair', () => {
-  const follow = <Button label="Follow" onPress={() => {}} />;
-  const openPair = () =>
-    render(<ProfileActions visitor onShare={() => {}} trailing={follow} />);
-  const shareOf = (view: View) => view.getByRole('button', { name: 'Share profile' });
-
-  it('puts Share profile left and the relationship right, in equal halves', async () => {
-    const view = await openPair();
-
-    const pair = view.getByTestId('profile-actions-pair');
-    expect(StyleSheet.flatten(pair.props.style)).toMatchObject({
-      flexDirection: 'row',
-      gap: theme.space[2],
-    });
-    const [left, right] = pair.children as unknown as { props: { style: unknown } }[];
-    expect(StyleSheet.flatten(left!.props.style as never)).toMatchObject({ flex: 1 });
-    expect(StyleSheet.flatten(right!.props.style as never)).toMatchObject({ flex: 1 });
-    // Reading order is drawing order: Share, then the relationship.
-    const buttons = view.getAllByRole('button');
-    expect(buttons).toHaveLength(2);
-    expect(buttons[0]).toBe(shareOf(view));
-    expect(buttons[1]).toBe(view.getByRole('button', { name: 'Follow' }));
-  });
-
-  it('outlines Share profile in Maroon at the regular height, never shrinking its label', async () => {
-    const view = await openPair();
-
-    const style = StyleSheet.flatten(shareOf(view).props.style);
-    expect(style.borderColor).toBe(theme.semantic.action);
-    expect(style.borderWidth).toBe(2);
-    expect(style.minHeight).toBe(theme.layout.buttonMinHeight);
-    expect(view.getByText('Share profile').props.adjustsFontSizeToFit).toBe(false);
-    expect(shareOf(view).props.testID).toBe('profile-share');
-  });
-
-  it('stacks Share profile over the relationship when the labels do not fit', async () => {
-    windowOf(320, 2);
-    const view = await openPair();
-
-    const pair = view.getByTestId('profile-actions-pair');
-    expect(StyleSheet.flatten(pair.props.style).flexDirection).toBeUndefined();
-    expect(view.getAllByRole('button')[0]).toBe(shareOf(view));
-  });
-
-  it('draws Share alone with no empty half when there is no relationship to offer', async () => {
-    const view = await render(<ProfileActions visitor onShare={() => {}} />);
-
-    expect(view.getByTestId('profile-actions-pair').children).toHaveLength(1);
-  });
-
-  it('fits side by side on phones at ordinary text, and stacks at large text', () => {
-    for (const width of [320, 360, 390, 430]) expect(visitorPairFitsRow(width, 1)).toBe(true);
-    expect(visitorPairFitsRow(390, 1.3)).toBe(true);
-    expect(visitorPairFitsRow(390, 1.5)).toBe(false);
-    for (const width of [320, 360, 390, 430]) expect(visitorPairFitsRow(width, 2)).toBe(false);
-  });
-
-  /** Against the faces themselves, as `ActionPair.test.tsx` measures its table. */
-  it('never measures a label narrower than either face draws it', () => {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const fs = require('fs') as typeof import('fs');
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const path = require('path') as typeof import('path');
-    const ems = (family: string, label: string) => {
-      const font = fs.readFileSync(path.join(process.cwd(), fontFile(family)));
-      const u16 = (o: number) => font.readUInt16BE(o);
-      const tables: Record<string, number> = {};
-      for (let i = 0; i < u16(4); i++) {
-        tables[font.toString('latin1', 12 + 16 * i, 16 + 16 * i)] = font.readUInt32BE(
-          20 + 16 * i,
-        );
-      }
-      const unitsPerEm = u16(tables.head! + 18);
-      const metrics = u16(tables.hhea! + 34);
-      const advance = (glyph: number) => u16(tables.hmtx! + 4 * Math.min(glyph, metrics - 1));
-      const cmap = tables.cmap!;
-      let format4 = -1;
-      for (let i = 0; i < u16(cmap + 2) && format4 < 0; i++) {
-        const sub = cmap + font.readUInt32BE(cmap + 8 + 8 * i);
-        if (u16(sub) === 4) format4 = sub;
-      }
-      const segments = u16(format4 + 6) / 2;
-      const glyphOf = (code: number) => {
-        for (let k = 0; k < segments; k++) {
-          const end = u16(format4 + 14 + 2 * k);
-          if (code > end) continue;
-          const start = u16(format4 + 16 + 2 * segments + 2 * k);
-          if (code < start) return 0;
-          const delta = font.readInt16BE(format4 + 16 + 4 * segments + 2 * k);
-          const rangeAt = format4 + 16 + 6 * segments + 2 * k;
-          const range = u16(rangeAt);
-          if (range === 0) return (code + delta) & 0xffff;
-          const glyph = u16(rangeAt + range + 2 * (code - start));
-          return glyph ? (glyph + delta) & 0xffff : 0;
-        }
-        return 0;
-      };
-      return (
-        [...label].reduce((sum, ch) => sum + advance(glyphOf(ch.charCodeAt(0))), 0) / unitsPerEm
+describe('the owner and visitor action row', () => {
+  it.each(['Follow', 'Following', 'Requested', 'Invite friends'])(
+    'centres Share profile and %s without forcing half-width columns',
+    async (label) => {
+      const view = await render(
+        <ProfileActions
+          paired
+          onShare={() => {}}
+          trailing={<Button size="sm" label={label} onPress={() => {}} />}
+        />,
       );
-    };
+      const pair = view.getByTestId('profile-actions-pair');
+      expect(pair).toHaveStyle({
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        justifyContent: 'center',
+      });
+      const [share, trailing] = view.getAllByRole('button');
+      expect(share).toBe(view.getByRole('button', { name: 'Share profile' }));
+      expect(trailing).toBe(view.getByRole('button', { name: label }));
+      expect(share).toHaveStyle({
+        borderColor: theme.semantic.action,
+        borderWidth: 2,
+        minHeight: 36,
+      });
+      expect(view.getByText('Share profile').props.adjustsFontSizeToFit).toBe(false);
+      for (const button of [share!, trailing!]) {
+        const slot = StyleSheet.flatten(button.parent!.props.style);
+        expect(slot).toMatchObject({ maxWidth: '100%', paddingVertical: 4 });
+        expect(slot.flex).toBeUndefined();
+        expect(button.props.hitSlop).toMatchObject({ top: 4, bottom: 4 });
+      }
+    },
+  );
 
-    for (const family of ['Inter_600SemiBold', 'Figtree_700Bold']) {
-      for (const [label, em] of Object.entries(VISITOR_PAIR_EM)) {
-        expect(ems(family, label)).toBeLessThanOrEqual(em + 0.0005);
-      }
-      // Requested is the widest relationship label, so the row is sized for every state.
-      for (const label of ['Follow', 'Following']) {
-        expect(ems(family, label)).toBeLessThanOrEqual(VISITOR_PAIR_EM.Requested);
-      }
-    }
+  it('keeps a single share target on the self URL', async () => {
+    const view = await render(<ProfileActions paired onShare={() => {}} />);
+    expect(view.getByTestId('profile-actions-pair').children).toHaveLength(1);
   });
 });

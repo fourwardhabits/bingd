@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Alert, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 
 import { queryKeys } from '@/lib/query';
 import {
@@ -11,8 +11,7 @@ import {
   SkeletonRow,
   Text,
 } from '@/ui/components';
-import { drawnSize, WORD_EM } from '@/ui/reflow';
-import { theme, useTheme } from '@/ui/tokens';
+import { theme } from '@/ui/tokens';
 import { HONEY } from '@/ui/tokens/wine';
 
 import { StreakLine } from '@/features/streaks/StreakLine';
@@ -108,45 +107,21 @@ export function GoalsSection({
   /** The invitation carries the streak only after an empty read. */
   const prompting = !goals.isPending && !goals.isError && statuses.length === 0;
 
-  const { width, fontScale } = useWindowDimensions();
-  const light = useTheme().scheme === 'light';
-  const ownerPrompt = prompting && HONEY && light && !!streakUserId && streakUserId === userId;
-  const title = `Your ${year}`;
-  const action = 'Set a goal';
-  // Allow the header's two gutters, the trailing gutter and the full-size button's
-  // padding and outline. Native wrapping also covers a narrower parent or wider glyphs.
-  const needed =
-    (title.length * drawnSize(theme.typography.title2, fontScale) +
-      action.length * drawnSize(theme.typography.headline, fontScale)) * WORD_EM +
-    theme.layout.gutter * 3 + theme.space[5] * 2 + StyleSheet.hairlineWidth * 4;
-  const compact = ownerPrompt && needed <= width;
-  const invite = (
-    <Button
-      label={action}
-      kind="secondary"
-      size={ownerPrompt ? 'md' : 'sm'}
-      onPress={() => setEditing(true)}
-    />
-  );
-  const heading = (
-    <SectionHeader
-      title={title}
-      size={headingSize}
-      editorial
-      // Never open a blank editor over an unknown current value.
-      actionLabel={goals.isSuccess && statuses.length > 0 ? 'Edit' : undefined}
-      onPressAction={goals.isSuccess && statuses.length > 0 ? () => setEditing(true) : undefined}
-    />
-  );
+  const ownerPrompt = prompting && HONEY && !!streakUserId && streakUserId === userId;
+  // Use the same full-width header and trailing text action as the other sections.
+  // Only offer editing after a successful read so a failed refresh cannot clear a goal.
+  const action = ownerPrompt ? 'Set a goal' : goals.isSuccess && statuses.length > 0 ? 'Edit' : undefined;
 
   return (
     <View style={styles.section}>
-      {compact ? (
-        <View style={styles.promptHeading} testID="goals-prompt-heading">
-          {heading}
-          {invite}
-        </View>
-      ) : heading}
+      <SectionHeader
+        title={`Your ${year}`}
+        size={headingSize}
+        editorial
+        wrap={HONEY}
+        actionLabel={action}
+        onPressAction={action ? () => setEditing(true) : undefined}
+      />
 
       {goals.isPending ? (
         <SkeletonRow count={2} />
@@ -168,11 +143,11 @@ export function GoalsSection({
           <Text variant="footnote" tone="secondary" style={styles.promptCopy}>
             Set a goal for how many films or seasons you want to watch this year.
           </Text>
-          {compact ? (
+          {ownerPrompt ? (
             <StreakLine userId={userId} inline />
           ) : (
             <View style={styles.promptAction} testID="goals-prompt-row">
-              {invite}
+              <Button label="Set a goal" kind="secondary" size="sm" onPress={() => setEditing(true)} />
               {streakUserId ? <StreakLine userId={streakUserId} inline /> : null}
             </View>
           )}
@@ -287,14 +262,6 @@ const styles = StyleSheet.create({
   bars: { gap: theme.space[4] },
   prompt: { gap: theme.space[3] },
   promptCopy: {},
-  promptHeading: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingEnd: theme.layout.gutter,
-    marginBottom: theme.space[2],
-  },
   promptAction: {
     flexDirection: 'row',
     flexWrap: 'wrap',

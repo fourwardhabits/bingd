@@ -309,7 +309,6 @@ export function LogAnotherWatchSheet({
             posterTitle={title}
             heading={title}
             meta={meta}
-            label="Log rewatch"
             onClose={close}
           />
         ) : (

@@ -63,7 +63,6 @@ import {
   SectionHeader,
   SpoilerNote,
   Text,
-  TextAction,
   TitleRow,
 } from '@/ui/components';
 import { theme } from '@/ui/tokens';
@@ -591,12 +590,6 @@ export default function PublicProfileScreen() {
             card={!HONEY}
             flat={HONEY}
             avatarMeet={HONEY ? AVATAR_MEET : undefined}
-            /* Somebody else's readable profile in the new layout (founder, 2026-12-31): the
-               name alone, then the handle with its links where they fit, then Match on a
-               line of its own. The relationship left the identity row for the action row
-               under the stats, beside Share profile. Your own handle reached by URL keeps
-               the owner's shape. */
-            visitor={HONEY && !isSelf}
             name={profile.data.name}
             username={profile.data.username}
             bio={profile.data.bio}
@@ -692,35 +685,24 @@ export default function PublicProfileScreen() {
                * Follow keeps the fill and Share keeps the outline, which is the row's
                * own rule: one filled control, spent on the act the page is for.
                */
-              HONEY && !isSelf ? (
-                /* Under the four stats, Share profile on the left and the relationship on
-                   the right, two equal halves (founder, 2026-12-31). The same
-                   `FollowControl` as everywhere else: its confirmation before Unfollow or
-                   Withdraw, its `priorState` and its analytics all come with it. */
+              HONEY ? (
                 <ProfileActions
-                  visitor
+                  paired
                   onShare={() => void shareProfile()}
                   trailing={
-                    <FollowControl
-                      userId={subjectId}
-                      name={profile.data.name}
-                      viewerId={viewer.id}
-                      relationship={relationships.data?.get(subjectId)}
-                      isSelf={isSelf}
-                      surface="profile"
-                      size="pair"
-                    />
+                    isSelf ? undefined : (
+                      <FollowControl
+                        userId={subjectId}
+                        name={profile.data.name}
+                        viewerId={viewer.id}
+                        relationship={relationships.data?.get(subjectId)}
+                        isSelf={isSelf}
+                        surface="profile"
+                        size="pair"
+                      />
+                    )
                   }
                 />
-              ) : HONEY ? (
-                // Your own handle reached by URL: Share alone, with no empty slot beside it.
-                <View style={styles.textActions} testID="profile-actions-text">
-                  <TextAction
-                    label="Share profile"
-                    onPress={() => void shareProfile()}
-                    testID="profile-share"
-                  />
-                </View>
               ) : (
               <ProfileActions
                 compact
@@ -1032,7 +1014,6 @@ const RECENT_ROWS = 5;
 const styles = StyleSheet.create({
   // Follow, alone on a locked profile's card, centred like the readable profile's pair.
   centredControl: { flexDirection: 'row', justifyContent: 'center' },
-  textActions: { flexDirection: 'row', justifyContent: 'center' },
   content: { paddingBottom: theme.space[10] },
   // Taste Match had a style here — centred under the photo, two tight lines — and needs
   // none now that it is one line inside the identity column, which `ProfileIdentity`
