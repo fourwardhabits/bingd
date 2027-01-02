@@ -415,6 +415,7 @@ export type ReviewsPreviewProps = {
   /** The reader's own published review, from their own row; never a private note. */
   ownReview: TitleReviewsProps['ownReview'];
   onWrite: () => void;
+  onEditWatch?: TitleReviewsProps['onEditWatch'];
   /** Opens the full Reviews sheet, which is also where a clamped review reads in full. */
   onSeeAll: () => void;
   noun: string;
@@ -449,6 +450,7 @@ export function ReviewsPreview({
   viewerId,
   ownReview = null,
   onWrite,
+  onEditWatch,
   onSeeAll,
   noun,
   onToggleHelpful,
@@ -501,6 +503,9 @@ export function ReviewsPreview({
         avatar={viewer ? { uri: viewer.avatarUri, name: viewer.name } : null}
         score={ownReview.score}
         onEdit={onWrite}
+        onPressBody={onSeeAll}
+        bodyAccessibilityLabel={ownReview.text}
+        bodyAccessibilityHint="Opens all reviews"
         collapsedLines={3}
         noun={noun}
       />
@@ -517,6 +522,7 @@ export function ReviewsPreview({
           viewerId={viewerId}
           masked={maskedFor(review)}
           noun={noun}
+          onEdit={review.userId === viewerId ? editOf(review, onWrite, onEditWatch) : undefined}
           onSeeAll={onSeeAll}
           onToggleHelpful={onToggleHelpful}
           helpfulPending={helpfulPendingId === review.id}
@@ -685,6 +691,7 @@ function PreviewReview({
   masked,
   noun,
   onSeeAll,
+  onEdit,
   onToggleHelpful,
   helpfulPending,
 }: {
@@ -693,6 +700,7 @@ function PreviewReview({
   masked: boolean;
   noun: string;
   onSeeAll: () => void;
+  onEdit?: () => void;
   onToggleHelpful?: (review: TitleReview) => void;
   helpfulPending: boolean;
 }) {
@@ -703,6 +711,7 @@ function PreviewReview({
     <ReviewCard
       testID="review-preview"
       review={card}
+      onEdit={onEdit}
       avatar={{ uri: review.avatarUri, name: review.name }}
       score={review.score}
       masked={masked}

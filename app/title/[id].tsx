@@ -2012,6 +2012,24 @@ export default function TitleScreen() {
     setHelpful.mutate({ reviewId: review.id, helpful: !review.viewerHelpful, kind: review.kind });
   };
 
+  const editWatchReview = (review: TitleReview, inSheet: boolean) => {
+    const href = `/title/${id}/history?edit=${encodeURIComponent(review.id)}`;
+    // From See all the native sheet goes first, and History is pushed once it has
+    // gone (B1225): a push under a presented sheet opens behind it.
+    if (inSheet) {
+      // Once per opening: a second tap while the sheet slides away finds it closed.
+      if (!reviewsOpen) return;
+      setReviewsOpen(false);
+      // iOS waits for UIKit's dismissal (`onDismissed` below). Android fires no
+      // `onDismiss` for a Modal (§62 defect 1), so the editor is pushed now.
+      if (Platform.OS === 'ios') {
+        pendingWatchEdit.current = href;
+        return;
+      }
+    }
+    router.push(href as never);
+  };
+
   /**
    * The full list of reviews: the original page's Reviews tab, and the Cinematic
    * Editorial page's Reviews sheet (post-QA sprint 2, 2026-11-05). One element, so the
@@ -2038,28 +2056,7 @@ export default function TitleScreen() {
     const loading = read.isPending;
     return (
       <TitleReviews
-        // Your own watch review is edited on its watch (B403R).
-        // Your own watch review's Edit opens that watch's own editor (B403R): its id is the
-          // watch's id, which Watch History opens once its rows have loaded.
-          onEditWatch={(review) => {
-            const href = `/title/${id}/history?edit=${encodeURIComponent(review.id)}`;
-            // From See all the native sheet goes first, and History is pushed once it has
-            // gone (B1225): a push under a presented sheet opens behind it.
-            if (inSheet) {
-              // Once per opening: a second tap while the sheet slides away finds it closed.
-              if (!reviewsOpen) return;
-              setReviewsOpen(false);
-              // iOS waits for UIKit's dismissal (`onDismissed` below). Android fires no
-              // `onDismiss` for a Modal (§62 defect 1), so the editor is pushed now.
-              if (Platform.OS === 'ios') {
-                pendingWatchEdit.current = href;
-                return;
-              }
-              router.push(href as never);
-              return;
-            }
-            router.push(href as never);
-          }}
+          onEditWatch={(review) => editWatchReview(review, inSheet)}
           reviews={rows}
           loading={loading}
           sort={order}
@@ -2893,6 +2890,7 @@ export default function TitleScreen() {
           viewerId={profile.id}
           ownReview={ownPublishedReview}
           onWrite={writeReview}
+          onEditWatch={(review) => editWatchReview(review, false)}
           onSeeAll={openReviews}
           noun={reviewNoun}
           // A person's opinion, not a block of text (UI cohesion pass, 2026-11-06): your

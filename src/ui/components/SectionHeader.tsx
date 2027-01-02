@@ -204,7 +204,7 @@ export function SectionHeader({
           // An editorial heading with no rule keeps 12pt from its action, so at large text
           // it wraps before it reaches the label (U4 review: "Recent activity" ended 1.6pt
           // from "See all" at 320 with 1.6x text). A drawn rule already brings its own 12pt.
-          style={[tight ? undefined : styles.action, serif && !rule && styles.actionApart]}
+          style={[tight ? undefined : styles.action, serif && !rule && !wrap && styles.actionApart]}
         >
           <Text variant="footnote" tone="action">
             {actionLabel}
