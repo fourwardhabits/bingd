@@ -55,19 +55,19 @@ export function progress(a: Track, book: Book) {
 
 export const orders = ['Default', 'Earned first', 'Unearned first'] as const;
 export type Order = (typeof orders)[number];
-export function orderedAwards(book: Book, own: boolean, order: Order) {
+export function orderedAwards(book: Book, order: Order) {
   const priority = ['movie-muncher', 'season-snacker', 'invite-instigator'];
   const index = (a: Track) =>
     priority.includes(a.key) ? priority.indexOf(a.key) : 3 + a.position;
-  return album
-    .filter((a) => own || book.earned[a.key])
-    .sort((a, b) => {
-      const delta = (book.earned[b.key] ?? 0) - (book.earned[a.key] ?? 0);
-      return (
-        (order === 'Default' ? 0 : order === 'Earned first' ? delta : -delta) ||
-        index(a) - index(b)
-      );
-    });
+  // The server already limits earned tiers to what this viewer can see.
+  // Keep every catalog entry and sort a copy so other albums keep their order.
+  return [...album].sort((a, b) => {
+    const delta = (book.earned[b.key] ?? 0) - (book.earned[a.key] ?? 0);
+    return (
+      (order === 'Default' ? 0 : order === 'Earned first' ? delta : -delta) ||
+      index(a) - index(b)
+    );
+  });
 }
 export function bookMilestone(a: Track, i: number, book: Book) {
   return milestone(a, i, book.goalVersion === 3 && (book.legacy?.[a.key] ?? 0) <= i ? 3 : 2);

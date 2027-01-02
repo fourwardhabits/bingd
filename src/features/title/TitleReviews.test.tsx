@@ -1047,3 +1047,36 @@ describe('a review for each watch (B403R)', () => {
     });
   });
 });
+
+describe('direct editing from the title preview', () => {
+  it.each(['title', 'watch'] as const)('edits only my %s and keeps body taps separate', async (kind) => {
+    const mine = review({ id: 'mine', kind, userId: VIEWER, score: 8, text: 'My review' });
+    const other = review({ id: 'other', kind, userId: 'another', score: 9 });
+    const onWrite = jest.fn();
+    const onEditWatch = jest.fn();
+    const onSeeAll = jest.fn();
+    const page = await renderWithProviders(
+      <ReviewsPreview
+        reviews={[mine, other]}
+        loading={false}
+        maskedFor={() => false}
+        viewerId={VIEWER}
+        ownReview={null}
+        onWrite={onWrite}
+        onEditWatch={onEditWatch}
+        onSeeAll={onSeeAll}
+        noun="movie"
+      />,
+    );
+    const [ownCard, otherCard] = page.getAllByTestId('review-preview');
+    expect(within(otherCard!).queryByLabelText('Edit your review')).toBeNull();
+    const head = within(ownCard!).getByTestId('review-card-head');
+    await fireEvent.press(within(head).getByLabelText('Edit your review'));
+    expect(onSeeAll).not.toHaveBeenCalled();
+    await fireEvent.press(within(ownCard!).getByTestId('review-preview-body'));
+    expect(onSeeAll).toHaveBeenCalledTimes(1);
+    expect(onWrite).toHaveBeenCalledTimes(kind === 'title' ? 1 : 0);
+    expect(onEditWatch).toHaveBeenCalledTimes(kind === 'watch' ? 1 : 0);
+    if (kind === 'watch') expect(onEditWatch).toHaveBeenCalledWith(mine);
+  });
+});

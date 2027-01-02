@@ -199,10 +199,12 @@ describe('the owner and visitor action row', () => {
       expect(share).toBe(view.getByRole('button', { name: 'Share profile' }));
       expect(trailing).toBe(view.getByRole('button', { name: label }));
       expect(share).toHaveStyle({
-        borderColor: theme.semantic.action,
-        borderWidth: 2,
+        borderColor: theme.border.strong,
+        backgroundColor: theme.surface.raised,
+        borderWidth: StyleSheet.hairlineWidth * 2,
         minHeight: 36,
       });
+      expect(view.getByText('Share profile')).toHaveStyle({ color: theme.text.secondary });
       expect(view.getByText('Share profile').props.adjustsFontSizeToFit).toBe(false);
       for (const button of [share!, trailing!]) {
         const slot = StyleSheet.flatten(button.parent!.props.style);

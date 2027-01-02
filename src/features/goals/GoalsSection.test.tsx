@@ -500,6 +500,7 @@ describe('the invitation', () => {
       expect(button).toHaveStyle({ minHeight: 44 });
       expect(StyleSheet.flatten(button.props.style).borderWidth).toBeUndefined();
       expect(row).toHaveStyle({ flexDirection: 'row', flexWrap: 'wrap' });
+      expect(StyleSheet.flatten(button.props.style).marginLeft).toBeUndefined();
       expect(screen.queryByTestId('goals-prompt-row')).toBeNull();
     } else {
       expect(within(screen.getByTestId('goals-prompt-row')).getByText('Set a goal')).toBeTruthy();

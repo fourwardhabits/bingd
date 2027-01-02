@@ -301,8 +301,10 @@ export function Album({
   const book = useBook(viewerId, userId);
   const router = useRouter();
   const client = useQueryClient();
-  const [order, sort] = useState<Order>('Default');
-  const [draft, setDraft] = useState<Order>('Default');
+  const own = viewerId === userId;
+  const initialOrder: Order = own ? 'Default' : 'Earned first';
+  const [order, sort] = useState<Order>(initialOrder);
+  const [draft, setDraft] = useState<Order>(initialOrder);
   const [pending, setPending] = useState(false);
   const [replace, setReplace] = useState<Track | null>(null);
   const theme = useTheme();
@@ -321,7 +323,6 @@ export function Album({
         )}
       </View>
     );
-  const own = viewerId === userId;
   const pins = data.pins;
   async function commit(keys: string[]) {
     if (!own || pending) return;
@@ -359,7 +360,7 @@ export function Album({
       </ScrollView>
     );
   const track = award ? lookup(award) : undefined;
-  if (track && (own || data.earned[track.key])) {
+  if (track) {
     const n = data.earned[track.key] ?? 0;
     return (
       <ScrollView contentContainerStyle={s.page}>
@@ -406,7 +407,7 @@ export function Album({
       </ScrollView>
     );
   }
-  const list = orderedAwards(data, own, order);
+  const list = orderedAwards(data, order);
   return (
     <ScrollView contentContainerStyle={s.page}>
       <View style={s.row}>
@@ -467,7 +468,7 @@ export function Album({
               <Action
                 text="Reset"
                 onPress={() => {
-                  setDraft('Default');
+                  setDraft(initialOrder);
                   expand(false);
                 }}
               />
@@ -485,7 +486,6 @@ export function Album({
           </View>
         </View>
       ) : null}
-      {!list.length ? <Text tone="secondary">No awards to show here yet.</Text> : null}
       <View style={s.wrap}>
         {list.map((a) => {
           const n = data.earned[a.key] ?? 0;
@@ -498,6 +498,9 @@ export function Album({
                 { width: fontScale > 1.25 || width < 340 ? '100%' : '48%' },
               ]}
               accessibilityRole="button"
+              accessibilityLabel={
+                own ? undefined : tierName(a, data) + ', ' + (n ? metals[n] : 'Locked')
+              }
               onLongPress={own && n ? () => pin(a) : undefined}
               onPress={() => openAward(router, userId, a.key)}
             >

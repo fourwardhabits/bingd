@@ -5795,6 +5795,36 @@ describe('the immersive title page (experiment)', () => {
         await waitFor(() => expect(view.getByLabelText('How was it?')).toBeTruthy());
       });
 
+      it('opens the single review editor directly beside my preview score', async () => {
+        withNote('public');
+        mockRpcResults.title_reviews_v3 = [
+          { ...reviewBy(9), user_id: 'user-1', note: 'My own words on it.', score: '6.2' },
+        ];
+        mockRpcResults.title_review_count = 1;
+        const view = await open();
+        const preview = within(await waitFor(() => view.getByTestId('reviews-preview')));
+        await waitFor(() => expect(preview.getByLabelText('6.2 out of 10')).toBeTruthy());
+        await fireEvent.press(preview.getByLabelText('Edit your review'));
+        await waitFor(() => expect(view.getByPlaceholderText('What did you think?')).toHaveDisplayValue('My own words on it.'));
+        expect(view.queryByTestId('reviews-sheet')).toBeNull();
+      });
+
+      it('opens only the selected watch from the preview without opening See all', async () => {
+        mockRpcResults.title_reviews_v3 = [
+          { ...reviewBy(8), id: 'w2', kind: 'watch', watch_event_id: 'w2',
+            watch_number: 2, user_id: 'user-1', note: 'Second time.' },
+        ];
+        mockRpcResults.title_review_count = 1;
+        const view = await open();
+        const preview = within(await waitFor(() => view.getByTestId('reviews-preview')));
+        const edit = await waitFor(() => preview.getByLabelText('Edit your review'));
+        mockPush.mockClear();
+        await fireEvent.press(edit);
+        expect(mockPush).toHaveBeenCalledTimes(1);
+        expect(mockPush).toHaveBeenCalledWith('/title/film-1/history?edit=w2');
+        expect(view.queryByTestId('reviews-sheet')).toBeNull();
+      });
+
       it('opens Watch History on the watch your own watch review belongs to (B403R)', async () => {
         mockRpcResults.title_reviews_v3 = [
           reviewBy(1),
@@ -5813,7 +5843,7 @@ describe('the immersive title page (experiment)', () => {
         await waitFor(() => expect(view.getByText('B: kinder second time')).toBeTruthy());
         // Edit is on your own cards in See all; B is the only one of yours here.
         await fireEvent.press(view.getByRole('button', { name: 'See all 2 reviews' }));
-        const edits = await waitFor(() => view.getAllByTestId('edit-review'));
+        const edits = await waitFor(() => within(view.getByTestId('reviews-sheet-list')).getAllByTestId('edit-review'));
         expect(edits).toHaveLength(1);
 
         // Hold the actual native dismissal boundary. The renderer can still carry the
@@ -5898,7 +5928,7 @@ describe('the immersive title page (experiment)', () => {
           const view = await open();
           await waitFor(() => expect(view.getByText('B: kinder second time')).toBeTruthy());
           await fireEvent.press(view.getByRole('button', { name: 'See all 2 reviews' }));
-          const edits = await waitFor(() => view.getAllByTestId('edit-review'));
+          const edits = await waitFor(() => within(view.getByTestId('reviews-sheet-list')).getAllByTestId('edit-review'));
           expect(edits).toHaveLength(1);
 
           type Held = { hold: boolean; pending: (() => void)[] };

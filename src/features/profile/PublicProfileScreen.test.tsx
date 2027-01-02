@@ -1523,9 +1523,10 @@ describe('the shape of somebody else’s profile', () => {
     const share = StyleSheet.flatten(view.getByRole('button', { name: SHARE }).props.style);
     expect(requested.minHeight).toBe(share.minHeight);
     if (HONEY) {
-      // One footprint: Requested keeps Follow's half, in the Maroon outline beside Share's.
+      // Pending requests keep the maroon outline next to the neutral share action.
       expect(requested.borderColor).toBe(theme.semantic.action);
-      expect(share.borderColor).toBe(theme.semantic.action);
+      expect(share.borderColor).toBe(theme.border.strong);
+      expect(view.getByText(SHARE)).toHaveStyle({ color: theme.text.secondary });
     }
     expect(requested.flex).toBeUndefined();
   });
@@ -1561,6 +1562,11 @@ describe('the shape of somebody else’s profile', () => {
     expect(style.borderColor).toBe(theme.semantic.action);
     expect(style.backgroundColor).toBe(theme.surface.raised);
     expect(style.backgroundColor).not.toBe(theme.semantic.action);
+    expect(within(following).getByText('Following')).toHaveStyle({ color: theme.semantic.action });
+    if (HONEY) {
+      expect(style.minHeight).toBe(36);
+      expect(view.getByText(SHARE)).toHaveStyle({ color: theme.text.secondary });
+    }
   });
 
   it('gives Requested the same treatment without the same word', async () => {
