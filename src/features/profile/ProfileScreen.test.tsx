@@ -1314,11 +1314,16 @@ describe('the profile card', () => {
       expect(within(identity).getAllByTestId('profile-rule')).toHaveLength(2);
       expect(within(identity).getByTestId('profile-handle-row')).toBeTruthy();
       const actions = within(identity).getByTestId('profile-actions-pair');
-      for (const button of within(actions).getAllByRole('button')) {
-        expect(button).toHaveStyle({ borderColor: theme.semantic.action, borderWidth: 2, minHeight: 36 });
-      }
-      expect(within(actions).getByRole('button', { name: 'Share profile' })).toBeTruthy();
-      expect(within(actions).getByRole('button', { name: 'Invite friends' })).toBeTruthy();
+      expect(within(actions).getByRole('button', { name: 'Share profile' })).toHaveStyle({
+        borderColor: theme.border.strong,
+        minHeight: 36,
+      });
+      expect(within(actions).getByText('Share profile')).toHaveStyle({ color: theme.text.secondary });
+      expect(within(actions).getByRole('button', { name: 'Invite friends' })).toHaveStyle({
+        backgroundColor: theme.semantic.action,
+        minHeight: 36,
+      });
+      expect(within(actions).getByText('Invite friends')).toHaveStyle({ color: theme.text.inverse });
       return;
     }
     const card = view.getByTestId('profile-card');

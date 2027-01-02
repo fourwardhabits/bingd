@@ -26,7 +26,8 @@ export function ProfileActions({
         <View style={styles.slot}>
           <Button
             label="Share profile"
-            kind="outline"
+            kind="secondary"
+            tone="secondary"
             size="sm"
             onPress={onShare}
             testID="profile-share"
